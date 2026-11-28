@@ -1255,7 +1255,24 @@ impl Draw<'_> {
         heat(base, p, self.m.warn, self.m.crit)
     }
     fn heat_text(&self, p: f32) -> Rgba {
-        heat_text(self.col.fg, p, self.m.warn, self.m.crit)
+        heat_text(self.col.fg, p, self.m.warn, self.m.crit, self.dark())
+    }
+    /// Text over a tile that fills from the bottom up to `fill_top`: the
+    /// glyphs above the fill line take `above`, the part on the fill takes
+    /// `on_fill` (two clipped passes, so a label stays readable at any load).
+    fn split_ink(&self, cv: &mut Canvas, tile: Rect, fill_top: i32, above: Rgba, on_fill: Rgba, draw: impl Fn(&mut Canvas, Rgba)) {
+        if fill_top >= tile.b || above == on_fill {
+            return draw(cv, above);
+        }
+        if fill_top <= tile.t {
+            return draw(cv, on_fill);
+        }
+        let prev = cv.clip();
+        cv.set_clip(Some(clip_and(prev, Rect { b: fill_top, ..tile })));
+        draw(cv, above);
+        cv.set_clip(Some(clip_and(prev, Rect { t: fill_top, ..tile })));
+        draw(cv, on_fill);
+        cv.set_clip(prev);
     }
     fn is_hot(&self, h: Hit) -> bool {
         self.hot.and_then(|i| self.m.hits.get(i)).is_some_and(|x| x.1 == h)
@@ -1307,14 +1324,15 @@ impl Draw<'_> {
         let h = self.s(20);
         let w = tw + self.s(if dot { 26 } else { 16 });
         let pr = Rect { l: r.r - self.s(16) - w, t: r.t + self.s(14), r: r.r - self.s(16), b: r.t + self.s(14) + h };
-        cv.fill_round(pr, h as f32 / 2.0, c.with_a(if self.dark() { 40 } else { 32 }));
+        let tint = c.with_a(if self.dark() { 40 } else { 32 });
+        cv.fill_round(pr, h as f32 / 2.0, tint);
         let mut x = pr.l + self.s(8);
         if dot {
             let cy = (pr.t + pr.b) / 2;
             cv.fill_round(Rect { l: x, t: cy - self.s(3), r: x + self.s(6), b: cy + self.s(3) }, self.sf(3.0), c);
             x += self.s(10);
         }
-        cv.text(self.f.small, text, x, pr.t + (h - th) / 2, c);
+        cv.text(self.f.small, text, x, pr.t + (h - th) / 2, self.col.legible(c, tint));
         w
     }
 
@@ -1641,6 +1659,7 @@ impl Draw<'_> {
             let t = Rect { l: r.l + cx * (tw + g), t: r.t + cy * (th + g), r: r.l + cx * (tw + g) + tw, b: r.t + cy * (th + g) + th };
             cv.fill_round(t, self.sf(5.0), self.sub);
             let c = self.heat(base, *v);
+            let mut fh = 0;
             if th >= self.s(26) {
                 let hist: Vec<f32> = m.cores.get(i).map_or(Vec::new(), |q| q.iter().copied().collect());
                 let cr = Rect { l: t.l + self.s(2), t: t.t + (th as f32 * 0.14) as i32, r: t.r - self.s(2), b: t.b - self.s(2) };
@@ -1649,14 +1668,19 @@ impl Draw<'_> {
                 self.area_n(cv, cr, &hist, 60.min(m.n()), 100.0, c);
                 cv.set_clip(prev);
             } else {
-                let fh = (th as f32 * v / 100.0).round() as i32;
+                fh = (th as f32 * v / 100.0).round() as i32;
                 cv.fill_round(Rect { t: t.b - fh.max(1), ..t }, self.sf(3.0), c);
             }
             if tw >= self.s(36) && th >= self.s(22) {
+                // Where the load fill has risen behind the labels, they take their ink from it.
+                let (fill_top, on) = (if fh > 0 { t.b - fh.max(1) } else { t.b }, self.col.on(c));
                 let p = format!("{:.0}%", v);
-                cv.text_right(self.f.tiny, &p, t.r - self.s(6), t.t + self.s(4), self.col.fg);
+                self.split_ink(cv, t, fill_top, self.col.fg, on, |cv, ink| cv.text_right(self.f.tiny, &p, t.r - self.s(6), t.t + self.s(4), ink));
                 if tw >= self.s(64) {
-                    cv.text(self.f.tiny, &i.to_string(), t.l + self.s(6), t.t + self.s(4), self.col.dim);
+                    let n = i.to_string();
+                    self.split_ink(cv, t, fill_top, self.col.dim, on, |cv, ink| {
+                        cv.text(self.f.tiny, &n, t.l + self.s(6), t.t + self.s(4), ink);
+                    });
                 }
             }
         }
@@ -1951,8 +1975,8 @@ impl Draw<'_> {
         if net {
             // Down and up marks in their ring colours.
             let ty = cy as i32 - self.s(1);
-            self.text_c(cv, self.f.tiny, vals[0].0, cx as i32 - self.s(5), ty, vals[0].2);
-            self.text_c(cv, self.f.tiny, vals[1].0, cx as i32 + self.s(5), ty, vals[1].2);
+            self.text_c(cv, self.f.tiny, vals[0].0, cx as i32 - self.s(5), ty, self.col.legible(vals[0].2, self.col.card));
+            self.text_c(cv, self.f.tiny, vals[1].0, cx as i32 + self.s(5), ty, self.col.legible(vals[1].2, self.col.card));
         } else {
             self.text_c(cv, self.f.cap, center, cx as i32, cy as i32 - self.s(2), self.col.fg);
         }
@@ -1963,7 +1987,7 @@ impl Draw<'_> {
         cv.text(self.f.cap, &nm, vx, y, self.col.fg);
         for (i, (mark, v, col)) in vals.iter().enumerate() {
             let ty = y + self.s(18 + i as i32 * 18);
-            cv.text(self.f.tiny, mark, vx, ty + self.s(2), *col);
+            cv.text(self.f.tiny, mark, vx, ty + self.s(2), self.col.legible(*col, self.col.card));
             let t = fmt::rate(*v);
             let (n, u) = t.rsplit_once(' ').unwrap_or((&t, ""));
             let nw = cv.text(if i == 0 { self.f.semi } else { self.f.cap }, n, vx + self.s(14), ty, self.col.fg).max(cv.measure(self.f.cap, n).0);
@@ -2234,7 +2258,8 @@ impl Draw<'_> {
         if let Some(p) = pause {
             let hot = self.is_hot(Hit::Pause);
             let acc = self.col.accent;
-            let (bg, fg) = if m.paused { (acc.with_a(if self.dark() { 60 } else { 44 }), acc) } else { (self.sub, if hot { self.col.fg } else { self.col.dim }) };
+            let tint = acc.with_a(if self.dark() { 60 } else { 44 });
+            let (bg, fg) = if m.paused { (tint, self.col.legible(acc, tint)) } else { (self.sub, if hot { self.col.fg } else { self.col.dim }) };
             cv.fill_round(p, p.h() as f32 / 2.0, if hot && !m.paused { self.col.fg.with_a(if self.dark() { 26 } else { 22 }) } else { bg });
             let label = if m.paused { "Resume" } else { "Pause" };
             let (lw, _) = cv.measure(self.f.small, label);
@@ -2258,7 +2283,8 @@ impl Draw<'_> {
         if let Some(p) = grp {
             let hot = self.is_hot(Hit::Grouping);
             let acc = self.col.accent;
-            let (bg, fg) = if m.grouped { (acc.with_a(if self.dark() { 60 } else { 44 }), acc) } else { (self.sub, if hot { self.col.fg } else { self.col.dim }) };
+            let tint = acc.with_a(if self.dark() { 60 } else { 44 });
+            let (bg, fg) = if m.grouped { (tint, self.col.legible(acc, tint)) } else { (self.sub, if hot { self.col.fg } else { self.col.dim }) };
             cv.fill_round(p, p.h() as f32 / 2.0, if hot && !m.grouped { self.col.fg.with_a(if self.dark() { 26 } else { 22 }) } else { bg });
             self.group_icon(cv, (p.l + p.r) / 2, (p.t + p.b) / 2, m.grouped, fg);
         }
@@ -2333,7 +2359,7 @@ impl Draw<'_> {
                         cv.fill_round(a, self.sf(if ln.child { 4.5 } else { 6.0 }), avatar_col(&p.name));
                         let ch: String = ln.title.chars().next().map_or(String::from("?"), |c| c.to_uppercase().collect());
                         let font = if ln.child { self.f.tiny } else { self.f.cap };
-                        self.text_c(cv, font, &ch, (a.l + a.r) / 2, cy, Rgba::rgb(17, 17, 17));
+                        self.text_c(cv, font, &ch, (a.l + a.r) / 2, cy, self.col.on(avatar_col(&p.name)));
                     }
                     1 => {
                         let w = rr - l;

@@ -668,6 +668,9 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let sc = |v: f32| (v * scale).round() as i32;
     let base = palette(a.dark);
+    // Metric colours drawn as text go through `legible` (a custom metric colour can be anything).
+    let tk = crate::look::tokens(a.dark);
+    let ink = |col: Rgba| tk.legible(col, tk.panel);
     let pal = if a.popup_acrylic { translucent(palette(a.dark), a.dark) } else { palette(a.dark) };
     let ms = a.s.interval_ms.max(1) as usize;
     let e = Env { a, f, pal, base, scale, hover: a.popup_hover, n: (a.popup_range * 1000 / ms).clamp(2, HIST) };
@@ -847,13 +850,13 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let (dw, dh) = c.measure(f.small, "\u{25BC}");
         let uw = c.measure(f.small, "\u{25B2}").0;
         let gx = cx as i32 - (dw + uw + sc(1.0)) / 2;
-        c.text(f.small, "\u{25BC}", gx, cy as i32 - dh / 2 - sc(3.0), down_c);
-        c.text(f.small, "\u{25B2}", gx + dw + sc(1.0), cy as i32 - dh / 2 - sc(3.0), up_c);
+        c.text(f.small, "\u{25BC}", gx, cy as i32 - dh / 2 - sc(3.0), ink(down_c));
+        c.text(f.small, "\u{25B2}", gx + dw + sc(1.0), cy as i32 - dh / 2 - sc(3.0), ink(up_c));
         c.text_center(f.caps, "NET", cx as i32, cy as i32 + sc(20.0), pal.dim);
     }
     let vy = y + nh / 2 - sc(19.0);
-    value_row(c, f, vals_x, vy, "\u{25BC}", &fmt::speed(s.net_down, a.s.unit), true, down_c, pal.dim, scale);
-    value_row(c, f, vals_x, vy + sc(22.0), "\u{25B2}", &fmt::speed(s.net_up, a.s.unit), false, up_c, pal.dim, scale);
+    value_row(c, f, vals_x, vy, "\u{25BC}", &fmt::speed(s.net_down, a.s.unit), true, ink(down_c), pal.dim, scale);
+    value_row(c, f, vals_x, vy + sc(22.0), "\u{25B2}", &fmt::speed(s.net_up, a.s.unit), false, ink(up_c), pal.dim, scale);
     {
         let cr = Rect { l: chart_l, t: y + sc(14.0), r: right - sc(12.0), b: y + nh - sc(14.0) };
         let tr = [
@@ -887,8 +890,8 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         c.text_center(f.caps, "DISK", cx as i32, cy as i32 + sc(20.0), pal.dim);
     }
     let vy = y + nh / 2 - sc(19.0);
-    value_row(c, f, vals_x, vy, "R", &fmt::rate(s.disk_read), true, rd_c, pal.dim, scale);
-    value_row(c, f, vals_x, vy + sc(22.0), "W", &fmt::rate(s.disk_write), false, wr_c, pal.dim, scale);
+    value_row(c, f, vals_x, vy, "R", &fmt::rate(s.disk_read), true, ink(rd_c), pal.dim, scale);
+    value_row(c, f, vals_x, vy + sc(22.0), "W", &fmt::rate(s.disk_write), false, ink(wr_c), pal.dim, scale);
     {
         let cr = Rect { l: chart_l, t: y + sc(14.0), r: right - sc(12.0), b: y + nh - sc(14.0) };
         let tr = [Trace { m: Metric::DiskRead, col: rd_c, tag: "R" }, Trace { m: Metric::DiskWrite, col: wr_c, tag: "W" }];
@@ -1083,7 +1086,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             c.fill_round(ar, 5.0 * scale, avatar_col(name));
             let initial: String = name.chars().next().map_or(String::new(), |ch| ch.to_uppercase().collect());
             let (_, ih) = c.measure(f.caps, &initial);
-            c.text_center(f.caps, &initial, ar.l + av / 2, mid - ih / 2, Rgba::rgb(20, 20, 20));
+            c.text_center(f.caps, &initial, ar.l + av / 2, mid - ih / 2, tk.on(avatar_col(name)));
             let (_, nh) = c.measure(f.small, "Ag");
             let nm = c.ellipsize(f.small, name, name_w);
             c.text(f.small, &nm, name_x, mid - nh / 2, pal.fg);

@@ -96,6 +96,10 @@ fn paint(a: &App, hwnd: HWND) {
     let scale = win_scale(hwnd);
     let sc = |v: f32| (v * scale).round() as i32;
     let pal = palette(a.dark);
+    // Metric colours as text: kept readable whatever colour the metric wears.
+    let tk = crate::look::tokens(a.dark);
+    let (up_card, down_card) = (tk.legible(accent(Metric::Up, a.dark), pal.card), tk.legible(accent(Metric::Down, a.dark), pal.card));
+    let (up_bg, down_bg) = (tk.legible(accent(Metric::Up, a.dark), pal.bg), tk.legible(accent(Metric::Down, a.dark), pal.bg));
     let f = Fonts::new(scale);
     let pad = sc(20.0);
     let right = p.w - pad;
@@ -142,13 +146,13 @@ fn paint(a: &App, hwnd: HWND) {
         p.text(f.small, title, ix, cy + sc(8.0), pal.dim);
         p.text(f.big, &fmt::bytes(u.total()), ix, cy + sc(22.0), pal.fg);
         let ux = ix;
-        let w1 = p.text(f.small, &format!("\u{25B2} {}", fmt::bytes(u.sent)), ux, cy + sc(46.0), accent(Metric::Up, a.dark));
+        let w1 = p.text(f.small, &format!("\u{25B2} {}", fmt::bytes(u.sent)), ux, cy + sc(46.0), up_card);
         p.text(
             f.small,
             &format!("\u{25BC} {}", fmt::bytes(u.recv)),
             ux + w1 + sc(10.0),
             cy + sc(46.0),
-            accent(Metric::Down, a.dark),
+            down_card,
         );
     }
     y += 2 * ch + gap + sc(16.0);
@@ -184,8 +188,8 @@ fn paint(a: &App, hwnd: HWND) {
     // ---- last 30 days chart
     p.text(f.bold, "Last 30 days", pad, y, pal.fg);
     let wu = p.measure(f.small, "\u{25A0} Upload").0;
-    p.text_right(f.small, "\u{25A0} Upload", right, y + sc(2.0), accent(Metric::Up, a.dark));
-    p.text_right(f.small, "\u{25A0} Download", right - wu - sc(14.0), y + sc(2.0), accent(Metric::Down, a.dark));
+    p.text_right(f.small, "\u{25A0} Upload", right, y + sc(2.0), up_bg);
+    p.text_right(f.small, "\u{25A0} Download", right - wu - sc(14.0), y + sc(2.0), down_bg);
     y += sc(24.0);
     let mut days = Vec::with_capacity(30);
     let mut d = now;

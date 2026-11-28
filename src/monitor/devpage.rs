@@ -1615,7 +1615,7 @@ impl Draw<'_> {
         cv.fill_round(b, self.sf(6.0), self.col.bubble);
         cv.stroke_round(b, self.sf(6.0), self.col.card_border);
         for (i, (c, t)) in lines.iter().enumerate() {
-            cv.text(self.f.small, t, b.l + self.s(10), b.t + self.s(6) + i as i32 * lh, *c);
+            cv.text(self.f.small, t, b.l + self.s(10), b.t + self.s(6) + i as i32 * lh, self.col.legible(*c, self.col.bubble));
         }
     }
 
@@ -1804,7 +1804,7 @@ impl Draw<'_> {
             let ac = avatar_col(&name);
             cv.fill_round(Rect { l, t: cy - self.s(8), r: l + self.s(16), b: cy + self.s(8) }, self.sf(4.0), ac);
             let initial: String = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-            self.text_c(cv, self.f.tiny, &initial, l + self.s(8), cy, Rgba::rgb(255, 255, 255));
+            self.text_c(cv, self.f.tiny, &initial, l + self.s(8), cy, self.col.on(ac));
             let nm = cv.ellipsize(self.f.small, &name, nw - self.s(24));
             text_mid(cv, self.f.small, &nm, l + self.s(24), cy, self.col.fg);
             let br = Rect { l: l + nw, t: cy - self.s(4), r: rr - vw - self.s(8), b: cy + self.s(4) };
@@ -1846,21 +1846,32 @@ impl Draw<'_> {
             let parked = lv.parked.contains(&(i as u32));
             cv.fill_round(t, self.sf(5.0), self.sub);
             let c = if e { eff } else { base };
+            let tile = crate::look::over(self.sub, self.col.card);
+            let (mut fill_top, mut level) = (t.b, tile);
             if !parked {
                 let fh = (th as f32 * v / 100.0).round() as i32;
                 if fh > 0 {
-                    cv.fill_round(Rect { t: t.b - fh.max(2), ..t }, self.sf(4.0), self.heat(c, *v).with_a(200));
+                    let fill = self.heat(c, *v).with_a(200);
+                    cv.fill_round(Rect { t: t.b - fh.max(2), ..t }, self.sf(4.0), fill);
+                    fill_top = t.b - fh.max(2);
+                    level = crate::look::over(fill, tile);
                 }
             }
-            cv.text(self.f.tiny, &i.to_string(), t.l + self.s(5), t.t + self.s(3), self.col.dim);
+            // Where the load fill has risen behind a label, that part takes its ink from the fill.
+            let on = self.col.on(level);
+            let n = i.to_string();
+            self.split_ink(cv, t, fill_top, self.col.dim, on, |cv, ink| {
+                cv.text(self.f.tiny, &n, t.l + self.s(5), t.t + self.s(3), ink);
+            });
             let lab = if parked {
                 "zz".to_string()
             } else {
                 lv.core_mhz.get(i).filter(|f| **f > 0.0).map_or(format!("{:.0}%", v), |f| format!("{:.1}", f / 1000.0))
             };
-            self.text_c(cv, self.f.cap, &lab, (t.l + t.r) / 2, t.b - self.s(14), if parked { self.col.dim } else { self.col.fg });
+            let lab_c = if parked { self.col.dim } else { self.col.fg };
+            self.split_ink(cv, t, fill_top, lab_c, on, |cv, ink| self.text_c(cv, self.f.cap, &lab, (t.l + t.r) / 2, t.b - self.s(14), ink));
             if e {
-                cv.text_right(self.f.tiny, "E", t.r - self.s(5), t.t + self.s(3), eff);
+                self.split_ink(cv, t, fill_top, self.col.legible(eff, tile), on, |cv, ink| cv.text_right(self.f.tiny, "E", t.r - self.s(5), t.t + self.s(3), ink));
             }
         }
         let rows = (n as i32 + cols - 1) / cols;
@@ -2250,17 +2261,19 @@ impl Draw<'_> {
     /// Accent button that restarts the app elevated, with a small shield.
     fn admin_button(&self, cv: &mut Canvas, b: Rect, h: Hit) {
         let hot = self.is_hot(h);
-        cv.fill_round(b, b.h() as f32 / 2.0, if hot { self.col.accent.mix(self.col.fg, 0.15) } else { self.col.accent });
-        let white = Rgba::rgb(255, 255, 255);
+        let fill = if hot { self.col.accent_fill.mix(self.col.fg, 0.15) } else { self.col.accent_fill };
+        cv.fill_round(b, b.h() as f32 / 2.0, fill);
+        // Ink from the fill: the accent is bright in some looks (Lime, Bento), deep in others.
+        let ink = self.col.on(fill);
         // Shield: a rounded block narrowing to a point.
         let (sx, cy) = (b.l + self.s(14), (b.t + b.b) / 2);
         let (hw, top, mid, bot) = (self.s(5), cy - self.s(6), cy + self.s(1), cy + self.s(7));
-        cv.fill_round(Rect { l: sx - hw, t: top, r: sx + hw, b: mid }, self.sf(1.5), white);
+        cv.fill_round(Rect { l: sx - hw, t: top, r: sx + hw, b: mid }, self.sf(1.5), ink);
         for k in 0..(bot - mid) {
             let w = hw - hw * k / (bot - mid).max(1);
-            cv.fill_rect(Rect { l: sx - w, t: mid + k, r: sx + w, b: mid + k + 1 }, white);
+            cv.fill_rect(Rect { l: sx - w, t: mid + k, r: sx + w, b: mid + k + 1 }, ink);
         }
-        text_mid(cv, self.f.cap, "Run as administrator", b.l + self.s(26), cy, white);
+        text_mid(cv, self.f.cap, "Run as administrator", b.l + self.s(26), cy, ink);
     }
 
     fn traffic_card(&self, cv: &mut Canvas, r: Rect) {
@@ -2286,8 +2299,9 @@ impl Draw<'_> {
                 note(cv, "Windows shares bytes per app only with an administrator.");
                 if let Some(b) = self.hit_rect(Hit::Elevate) {
                     let hot = self.is_hot(Hit::Elevate);
-                    cv.fill_round(b, self.sf(5.0), if hot { self.col.accent.mix(self.col.fg, 0.15) } else { self.col.accent });
-                    self.text_c(cv, self.f.cap, "Restart as administrator", (b.l + b.r) / 2, (b.t + b.b) / 2, Rgba::rgb(255, 255, 255));
+                    let fill = if hot { self.col.accent_fill.mix(self.col.fg, 0.15) } else { self.col.accent_fill };
+                    cv.fill_round(b, self.sf(5.0), fill);
+                    self.text_c(cv, self.f.cap, "Restart as administrator", (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.on(fill));
                 }
             }
             AppNet::Failed => note(cv, "Windows would not start the traffic counter."),
@@ -2319,8 +2333,9 @@ impl Draw<'_> {
         cv.text(self.f.small, &t, l, y, self.col.dim);
         if let Some(b) = self.hit_rect(Hit::Elevate) {
             let hot = self.is_hot(Hit::Elevate);
-            cv.fill_round(b, self.sf(5.0), if hot { self.col.accent.mix(self.col.fg, 0.15) } else { self.col.accent });
-            self.text_c(cv, self.f.cap, "Restart as administrator", (b.l + b.r) / 2, (b.t + b.b) / 2, Rgba::rgb(255, 255, 255));
+            let fill = if hot { self.col.accent_fill.mix(self.col.fg, 0.15) } else { self.col.accent_fill };
+            cv.fill_round(b, self.sf(5.0), fill);
+            self.text_c(cv, self.f.cap, "Restart as administrator", (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.on(fill));
         }
     }
 }
