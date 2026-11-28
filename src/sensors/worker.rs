@@ -49,6 +49,7 @@ impl Worker {
         let target = hwnd as isize;
         let _ = std::thread::Builder::new().name("sensors".into()).spawn(move || {
             let mut sensors = Sensors::new();
+            let mut first = true;
             let (m, cv) = &*t;
             loop {
                 let (opts, baseline) = {
@@ -65,11 +66,13 @@ impl Worker {
                 };
                 let p = crate::perf::span("sample");
                 let t0 = std::time::Instant::now();
-                let (snap, stages) = sensors.sample_timed(&opts);
+                let (snap, stages, prime) = sensors.sample_timed(&opts);
                 let snap = snap.clone();
                 let detail = opts.detail.then(|| sensors.detail().clone());
                 drop(p);
-                crate::perf::slow_sample(t0.elapsed().as_millis(), opts.detail, &stages);
+                let work = t0.elapsed().as_millis().saturating_sub(prime as u128);
+                crate::perf::slow_sample(work, opts.detail, &stages, first);
+                first = false;
                 {
                     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
                     st.busy = false;

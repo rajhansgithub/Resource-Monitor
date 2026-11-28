@@ -177,20 +177,27 @@ impl Stages {
         STAGE.store(s as u8, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// End of the sample: the slowest stages, slowest first ("PDH collect 190 ms, processes 9 ms").
-    pub fn finish(mut self) -> String {
+    /// End of the sample: the slowest stages, slowest first ("PDH collect 190 ms, processes 9 ms"),
+    /// and the time spent waiting on purpose to prime new counters (not work).
+    pub fn finish(mut self) -> (String, f32) {
         self.enter(Stage::Idle);
+        let prime = self.ms[Stage::Prime as usize];
         let mut v: Vec<(usize, f32)> = self.ms.iter().copied().enumerate().filter(|(i, ms)| *i != 0 && *ms >= 1.0).collect();
         v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        v.iter().take(4).map(|(i, ms)| format!("{} {:.0} ms", STAGE_NAMES[*i], ms)).collect::<Vec<_>>().join(", ")
+        (v.iter().take(4).map(|(i, ms)| format!("{} {:.0} ms", STAGE_NAMES[*i], ms)).collect::<Vec<_>>().join(", "), prime)
     }
 }
 
-/// Log a slow sensor sample with what took the time, at most once a minute.
-pub fn slow_sample(ms: u128, detail: bool, breakdown: &str) {
+/// Log a slow sensor sample with what took the time, at most once a minute. `ms` leaves
+/// out the priming pause. The process's first sample also loads the PDH libraries: it only
+/// counts as slow past the startup budget (the startup milestones time it too).
+pub fn slow_sample(ms: u128, detail: bool, breakdown: &str, first: bool) {
     use std::sync::Mutex;
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-    if ms < SLOW_SAMPLE_MS {
+    if first && on() {
+        crate::util::diag(&format!("first sensor sample {ms} ms (detail {detail}): {breakdown}"));
+    }
+    if ms < if first { STARTUP_BUDGET_MS } else { SLOW_SAMPLE_MS } {
         return;
     }
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());

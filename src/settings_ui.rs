@@ -2435,8 +2435,6 @@ impl Ui {
         (c.layer != Layer::Menu || (cy >= mt && cy < mb)).then_some(cy)
     }
 
-    /// Show page `p`. `record` = remember the current page for Back.
-    /// Insights data is loaded by the caller (it needs the `App`).
     /// The Monitor page is not on screen: keep its history going while warm, else forget it.
     fn mon_hidden(&mut self, a: &crate::app::App) {
         if monitor_warm() {
@@ -2459,6 +2457,8 @@ impl Ui {
         }
     }
 
+    /// Show page `p`. `record` = remember the current page for Back.
+    /// Insights data is loaded by the caller (it needs the `App`).
     fn navigate(&mut self, p: Page, record: bool) -> bool {
         self.overlay = false;
         self.tip = None;

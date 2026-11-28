@@ -182,7 +182,7 @@ pub struct Sensors {
 
 impl Sensors {
     pub fn new() -> Self {
-        Sensors {
+        let s = Sensors {
             snap: Snapshot::default(),
             clock: Clock::new(),
             cpu: cpu::Cpu::default(),
@@ -199,11 +199,26 @@ impl Sensors {
             gpu_pids: Vec::new(),
             primed: 0,
             pdh: pdh::Query::open(),
-        }
+        };
+        s.warm_up()
     }
 
-    /// `sample`, plus what took the time ("PDH collect 190 ms, processes 9 ms").
-    pub fn sample_timed(&mut self, opts: &SampleOpts) -> (&Snapshot, String) {
+    /// Runs as the sensor thread starts, before the first tick: the first counter added in a
+    /// process loads the PDH libraries and counter names (a few hundred ms). Done here, the
+    /// first sample is not held up by it, and CPU has a previous reading by then.
+    fn warm_up(mut self) -> Self {
+        if let Some(q) = &self.pdh {
+            self.cpu.attach(q);
+            self.perf.attach(q);
+            q.collect();
+            self.primed = q.added();
+        }
+        self
+    }
+
+    /// Take a sample. Also returns what took the time ("PDH collect 190 ms, processes 9 ms")
+    /// and how long it paused to prime new counters, ms.
+    pub fn sample_timed(&mut self, opts: &SampleOpts) -> (&Snapshot, String, f32) {
         use crate::perf::Stage;
         let mut st = crate::perf::Stages::start();
         let mut owned;
@@ -315,7 +330,8 @@ impl Sensors {
         let s = &mut self.snap;
         s.battery = power::battery();
         s.uptime_secs = power::uptime_secs();
-        (&self.snap, st.finish())
+        let (breakdown, prime) = st.finish();
+        (&self.snap, breakdown, prime)
     }
 
     /// Monitor page detail from the last sample taken with `SampleOpts::detail`.
@@ -342,7 +358,7 @@ mod tests {
         let mut s = Sensors::new();
         let opts = SampleOpts { detail: true, gpu: true, disk: true, procs: true, bt: true, ..Default::default() };
         let t = std::time::Instant::now();
-        let (snap, stages) = s.sample_timed(&opts);
+        let (snap, stages, _) = s.sample_timed(&opts);
         let snap = snap.clone();
         let ms = t.elapsed().as_millis();
         let d = s.detail().clone();
@@ -361,7 +377,8 @@ mod tests {
         assert!(snap.uptime_secs > 0);
         let primed = s.primed;
         let t = std::time::Instant::now();
-        let (_, stages) = s.sample_timed(&opts);
+        let (_, stages, prime) = s.sample_timed(&opts);
+        assert_eq!(prime, 0.0);
         let ms = t.elapsed().as_millis();
         println!("second Monitor sample: {ms} ms ({stages})");
         assert_eq!(s.primed, primed, "the second sample primed again");
@@ -375,7 +392,8 @@ mod tests {
         st.enter(crate::perf::Stage::Collect);
         std::thread::sleep(std::time::Duration::from_millis(30));
         st.enter(crate::perf::Stage::Processes);
-        let b = st.finish();
+        let (b, prime) = st.finish();
         assert!(b.starts_with("PDH collect"), "{b}");
+        assert_eq!(prime, 0.0);
     }
 }
