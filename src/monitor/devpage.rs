@@ -556,6 +556,11 @@ impl Monitor {
             // The earbud fix, left of those.
             if self.bt_action().is_some() && x - self.sc(8) - dw > v.l + self.sc(260) {
                 self.hits.push((Rect { l: x - self.sc(8) - dw, r: x - self.sc(8), ..bs }, Hit::BtFix));
+                x -= self.sc(8) + dw;
+            }
+            let mw = self.sc(140);
+            if self.bt_module_label().is_some() && x - self.sc(8) - mw > v.l + self.sc(260) {
+                self.hits.push((Rect { l: x - self.sc(8) - mw, r: x - self.sc(8), ..bs }, Hit::BtModule));
             }
             return self.layout_bt(l, r, y);
         }
@@ -1482,11 +1487,12 @@ impl Draw<'_> {
         // Bluetooth page: a button to Windows' own Bluetooth settings on the right.
         let mut r = r;
         let fix = self.m.bt_action().map_or("", |a| a.label);
-        for (hit, label) in [(Hit::BtSettings, "Bluetooth settings"), (Hit::BtDebug, "Debug report"), (Hit::BtFix, fix)] {
+        let module = self.m.bt_module_label().unwrap_or("");
+        for (hit, label) in [(Hit::BtSettings, "Bluetooth settings"), (Hit::BtDebug, "Debug report"), (Hit::BtFix, fix), (Hit::BtModule, module)] {
             let Some(b) = self.hit_rect(hit) else { continue };
             let hot = self.is_hot(hit);
             // The fix is the one action that changes something: drawn in the verdict's colour.
-            let prime = hit == Hit::BtFix;
+            let prime = hit == Hit::BtFix || hit == Hit::BtModule;
             let fill = if prime { c.with_a(if hot { 90 } else { 60 }) } else if hot { self.col.fg.with_a(if self.dark() { 40 } else { 30 }) } else { self.col.card };
             cv.fill_round(b, b.h() as f32 / 2.0, fill);
             cv.stroke_round(b, b.h() as f32 / 2.0, if prime { c } else { self.col.card_border });

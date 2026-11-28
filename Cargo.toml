@@ -1,6 +1,6 @@
 [package]
 name = "resmon"
-version = "2.23.1"
+version = "2.24.0"
 edition = "2021"
 authors = ["Emulsion Labs"]
 description = "Ultra-light taskbar resource monitor for Windows 10/11"
@@ -65,6 +65,8 @@ features = [
   # Copy the outage log.
   "Win32_System_DataExchange",
   "Win32_System_Memory",
+  # Helper modules die with the app (src/sensors/deep/btmod.rs).
+  "Win32_System_JobObjects",
 ]
 
 # COM bindings for UI Automation (locating taskbar app buttons). Shares

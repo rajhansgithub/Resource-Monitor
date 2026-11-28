@@ -217,6 +217,25 @@ impl Monitor {
         });
     }
 
+    /// The module button's label, when it has something to offer.
+    pub(super) fn bt_module_label(&self) -> Option<&'static str> {
+        use crate::sensors::deep::btmod::{available, is_apple, Get};
+        if !self.bt().iter().any(is_apple) || available() {
+            return None;
+        }
+        match self.bt_get.lock().map(|g| g.clone()).unwrap_or_default() {
+            Get::Working => Some("Downloading\u{2026}"),
+            Get::Done => None,
+            Get::Idle | Get::Failed(..) => Some("AirPods L / R levels"),
+        }
+    }
+
+    pub fn bt_module_click(&mut self) {
+        if self.bt_module_label().is_some() {
+            crate::sensors::deep::btmod::download_async(&self.bt_get);
+        }
+    }
+
     /// The fix's progress or outcome as the verdict, while it is news.
     fn fix_verdict(&self) -> Option<(crate::insights::Tone, String, String)> {
         use crate::insights::Tone;
@@ -247,6 +266,17 @@ impl Monitor {
         use crate::insights::Tone;
         if let Some(v) = self.fix_verdict() {
             return v;
+        }
+        {
+            use crate::sensors::deep::btmod::Get;
+            match self.bt_get.lock().map(|g| g.clone()).unwrap_or_default() {
+                Get::Working => return (Tone::Info, "Getting the Bluetooth extras module\u{2026}".into(), "About 300 KB from this version's GitHub release, checked against its built-in checksum.".into()),
+                Get::Failed(e, at) if at.elapsed().as_secs() < 60 => return (Tone::Bad, "The Bluetooth extras module did not download.".into(), e),
+                Get::Done if !self.bt().iter().any(|d| d.left.is_some() || d.right.is_some()) => {
+                    return (Tone::Good, "Bluetooth extras installed.".into(), "AirPods and Beats show left, right and case once their case lid opens or they are in use near this PC.".into())
+                }
+                _ => {}
+            }
         }
         let b = self.bt();
         let on = b.iter().filter(|d| d.connected).count();

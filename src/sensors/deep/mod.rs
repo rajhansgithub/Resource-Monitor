@@ -6,6 +6,7 @@
 pub mod battery;
 pub mod bluetooth;
 pub mod btaudio;
+pub mod btmod;
 pub mod cpu;
 pub mod disk;
 pub mod display;

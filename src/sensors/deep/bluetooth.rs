@@ -1368,17 +1368,33 @@ fn spawn() -> Shared {
     let _ = std::thread::Builder::new().name("bt-reader".into()).spawn(move || {
         let (m, cv) = &*t;
         let mut logi = super::logi::Logi::default();
+        let mut helper = super::btmod::Helper::default();
+        let demo_env = std::env::var_os("RESMON_BT_DEMO").is_some();
         loop {
             {
                 let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
                 while !st.job {
-                    st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                    let (g, to) = cv.wait_timeout(st, IDLE_STOP).unwrap_or_else(|e| e.into_inner());
+                    st = g;
+                    // Nobody looked for a while (Monitor closed): stop the helper's BLE scan.
+                    if to.timed_out() && !st.job && helper.running() {
+                        drop(st);
+                        helper.tick(false);
+                        st = m.lock().unwrap_or_else(|e| e.into_inner());
+                    }
                 }
                 st.job = false;
             }
             let t0 = std::time::Instant::now();
             // CI has no Bluetooth radio: RESMON_BT_DEMO fills the page with example devices.
-            let list = if std::env::var_os("RESMON_BT_DEMO").is_some() { demo() } else { read_with(&mut logi) };
+            let list = if demo_env {
+                demo()
+            } else {
+                let mut list = read_with(&mut logi);
+                helper.tick(list.iter().any(super::btmod::is_apple));
+                super::btmod::apply(&mut list, &helper.readings());
+                list
+            };
             let ms = t0.elapsed().as_secs_f32() * 1000.0;
             crate::perf::record("bluetooth", ms);
             if ms >= SLOW_READ_MS {
@@ -1389,6 +1405,9 @@ fn spawn() -> Shared {
     });
     s
 }
+
+/// The helper module stops when no read was asked for this long.
+const IDLE_STOP: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// A Bluetooth read slower than this is logged to diagnostics.log.
 const SLOW_READ_MS: f32 = 500.0;

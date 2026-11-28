@@ -25,7 +25,27 @@ jobs:
       - name: Test
         run: cargo test --release -- --show-output
       - name: Build
-        run: cargo build --release
+        shell: pwsh
+        run: |
+          # The helper module first: its SHA-256 is baked into the app, which only runs
+          # (or keeps a download of) a helper with exactly this hash.
+          cargo build --release --bin mod_bluetooth
+          $env:RESMON_MOD_BT_SHA256 = (Get-FileHash target/release/mod_bluetooth.exe -Algorithm SHA256).Hash.ToLower()
+          Write-Host "mod_bluetooth.exe sha256 $env:RESMON_MOD_BT_SHA256"
+          cargo build --release --bin ResourceMonitor
+          Get-Item target/release/ResourceMonitor.exe, target/release/mod_bluetooth.exe | ForEach-Object { "{0}: {1:N0} KB" -f $_.Name, ($_.Length / 1KB) }
+      - name: Bluetooth helper module starts and ends with its stdin
+        shell: pwsh
+        run: |
+          $psi = New-Object System.Diagnostics.ProcessStartInfo "target/release/mod_bluetooth.exe"
+          $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $first = $p.StandardOutput.ReadLineAsync()
+          if (-not $first.Wait(10000)) { $p.Kill(); Write-Error "helper printed nothing in 10 s"; exit 1 }
+          Write-Host "helper said: $($first.Result)"
+          $p.StandardInput.Close()
+          if (-not $p.WaitForExit(10000)) { $p.Kill(); Write-Error "helper did not exit after stdin closed"; exit 1 }
+          Write-Host "helper exited with $($p.ExitCode)"
       - name: Run app, screenshot the live coin on the Achievements page, one per tier
         shell: pwsh
         run: |
@@ -783,6 +803,7 @@ jobs:
           name: ResourceMonitor
           path: |
             target/release/ResourceMonitor.exe
+            target/release/mod_bluetooth.exe
             dist/Setup_ResourceMonitor.exe
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
@@ -794,4 +815,5 @@ jobs:
           generate_release_notes: true
           files: |
             target/release/ResourceMonitor.exe
+            target/release/mod_bluetooth.exe
             dist/Setup_ResourceMonitor.exe
