@@ -1,6 +1,6 @@
 ; Inno Setup script. Build the exe first: cargo build --release
 #define MyAppName "Resource Monitor"
-#define MyAppVersion "2.23.4"
+#define MyAppVersion "2.24.0"
 #define MyAppPublisher "Emulsion Labs"
 #define MyAppURL "https://github.com/rajhansgithub/Windows_Resource_Monitoring_Tool"
 #define MyAppExeName "ResourceMonitor.exe"
@@ -48,11 +48,23 @@ CloseApplications=yes
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Types]
+Name: "full"; Description: "Full installation"
+Name: "compact"; Description: "App only"
+Name: "custom"; Description: "Custom"; Flags: iscustom
+
+[Components]
+Name: "main"; Description: "Resource Monitor"; Types: full compact custom; Flags: fixed
+; Optional modules. Each is a small helper exe the app starts only when it is needed.
+Name: "btextras"; Description: "Bluetooth extras: AirPods and Beats left / right / case levels (about 500 KB)"; Types: full
+
 [Tasks]
 Name: "autostart"; Description: "Start with Windows"; GroupDescription: "Options:"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [InstallDelete]
+; Unticked on an update: remove the module the earlier install put there.
+Type: files; Name: "{app}\modules\bluetooth\mod_bluetooth.exe"; Components: not btextras
 ; Pre-2.13 shortcuts sat loose in the Start Menu and point at the old folder.
 Type: files; Name: "{autoprograms}\{#MyAppName}.lnk"
 Type: files; Name: "{autoprograms}\{#MyAppName} - Data Usage.lnk"
@@ -60,7 +72,8 @@ Type: files; Name: "{autoprograms}\{#MyAppName} - Data Usage.lnk"
 Type: files; Name: "{autodesktop}\{#MyAppName}.lnk"
 
 [Files]
-Source: "target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Components: main
+Source: "target\release\mod_bluetooth.exe"; DestDir: "{app}\modules\bluetooth"; Flags: ignoreversion; Components: btextras
 ; Font licenses (SIL OFL) for the fonts built into the exe
 Source: "res\fonts\OFL-*.txt"; DestDir: "{app}\fonts"; Flags: ignoreversion
 
@@ -83,6 +96,7 @@ Type: files; Name: "{app}\ResourceMonitor.new.exe"
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: runhidden; RunOnceId: "KillApp"
+Filename: "taskkill.exe"; Parameters: "/F /IM mod_bluetooth.exe"; Flags: runhidden; RunOnceId: "KillBtModule"
 
 [Code]
 var

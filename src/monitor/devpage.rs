@@ -548,8 +548,19 @@ impl Monitor {
             self.hits.push((bs, Hit::BtSettings));
             // Debug report button left of it, when the card is wide enough for both.
             let dw = self.sc(120);
-            if bs.l - self.sc(8) - dw > v.l + self.sc(260) {
-                self.hits.push((Rect { l: bs.l - self.sc(8) - dw, r: bs.l - self.sc(8), ..bs }, Hit::BtDebug));
+            let mut x = bs.l;
+            if x - self.sc(8) - dw > v.l + self.sc(260) {
+                self.hits.push((Rect { l: x - self.sc(8) - dw, r: x - self.sc(8), ..bs }, Hit::BtDebug));
+                x -= self.sc(8) + dw;
+            }
+            // The earbud fix, left of those.
+            if self.bt_action().is_some() && x - self.sc(8) - dw > v.l + self.sc(260) {
+                self.hits.push((Rect { l: x - self.sc(8) - dw, r: x - self.sc(8), ..bs }, Hit::BtFix));
+                x -= self.sc(8) + dw;
+            }
+            let mw = self.sc(140);
+            if self.bt_module_label().is_some() && x - self.sc(8) - mw > v.l + self.sc(260) {
+                self.hits.push((Rect { l: x - self.sc(8) - mw, r: x - self.sc(8), ..bs }, Hit::BtModule));
             }
             return self.layout_bt(l, r, y);
         }
@@ -1475,11 +1486,16 @@ impl Draw<'_> {
         let tx = x + dot + self.s(12);
         // Bluetooth page: a button to Windows' own Bluetooth settings on the right.
         let mut r = r;
-        for (hit, label) in [(Hit::BtSettings, "Bluetooth settings"), (Hit::BtDebug, "Debug report")] {
+        let fix = self.m.bt_action().map_or("", |a| a.label);
+        let module = self.m.bt_module_label().unwrap_or("");
+        for (hit, label) in [(Hit::BtSettings, "Bluetooth settings"), (Hit::BtDebug, "Debug report"), (Hit::BtFix, fix), (Hit::BtModule, module)] {
             let Some(b) = self.hit_rect(hit) else { continue };
             let hot = self.is_hot(hit);
-            cv.fill_round(b, b.h() as f32 / 2.0, if hot { self.col.fg.with_a(if self.dark() { 40 } else { 30 }) } else { self.col.card });
-            cv.stroke_round(b, b.h() as f32 / 2.0, self.col.card_border);
+            // The fix is the one action that changes something: drawn in the verdict's colour.
+            let prime = hit == Hit::BtFix || hit == Hit::BtModule;
+            let fill = if prime { c.with_a(if hot { 90 } else { 60 }) } else if hot { self.col.fg.with_a(if self.dark() { 40 } else { 30 }) } else { self.col.card };
+            cv.fill_round(b, b.h() as f32 / 2.0, fill);
+            cv.stroke_round(b, b.h() as f32 / 2.0, if prime { c } else { self.col.card_border });
             self.text_c(cv, self.f.small, label, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.fg);
             r.r = r.r.min(b.l - self.s(4));
         }
