@@ -56,7 +56,7 @@ Name: "custom"; Description: "Custom"; Flags: iscustom
 [Components]
 Name: "main"; Description: "Resource Monitor"; Types: full compact custom; Flags: fixed
 ; Optional modules. Each is a small helper exe the app starts only when it is needed.
-Name: "btextras"; Description: "Bluetooth extras: AirPods and Beats left / right / case levels (about 300 KB)"; Types: full
+Name: "btextras"; Description: "Bluetooth extras: AirPods and Beats left / right / case levels (about 500 KB)"; Types: full
 
 [Tasks]
 Name: "autostart"; Description: "Start with Windows"; GroupDescription: "Options:"

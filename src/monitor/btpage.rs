@@ -91,6 +91,8 @@ fn state(d: &BtDevice) -> String {
             "Charging".into()
         } else if d.hands_free_off {
             "Connected \u{00B7} Hands-Free off, no level".into()
+        } else if d.hands_free_idle {
+            "Connected \u{00B7} Hands-Free not linked, no level".into()
         } else if d.receiver {
             "Connected \u{00B7} via receiver".into()
         } else {
@@ -177,7 +179,7 @@ impl Monitor {
         }
         let b = self.bt();
         let classic = |d: &&BtDevice| is_audio(d) && d.classic && d.addr.is_some();
-        if let Some(i) = b.iter().position(|d| classic(&d) && d.hands_free_off) {
+        if let Some(i) = b.iter().position(|d| classic(&d) && (d.hands_free_off || d.hands_free_idle)) {
             return Some(Action { dev: i, mic_on: false, label: "Fix battery" });
         }
         let i = b.iter().position(|d| classic(&d) && d.connected).or_else(|| b.iter().position(|d| classic(&d)))?;
@@ -255,7 +257,7 @@ impl Monitor {
                     (Outcome::Done, true) => (Tone::Info, format!("{name}: mic back on."), "Apps can use it again; Windows switches to call mode while they do.".into()),
                     (Outcome::Cancelled, _) => (Tone::Info, "Admin prompt declined. Nothing changed.".into(), "Turning a Bluetooth service on needs admin rights once.".into()),
                     (Outcome::Refused, _) => (Tone::Bad, "Windows refused the change.".into(), "Turn Hands-Free on in Control Panel > Devices and Printers > the device > Services, then press the button again.".into()),
-                    (Outcome::NoEndpoint, _) => (Tone::Info, format!("{name}: Hands-Free is on; no mic endpoint yet."), "Connect the earbuds, then press the button again to turn the mic off.".into()),
+                    (Outcome::NoEndpoint, _) => (Tone::Info, format!("{name}: Hands-Free is on, mic off, but not linked yet."), "Put the earbuds in the case for 10 s, take them out, then check again. The level arrives once Hands-Free links.".into()),
                     (Outcome::Failed, _) => (Tone::Bad, "The change did not go through.".into(), "Details in diagnostics.log. The Debug report shows the endpoints.".into()),
                 })
             }
@@ -270,7 +272,7 @@ impl Monitor {
         {
             use crate::sensors::deep::btmod::Get;
             match self.bt_get.lock().map(|g| g.clone()).unwrap_or_default() {
-                Get::Working => return (Tone::Info, "Getting the Bluetooth extras module\u{2026}".into(), "About 300 KB from this version's GitHub release, checked against its built-in checksum.".into()),
+                Get::Working => return (Tone::Info, "Getting the Bluetooth extras module\u{2026}".into(), "About 500 KB from this version's GitHub release, checked against its built-in checksum.".into()),
                 Get::Failed(e, at) if at.elapsed().as_secs() < 60 => return (Tone::Bad, "The Bluetooth extras module did not download.".into(), e),
                 Get::Done if !self.bt().iter().any(|d| d.left.is_some() || d.right.is_some()) => {
                     return (Tone::Good, "Bluetooth extras installed.".into(), "AirPods and Beats show left, right and case once their case lid opens or they are in use near this PC.".into())
@@ -290,7 +292,13 @@ impl Monitor {
         }
         match b.iter().filter(|d| d.connected).filter_map(|d| level(d).map(|l| (l, d))).min_by_key(|x| x.0) {
             Some((l, d)) => (Tone::Good, "Every connected device has charge.".into(), format!("Lowest: {} at {l}% \u{00B7} {sub}", d.name)),
-            None => match b.iter().find(|d| d.connected && d.hands_free_off) {
+            None => match b.iter().find(|d| d.connected && d.hands_free_idle) {
+                Some(d) => (
+                    Tone::Info,
+                    format!("{}: Hands-Free is on but not linked, so no battery level.", d.name),
+                    "Fix battery reconnects Hands-Free for the level and turns its mic off, so audio never drops to call mode.".into(),
+                ),
+                None => match b.iter().find(|d| d.connected && d.hands_free_off) {
                 // Classic levels come over Hands-Free: say so instead of a bare "no level".
                 Some(d) => (
                     Tone::Info,
@@ -298,6 +306,7 @@ impl Monitor {
                     "Fix battery turns Hands-Free on for the level and its mic off, so audio never drops to call mode.".into(),
                 ),
                 None => (Tone::Info, format!("{on} connected. None report a battery level."), sub),
+                },
             },
         }
     }

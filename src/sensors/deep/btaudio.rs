@@ -15,8 +15,8 @@
 use std::time::{Duration, Instant};
 use windows::core::{Interface, GUID, HRESULT, PCWSTR};
 use windows::Win32::Media::Audio::{
-    eCapture, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE, DEVICE_STATE_DISABLED,
-    DEVICE_STATEMASK_ALL,
+    eCapture, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE, DEVICE_STATE_ACTIVE, DEVICE_STATE_DISABLED,
+    DEVICE_STATE_NOTPRESENT, DEVICE_STATE_UNPLUGGED, DEVICE_STATEMASK_ALL,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
 use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
@@ -37,6 +37,11 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn disabled(&self) -> bool {
         self.state == DEVICE_STATE_DISABLED.0
+    }
+
+    /// The profile behind it is not connected right now.
+    fn unplugged(&self) -> bool {
+        self.state == DEVICE_STATE_UNPLUGGED.0
     }
 
     /// Belongs to the Hands-Free service.
@@ -105,7 +110,8 @@ pub fn parse_guid(s: &str) -> Option<u128> {
 /// speaker only when the device also has another (music) speaker endpoint. A PC with
 /// Windows 11's single combined endpoint keeps it; disabling the mic is enough there.
 pub fn hands_free_endpoints(all: &[Endpoint], container: u128) -> Vec<Endpoint> {
-    let mine: Vec<&Endpoint> = all.iter().filter(|e| e.container == Some(container)).collect();
+    // Stale endpoints of an earlier pairing (not present) are left alone.
+    let mine: Vec<&Endpoint> = all.iter().filter(|e| e.container == Some(container) && e.state != DEVICE_STATE_NOTPRESENT.0).collect();
     let renders: Vec<&&Endpoint> = mine.iter().filter(|e| !e.capture).collect();
     let hf_render = |e: &Endpoint| !e.capture && (e.hands_free() || e.form_factor == Some(FORM_HEADSET));
     let music = renders.iter().filter(|e| !hf_render(e)).count();
@@ -119,6 +125,14 @@ pub fn hands_free_endpoints(all: &[Endpoint], container: u128) -> Vec<Endpoint> 
 pub fn mic_off(all: &[Endpoint], container: u128) -> bool {
     let hf = hands_free_endpoints(all, container);
     hf.iter().any(|e| e.capture) && hf.iter().all(Endpoint::disabled)
+}
+
+/// Hands-Free is installed but not connected: every Hands-Free endpoint is unplugged.
+/// While the music endpoint plays, this means Windows never set up the Hands-Free link
+/// (common right after the service was turned back on), so no level arrives.
+pub fn hands_free_idle(all: &[Endpoint], container: u128) -> bool {
+    let hf = hands_free_endpoints(all, container);
+    hf.iter().any(|e| e.capture) && hf.iter().all(Endpoint::unplugged)
 }
 
 /// What a fix attempt ended with.
@@ -156,17 +170,28 @@ impl FixResult {
 /// Blocking (up to ~20 s while Windows installs the Hands-Free endpoints): call off the UI thread.
 pub fn fix(addr: u64, container: u128, mic_on: bool) -> FixResult {
     if !mic_on {
+        // Installed but never connected: turning the service off and on makes Windows
+        // set the Hands-Free link up again (what a manual disconnect / connect does).
+        if hands_free_idle(&endpoints(), container) {
+            match set_hands_free(addr, false) {
+                0 => std::thread::sleep(Duration::from_millis(1500)),
+                5 => return FixResult::NeedsAdmin,
+                e => crate::util::diag(&format!("bluetooth fix: Hands-Free off (to reconnect) failed, error {e}")),
+            }
+        }
         match set_hands_free(addr, true) {
             0 => {}
             5 => return FixResult::NeedsAdmin,
             e => crate::util::diag(&format!("bluetooth fix: enabling Hands-Free failed, error {e}")),
         }
     }
-    // Windows adds the Hands-Free endpoints a few seconds after the service comes on.
+    // Windows adds the Hands-Free endpoints, then connects them, a few seconds after the
+    // service comes on. Wait for a connected (or already disabled) mic.
     let t0 = Instant::now();
     let eps = loop {
         let eps = hands_free_endpoints(&endpoints(), container);
-        if eps.iter().any(|e| e.capture) || mic_on || t0.elapsed() > Duration::from_secs(20) {
+        let up = eps.iter().any(|e| e.capture && (e.state == DEVICE_STATE_ACTIVE.0 || e.disabled()));
+        if up || mic_on || t0.elapsed() > Duration::from_secs(20) {
             break eps;
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -174,6 +199,8 @@ pub fn fix(addr: u64, container: u128, mic_on: bool) -> FixResult {
     if eps.is_empty() {
         return if mic_on { FixResult::Done } else { FixResult::NoEndpoint };
     }
+    // Never connected: still turn the mic off (so call mode can't start later), but say so.
+    let idle = !mic_on && eps.iter().all(Endpoint::unplugged);
     let mut result = FixResult::Done;
     for e in &eps {
         if e.disabled() == !mic_on {
@@ -184,6 +211,9 @@ pub fn fix(addr: u64, container: u128, mic_on: bool) -> FixResult {
             crate::util::diag(&format!("bluetooth fix: SetEndpointVisibility({}, {mic_on}) = 0x{:08x}", e.name, hr.0 as u32));
             result = if hr == windows::Win32::Foundation::E_ACCESSDENIED { FixResult::NeedsAdmin } else { FixResult::Failed };
         }
+    }
+    if result == FixResult::Done && idle {
+        return FixResult::NoEndpoint;
     }
     result
 }
@@ -362,6 +392,24 @@ mod tests {
     fn args_round_trip() {
         let a: Vec<String> = fix_args(0xa4c3f0112233, 0x8c7ed206_3f8a_4827_b3ab_ae9e1faefc6c, false).split(' ').skip(1).map(String::from).collect();
         assert_eq!(parse_fix_args(&a), Some((0xa4c3f0112233, 0x8c7ed206_3f8a_4827_b3ab_ae9e1faefc6c, false)));
+    }
+
+    /// Real WF-C510 layout (probe 2026-11-28): music active, Hands-Free speaker + mic unplugged.
+    #[test]
+    fn idle_hands_free() {
+        let mut all = vec![
+            ep("Headphones (WF-C510)", false, 3, r"{2}.\\?\bthenum#{0000110b}"),
+            ep("Headset (WF-C510 Hands-Free)", false, 5, r"{2}.\\?\bthhfenum#bthhfpaudio"),
+            ep("Headset (WF-C510 Hands-Free)", true, 5, r"{2}.\\?\bthhfenum#bthhfpaudio"),
+            ep("Headphones (WF-C510) old", false, 3, ""),
+        ];
+        all[1].state = 8;
+        all[2].state = 8;
+        all[3].state = 4;
+        assert!(hands_free_idle(&all, 7));
+        assert_eq!(hands_free_endpoints(&all, 7).len(), 2);
+        all[2].state = 1;
+        assert!(!hands_free_idle(&all, 7));
     }
 
     #[test]

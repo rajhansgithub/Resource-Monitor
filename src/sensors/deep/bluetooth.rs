@@ -91,6 +91,9 @@ pub struct BtDevice {
     /// Hands-Free is on and every Hands-Free mic / speaker endpoint is disabled: the
     /// battery level comes through, audio stays in music mode.
     pub mic_off: bool,
+    /// Hands-Free is on but never connected (its endpoints are all unplugged): no level
+    /// until Windows sets the link up again.
+    pub hands_free_idle: bool,
 }
 
 // ---- property keys (from the Windows SDK headers: devpkey.h, devpropdef.h, BluetoothAEP) ----
@@ -545,6 +548,7 @@ fn mark_mic_off(list: &mut [BtDevice]) {
     for d in list.iter_mut().filter(|d| audio(d) && d.classic && !d.hands_free_off) {
         if let Some(c) = super::btaudio::parse_guid(&d.id) {
             d.mic_off = super::btaudio::mic_off(&eps, c);
+            d.hands_free_idle = d.connected && d.battery.is_none() && super::btaudio::hands_free_idle(&eps, c);
         }
     }
 }
@@ -946,8 +950,8 @@ pub fn debug_report() -> String {
     for d in read() {
         let _ = writeln!(
             o,
-            "{} | kind {:?} | connected {} | battery {:?} | classic {} le {} | hands-free off {} | mic off {} | receiver {} | container {}",
-            d.name, d.kind, d.connected, d.battery, d.classic, d.le, d.hands_free_off, d.mic_off, d.receiver, d.id
+            "{} | kind {:?} | connected {} | battery {:?} | classic {} le {} | hands-free off {} | hands-free idle {} | mic off {} | receiver {} | container {}",
+            d.name, d.kind, d.connected, d.battery, d.classic, d.le, d.hands_free_off, d.hands_free_idle, d.mic_off, d.receiver, d.id
         );
     }
 
