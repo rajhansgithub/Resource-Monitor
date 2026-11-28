@@ -351,8 +351,10 @@ pub struct App {
     last_save: Instant,
     /// The Monitor page was opened (detail asked for) and its first data has not landed yet.
     detail_wait: Option<Instant>,
-    /// The last sample asked for the Monitor page's detail.
+    /// The Monitor page was on screen at the last sample request.
     detail_on: bool,
+    /// Probe only (`RESMON_PERF`): sums for the values line the CI compares with Windows.
+    probe: Probe,
     adapters: Vec<AdapterInfo>,
     pub overlays: Vec<Overlay>,
     /// All taskbars found on the last refresh (for the Displays menu).
@@ -518,6 +520,7 @@ pub fn create(hinst: HINSTANCE, after_update: bool) -> Option<()> {
             last_save: Instant::now(),
             detail_wait: None,
             detail_on: false,
+            probe: Probe::default(),
             adapters: Vec::new(),
             overlays: Vec::new(),
             taskbars: Vec::new(),
@@ -786,8 +789,9 @@ impl App {
             disk: sh(Metric::DiskRead) || sh(Metric::DiskWrite) || sh(Metric::DiskActive) || self.detail_warm() || self.ins.enabled(),
             // Insights asks for process lists only while an incident or awake burst needs a culprit.
             procs: sh(Metric::TopProc) || self.detail_warm() || self.ins.wants_procs(),
-            // The Monitor page is on screen (no extra timer: it rides this tick).
-            detail: crate::settings_ui::monitor_visible(),
+            // The Monitor page is on screen, or was within the last minute: it stays warm so
+            // coming back shows live numbers and unbroken charts at once (no extra timer).
+            detail: crate::settings_ui::monitor_warm(),
             dev: crate::settings_ui::monitor_dev(),
             bt: self.m.s.mod_bluetooth,
         }
@@ -820,14 +824,22 @@ impl App {
     /// The sample timer: the sensor thread reads, `sampled` takes the result.
     pub fn request_sample(&mut self) {
         let opts = self.opts();
-        // Startup / reopen timing guard: from the Monitor page opening to its first data.
-        if opts.detail && !self.detail_on {
+        // Startup / reopen timing guard: from the Monitor page coming on screen to its first
+        // fresh data.
+        let vis = crate::settings_ui::monitor_visible();
+        if vis && !self.detail_on {
             self.detail_wait = Some(Instant::now());
-        } else if !opts.detail {
+        } else if !vis {
             self.detail_wait = None;
         }
-        self.detail_on = opts.detail;
+        self.detail_on = vis;
         self.sensors.request(opts, false);
+    }
+
+    /// Take a sample now instead of at the next tick (a page that shows live data came on
+    /// screen). Posted, so it runs after the current message.
+    pub fn kick_sample(&self) {
+        unsafe { PostMessageW(self.hwnd, WM_TIMER, T_SAMPLE, 0) };
     }
 
     /// A sample came back from the sensor thread.
@@ -838,12 +850,26 @@ impl App {
         }
         let _p = crate::perf::span("sample_ui");
         crate::perf::milestone("first sample");
+        crate::perf::sample_arrived(self.m.s.interval_ms, r.opts.detail);
         if let Some(d) = r.detail {
+            if crate::perf::on() && self.detail_wait.is_some() {
+                crate::util::diag(&format!(
+                    "Monitor data: per-core values {}, logical {}, processes {}, process rows {}, uptime {} s",
+                    d.core_pct.len(),
+                    d.logical,
+                    d.processes,
+                    d.procs.len(),
+                    r.snap.uptime_secs
+                ));
+            }
             crate::perf::milestone("first Monitor detail");
             if let Some(t) = self.detail_wait.take() {
                 crate::perf::page_data("Monitor", t.elapsed().as_millis());
             }
             self.detail = d;
+        }
+        if crate::perf::on() {
+            self.probe.add(&r.snap, r.opts.detail.then_some(&self.detail));
         }
         let opts = r.opts;
         let snap = r.snap;
@@ -2019,3 +2045,47 @@ mod tests {
     }
 }
 
+
+/// Values the app shows, averaged over 10 s and logged with the probe on, for the CI step that
+/// compares them with what Windows itself reports (Task Manager's sources).
+#[derive(Default)]
+struct Probe {
+    since: Option<Instant>,
+    n: u32,
+    cpu: f64,
+}
+
+impl Probe {
+    fn add(&mut self, s: &Snapshot, d: Option<&crate::sensors::detail::Detail>) {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        self.n += 1;
+        self.cpu += f64::from(s.cpu);
+        if since.elapsed().as_secs() < 10 {
+            return;
+        }
+        let mut line = format!(
+            "values: cpu {:.1} % (avg of {}), ram used {} MB of {} MB, uptime {} s",
+            self.cpu / f64::from(self.n.max(1)),
+            self.n,
+            s.ram_used / (1 << 20),
+            s.ram_total / (1 << 20),
+            s.uptime_secs
+        );
+        if let Some(d) = d {
+            let busy = d.core_pct.iter().filter(|v| v.is_finite()).count();
+            line += &format!(
+                ", processes {}, threads {}, handles {}, logical {}, cores {}, per-core values {}, process rows {}, commit {} MB",
+                d.processes,
+                d.threads,
+                d.handles,
+                d.logical,
+                d.cores,
+                busy,
+                d.procs.len(),
+                d.commit / (1 << 20)
+            );
+        }
+        crate::util::diag(&line);
+        *self = Probe { since: Some(Instant::now()), ..Default::default() };
+    }
+}

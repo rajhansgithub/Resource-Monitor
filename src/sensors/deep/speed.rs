@@ -122,7 +122,9 @@ impl Probe {
         let s = self.s.clone();
         let _ = std::thread::Builder::new().name("full-speed".into()).spawn(move || {
             let p = crate::perf::span("full-speed-probe");
+            let t0 = std::time::Instant::now();
             let f = Arc::new(probe());
+            crate::perf::slow_read("Full speed check", t0.elapsed().as_millis());
             drop(p);
             let mut g = s.lock().unwrap_or_else(|e| e.into_inner());
             *g = (false, Some(f));
