@@ -24,14 +24,14 @@ fn status_ok(cstatus: u32) -> bool {
     cstatus == PDH_CSTATUS_VALID_DATA || cstatus == PDH_CSTATUS_NEW_DATA
 }
 
-pub struct Query(isize);
+pub struct Query(isize, std::cell::Cell<u32>);
 
 impl Query {
     pub fn open() -> Option<Query> {
         let mut h = 0isize;
         // SAFETY: valid out pointer; null data source = real-time data.
         let r = unsafe { PdhOpenQueryW(null(), 0, &mut h) };
-        (r == 0 && h != 0).then_some(Query(h))
+        (r == 0 && h != 0).then_some(Query(h, std::cell::Cell::new(0)))
     }
 
     /// Adds a counter by its English path. `None` if it does not exist on this system.
@@ -40,7 +40,17 @@ impl Query {
         let mut c = 0isize;
         // SAFETY: `w` is NUL-terminated and outlives the call.
         let r = unsafe { PdhAddEnglishCounterW(self.0, w.as_ptr(), 0, &mut c) };
-        (r == 0 && c != 0).then_some(Counter(c))
+        let ok = r == 0 && c != 0;
+        if ok {
+            self.1.set(self.1.get().wrapping_add(1));
+        }
+        ok.then_some(Counter(c))
+    }
+
+    /// Counters added so far (ever). A change since the last collection means some rate
+    /// counters have no previous value yet: their first reading needs a second collection.
+    pub fn added(&self) -> u32 {
+        self.1.get()
     }
 
     /// Collects one sample for every counter in the query.

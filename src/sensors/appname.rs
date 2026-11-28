@@ -102,3 +102,59 @@ mod tests {
         assert_eq!(super::bare(".exe"), ".exe");
     }
 }
+
+// ---- background lookups ------------------------------------------------------------------------
+
+/// Version resources are read from disk (and scanned by antivirus on first touch): tens of
+/// milliseconds for a cold file. The Monitor page asks here and picks the answers up on later
+/// ticks, so its UI thread never waits on a file.
+mod bg {
+    use std::sync::{Arc, Condvar, Mutex, OnceLock};
+
+    #[derive(Default)]
+    pub struct State {
+        pub todo: Vec<(String, u32)>,
+        pub done: Vec<(String, Option<String>)>,
+    }
+
+    pub fn shared() -> &'static Arc<(Mutex<State>, Condvar)> {
+        static S: OnceLock<Arc<(Mutex<State>, Condvar)>> = OnceLock::new();
+        S.get_or_init(|| {
+            let s: Arc<(Mutex<State>, Condvar)> = Arc::default();
+            let t = s.clone();
+            let _ = std::thread::Builder::new().name("app-names".into()).spawn(move || {
+                let (m, cv) = &*t;
+                loop {
+                    let (key, pid) = {
+                        let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+                        loop {
+                            if !st.todo.is_empty() {
+                                break st.todo.remove(0);
+                            }
+                            st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                        }
+                    };
+                    let name = super::describe(pid);
+                    m.lock().unwrap_or_else(|e| e.into_inner()).done.push((key, name));
+                }
+            });
+            s
+        })
+    }
+}
+
+/// Ask for the friendly name of app `key` (lower-case image name) from process `pid`.
+/// Asks for a key already waiting are ignored.
+pub fn ask(key: &str, pid: u32) {
+    let (m, cv) = &**bg::shared();
+    let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+    if st.todo.len() < 256 && !st.todo.iter().any(|t| t.0 == key) {
+        st.todo.push((key.to_string(), pid));
+        cv.notify_one();
+    }
+}
+
+/// Answers that arrived since the last call: (key, name or None when it could not be read).
+pub fn answers() -> Vec<(String, Option<String>)> {
+    std::mem::take(&mut bg::shared().0.lock().unwrap_or_else(|e| e.into_inner()).done)
+}
