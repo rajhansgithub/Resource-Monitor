@@ -104,6 +104,41 @@ fn state(d: &BtDevice) -> String {
     }
 }
 
+/// The earbud fix running on its own thread, shared with the page.
+pub(super) type FixState = std::sync::Arc<std::sync::Mutex<Fix>>;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) enum Fix {
+    #[default]
+    Idle,
+    /// Working on this device; `mic_on` = turning the mic back on.
+    Working { name: String, mic_on: bool },
+    Ended { name: String, mic_on: bool, r: Outcome, at: std::time::Instant },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Done,
+    /// Admin prompt declined.
+    Cancelled,
+    /// Even elevated, Windows refused.
+    Refused,
+    NoEndpoint,
+    Failed,
+}
+
+/// The verdict card's fix button.
+pub(super) struct Action {
+    pub dev: usize,
+    /// true: turn the mic back on; false: battery on, mic off.
+    pub mic_on: bool,
+    pub label: &'static str,
+}
+
+fn is_audio(d: &BtDevice) -> bool {
+    matches!(d.kind, Kind::Earbuds | Kind::Headphones | Kind::Headset)
+}
+
 fn pct_text(v: Option<u8>) -> String {
     v.map_or("--".into(), |v| v.to_string())
 }
@@ -130,8 +165,89 @@ impl Monitor {
             .or_else(|| b.iter().position(|d| d.connected && level(d).is_some()))
     }
 
+    fn fix_state(&self) -> Fix {
+        self.bt_fix.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    /// What the fix button does now: battery for a headset with Hands-Free off, else a mic
+    /// on / off switch for the first Classic headset (connected ones first).
+    pub(super) fn bt_action(&self) -> Option<Action> {
+        if matches!(self.fix_state(), Fix::Working { .. }) {
+            return Some(Action { dev: usize::MAX, mic_on: false, label: "Working\u{2026}" });
+        }
+        let b = self.bt();
+        let classic = |d: &&BtDevice| is_audio(d) && d.classic && d.addr.is_some();
+        if let Some(i) = b.iter().position(|d| classic(&d) && d.hands_free_off) {
+            return Some(Action { dev: i, mic_on: false, label: "Fix battery" });
+        }
+        let i = b.iter().position(|d| classic(&d) && d.connected).or_else(|| b.iter().position(|d| classic(&d)))?;
+        Some(if b[i].mic_off { Action { dev: i, mic_on: true, label: "Mic: off" } } else { Action { dev: i, mic_on: false, label: "Mic: on" } })
+    }
+
+    /// The fix button was clicked: run the fix on a thread of its own (it can take ~20 s and
+    /// may ask for admin rights once).
+    pub fn bt_fix_click(&mut self) {
+        let Some(a) = self.bt_action() else { return };
+        let Some(d) = self.bt().get(a.dev) else { return };
+        let (Some(addr), Some(cid)) = (d.addr, crate::sensors::deep::btaudio::parse_guid(&d.id)) else { return };
+        let (name, mic_on) = (d.name.clone(), a.mic_on);
+        if let Ok(mut g) = self.bt_fix.lock() {
+            *g = Fix::Working { name: name.clone(), mic_on };
+        }
+        let st = self.bt_fix.clone();
+        let _ = std::thread::Builder::new().name("bt-fix".into()).spawn(move || {
+            use crate::sensors::deep::btaudio::{fix, run_fix_elevated, FixResult};
+            let r = match fix(addr, cid, mic_on) {
+                FixResult::NeedsAdmin if !crate::sensors::deep::reader::elevated() => match run_fix_elevated(addr, cid, mic_on) {
+                    None => Outcome::Cancelled,
+                    Some(FixResult::Done) => Outcome::Done,
+                    Some(FixResult::NeedsAdmin) => Outcome::Refused,
+                    Some(FixResult::NoEndpoint) => Outcome::NoEndpoint,
+                    Some(FixResult::Failed) => Outcome::Failed,
+                },
+                FixResult::Done => Outcome::Done,
+                FixResult::NeedsAdmin => Outcome::Refused,
+                FixResult::NoEndpoint => Outcome::NoEndpoint,
+                FixResult::Failed => Outcome::Failed,
+            };
+            crate::util::diag(&format!("bluetooth fix ({name}, mic_on {mic_on}): {r:?}"));
+            if let Ok(mut g) = st.lock() {
+                *g = Fix::Ended { name, mic_on, r, at: std::time::Instant::now() };
+            }
+        });
+    }
+
+    /// The fix's progress or outcome as the verdict, while it is news.
+    fn fix_verdict(&self) -> Option<(crate::insights::Tone, String, String)> {
+        use crate::insights::Tone;
+        match self.fix_state() {
+            Fix::Idle => None,
+            Fix::Working { name, mic_on: false } => Some((Tone::Info, format!("{name}: turning Hands-Free on, mic off\u{2026}"), "Windows adds the headset endpoints first. Takes up to 20 s.".into())),
+            Fix::Working { name, mic_on: true } => Some((Tone::Info, format!("{name}: turning the mic back on\u{2026}"), String::new())),
+            // News for a minute; then the normal verdict again.
+            Fix::Ended { at, .. } if at.elapsed().as_secs() > 60 => None,
+            Fix::Ended { name, mic_on, r, .. } => {
+                let d = self.bt().iter().find(|d| d.name == name);
+                Some(match (r, mic_on) {
+                    (Outcome::Done, false) => match d.and_then(level) {
+                        Some(l) => (Tone::Good, format!("{name}: {l}%, mic off."), "Battery comes over Hands-Free; with its mic disabled, audio stays in music mode. Mic: off to undo.".into()),
+                        None => (Tone::Good, format!("{name}: Hands-Free on, mic off."), "The level shows once the earbuds send it (reconnect them if it takes over a minute).".into()),
+                    },
+                    (Outcome::Done, true) => (Tone::Info, format!("{name}: mic back on."), "Apps can use it again; Windows switches to call mode while they do.".into()),
+                    (Outcome::Cancelled, _) => (Tone::Info, "Admin prompt declined. Nothing changed.".into(), "Turning a Bluetooth service on needs admin rights once.".into()),
+                    (Outcome::Refused, _) => (Tone::Bad, "Windows refused the change.".into(), "Turn Hands-Free on in Control Panel > Devices and Printers > the device > Services, then press the button again.".into()),
+                    (Outcome::NoEndpoint, _) => (Tone::Info, format!("{name}: Hands-Free is on; no mic endpoint yet."), "Connect the earbuds, then press the button again to turn the mic off.".into()),
+                    (Outcome::Failed, _) => (Tone::Bad, "The change did not go through.".into(), "Details in diagnostics.log. The Debug report shows the endpoints.".into()),
+                })
+            }
+        }
+    }
+
     pub(super) fn bt_verdict(&self) -> (crate::insights::Tone, String, String) {
         use crate::insights::Tone;
+        if let Some(v) = self.fix_verdict() {
+            return v;
+        }
         let b = self.bt();
         let on = b.iter().filter(|d| d.connected).count();
         let sub = format!("{on} connected \u{00B7} {} paired \u{00B7} levels as Windows reports them", b.len());
@@ -149,7 +265,7 @@ impl Monitor {
                 Some(d) => (
                     Tone::Info,
                     format!("{}: Hands-Free is off, so Windows gets no battery level.", d.name),
-                    "Turn Hands-Free back on: Control Panel > Devices and Printers > the device > Services. Then disable its Hands-Free mic in Sound settings to keep music mode.".into(),
+                    "Fix battery turns Hands-Free on for the level and its mic off, so audio never drops to call mode.".into(),
                 ),
                 None => (Tone::Info, format!("{on} connected. None report a battery level."), sub),
             },

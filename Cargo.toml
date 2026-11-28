@@ -73,6 +73,8 @@ features = [
   "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
   # Full speed page: install missing drivers through Windows Update (src/driver.rs)
   "Win32_System_UpdateAgent", "Win32_System_Ole", "Win32_System_Variant",
+  # Bluetooth earbuds: battery on, mic off (src/sensors/deep/btaudio.rs)
+  "Win32_Media_Audio", "Win32_UI_Shell_PropertiesSystem",
 ]
 
 [build-dependencies]

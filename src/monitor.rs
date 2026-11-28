@@ -80,6 +80,8 @@ pub enum Hit {
     BtSettings,
     /// Bluetooth page: save a debug report and open it.
     BtDebug,
+    /// Bluetooth page: the earbud fix button (battery on + mic off, or mic back on).
+    BtFix,
     /// Full speed page: check again.
     SpScan,
     /// Full speed page: get the missing drivers.
@@ -272,6 +274,8 @@ pub struct Monitor {
     pub bt_on: bool,
     /// Bluetooth page layout: 0 list, 1 rack, 2 hero.
     pub bt_layout: u8,
+    /// Earbud "battery on, mic off" fix in progress / its outcome.
+    bt_fix: btpage::FixState,
     /// Full speed page.
     sp: speedpage::SpeedState,
     /// Laid out and drawn as the Full speed page instead of the Monitor page.
@@ -331,6 +335,7 @@ impl Monitor {
             num_sm_font: std::ptr::null_mut(),
             bt_on: true,
             bt_layout: 1,
+            bt_fix: btpage::FixState::default(),
             sp: speedpage::SpeedState::default(),
             speed: false,
         }

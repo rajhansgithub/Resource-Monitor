@@ -86,6 +86,11 @@ pub struct BtDevice {
     pub hands_free_off: bool,
     /// Reached through a Logitech USB receiver (HID++), not over Bluetooth.
     pub receiver: bool,
+    /// Classic Bluetooth address (for the Hands-Free fix).
+    pub addr: Option<u64>,
+    /// Hands-Free is on and every Hands-Free mic / speaker endpoint is disabled: the
+    /// battery level comes through, audio stays in music mode.
+    pub mic_off: bool,
 }
 
 // ---- property keys (from the Windows SDK headers: devpkey.h, devpropdef.h, BluetoothAEP) ----
@@ -154,6 +159,7 @@ pub fn read_with(logi: &mut super::logi::Logi) -> Vec<BtDevice> {
         let bat = Batteries::from_nodes(&battery_nodes());
         merge(aeps, &bat, &classic_services())
     };
+    mark_mic_off(&mut out);
     merge_logi(&mut out, logi.read());
     sort(&mut out);
     out
@@ -457,10 +463,13 @@ fn merge(aeps: Vec<Aep>, bat: &Batteries, services: &HashMap<u64, Classic>) -> V
             classic_name: false,
             addrs: Vec::new(),
         });
+        let classic = a.protocol == PROTO_CLASSIC;
         if let Some(x) = a.addr {
             acc.addrs.push(x);
+            if classic {
+                acc.dev.addr = Some(x);
+            }
         }
-        let classic = a.protocol == PROTO_CLASSIC;
         acc.dev.classic |= classic;
         acc.dev.le |= !classic;
         acc.dev.connected |= a.connected;
@@ -522,6 +531,20 @@ fn merge_logi(list: &mut Vec<BtDevice>, logi: Vec<super::logi::LogiDev>) {
                 receiver: l.receiver,
                 ..Default::default()
             }),
+        }
+    }
+}
+
+/// Sets `mic_off` on audio devices (one endpoint enumeration, a few ms).
+fn mark_mic_off(list: &mut [BtDevice]) {
+    let audio = |d: &BtDevice| matches!(d.kind, Kind::Earbuds | Kind::Headphones | Kind::Headset);
+    if !list.iter().any(|d| audio(d) && d.classic) {
+        return;
+    }
+    let eps = super::btaudio::endpoints();
+    for d in list.iter_mut().filter(|d| audio(d) && d.classic && !d.hands_free_off) {
+        if let Some(c) = super::btaudio::parse_guid(&d.id) {
+            d.mic_off = super::btaudio::mic_off(&eps, c);
         }
     }
 }
@@ -726,7 +749,7 @@ impl Classic {
 }
 
 /// Hands-Free (the service Classic battery levels arrive over) and a few others, for the report.
-const SVC_HANDS_FREE: u16 = 0x111E;
+pub(super) const SVC_HANDS_FREE: u16 = 0x111E;
 const SVC_NAMES: [(u16, &str); 9] = [
     (0x111E, "Hands-Free (battery + mic)"),
     (0x1108, "Headset (old mic profile)"),
@@ -740,7 +763,7 @@ const SVC_NAMES: [(u16, &str); 9] = [
 ];
 
 /// A Bluetooth SIG 16-bit UUID as a full 128-bit service id.
-const fn uuid(short: u16) -> u128 {
+pub(super) const fn uuid(short: u16) -> u128 {
     (short as u128) << 96 | 0x0000_1000_8000_0080_5F9B_34FB
 }
 
@@ -923,8 +946,8 @@ pub fn debug_report() -> String {
     for d in read() {
         let _ = writeln!(
             o,
-            "{} | kind {:?} | connected {} | battery {:?} | classic {} le {} | container {}",
-            d.name, d.kind, d.connected, d.battery, d.classic, d.le, d.id
+            "{} | kind {:?} | connected {} | battery {:?} | classic {} le {} | hands-free off {} | mic off {} | receiver {} | container {}",
+            d.name, d.kind, d.connected, d.battery, d.classic, d.le, d.hands_free_off, d.mic_off, d.receiver, d.id
         );
     }
 
@@ -1027,7 +1050,10 @@ pub fn debug_report() -> String {
         }
     }
 
-    let _ = writeln!(o, "\n== 6. Logitech HID collections (HID++ battery) ==");
+    let _ = writeln!(o, "\n== 6. Audio endpoints of these devices ==");
+    super::btaudio::report(&mut o, &containers);
+
+    let _ = writeln!(o, "\n== 7. Logitech HID collections (HID++ battery) ==");
     super::logi::report(&mut o);
     for d in super::logi::Logi::default().read() {
         let _ = writeln!(o, "HID++ answer: {} | {:?} | battery {:?} | charging {:?} | receiver {} | container {}", d.name, d.kind, d.battery, d.charging, d.receiver, d.container.map(guid_string).unwrap_or_default());
