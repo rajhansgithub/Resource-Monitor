@@ -1,6 +1,6 @@
 [package]
 name = "resmon"
-version = "2.23.0"
+version = "2.23.1"
 edition = "2021"
 authors = ["Emulsion Labs"]
 description = "Ultra-light taskbar resource monitor for Windows 10/11"
@@ -50,6 +50,7 @@ features = [
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Properties",
   "Win32_Devices_DeviceQuery",
+  "Win32_Devices_Bluetooth",
   "Win32_NetworkManagement_WiFi",
   "Win32_System_Diagnostics_Etw",
   "Win32_System_Pipes",
