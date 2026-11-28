@@ -84,6 +84,8 @@ pub struct BtDevice {
     /// An audio device whose Hands-Free service is turned off: Windows gets Classic battery
     /// levels over Hands-Free, so it can't report one.
     pub hands_free_off: bool,
+    /// Reached through a Logitech USB receiver (HID++), not over Bluetooth.
+    pub receiver: bool,
 }
 
 // ---- property keys (from the Windows SDK headers: devpkey.h, devpropdef.h, BluetoothAEP) ----
@@ -140,19 +142,20 @@ const MAX_ID_LIST: u32 = 1 << 20;
 /// Every paired Bluetooth device, connected first, then by kind, then by name.
 /// Empty when Windows has no Bluetooth stack or the query fails.
 pub fn read() -> Vec<BtDevice> {
+    read_with(&mut super::logi::Logi::default())
+}
+
+/// [`read`] with a HID++ cache kept across reads (the reader thread's).
+pub fn read_with(logi: &mut super::logi::Logi) -> Vec<BtDevice> {
     let aeps = endpoints();
-    if aeps.is_empty() {
-        return Vec::new();
-    }
-    let bat = Batteries::from_nodes(&battery_nodes());
-    let mut out = merge(aeps, &bat, &classic_services());
-    out.sort_by(|a, b| {
-        b.connected
-            .cmp(&a.connected)
-            .then((a.kind as u8).cmp(&(b.kind as u8)))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    let mut out = if aeps.is_empty() {
+        Vec::new()
+    } else {
+        let bat = Batteries::from_nodes(&battery_nodes());
+        merge(aeps, &bat, &classic_services())
+    };
+    merge_logi(&mut out, logi.read());
+    sort(&mut out);
     out
 }
 
@@ -486,6 +489,58 @@ fn merge(aeps: Vec<Aep>, bat: &Batteries, services: &HashMap<u64, Classic>) -> V
     out
 }
 
+/// Adds what Logitech devices report over HID++: the level (and charging) for a paired
+/// Bluetooth device Windows has none for, matched by container id, else by name; a device
+/// on a USB receiver becomes its own entry (or fills the paired entry of the same name).
+fn merge_logi(list: &mut Vec<BtDevice>, logi: Vec<super::logi::LogiDev>) {
+    for l in logi {
+        let same_name = |d: &BtDevice| {
+            let (a, b) = (d.name.to_lowercase(), l.name.to_lowercase());
+            !a.is_empty() && !b.is_empty() && (a == b || a.starts_with(&b) || b.starts_with(&a))
+        };
+        let by_cid = l.container.map(guid_string).and_then(|c| list.iter().position(|d| d.id == c));
+        let hit = by_cid.or_else(|| list.iter().position(|d| same_name(d) && !d.receiver));
+        match hit {
+            Some(i) => {
+                let d = &mut list[i];
+                if l.battery.is_some() {
+                    d.battery = l.battery;
+                }
+                d.charging = l.charging.or(d.charging);
+                if l.receiver && !d.connected {
+                    d.connected = true;
+                    d.receiver = true;
+                }
+            }
+            None => list.push(BtDevice {
+                id: format!("{{logi-{:016x}}}", fnv(&l.key)),
+                name: l.name,
+                kind: l.kind,
+                connected: true,
+                battery: l.battery,
+                charging: l.charging,
+                receiver: l.receiver,
+                ..Default::default()
+            }),
+        }
+    }
+}
+
+/// FNV-1a: a short stable id from a path.
+fn fnv(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+fn sort(out: &mut [BtDevice]) {
+    out.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then((a.kind as u8).cmp(&(b.kind as u8)))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
 // ---------------------------------------------------------------------------------------------
 // Battery (configuration manager)
 // ---------------------------------------------------------------------------------------------
@@ -640,6 +695,11 @@ fn node_prop(node: u32, k: &DEVPROPKEY) -> Option<(u32, [u8; 16], usize)> {
 fn node_battery(node: u32) -> Option<u8> {
     let (ty, buf, size) = node_prop(node, &K_BATTERY)?;
     as_uint(ty, &buf[..size]).filter(|&v| v <= MAX_PCT as u32).map(|v| v as u8)
+}
+
+/// Container id of a device node, from its NUL-terminated instance id.
+pub(super) fn container_of_instance(id: &[u16]) -> Option<u128> {
+    node_container(locate(id)?)
 }
 
 fn node_container(node: u32) -> Option<u128> {
@@ -966,6 +1026,12 @@ pub fn debug_report() -> String {
             let _ = writeln!(o, "    -> Hands-Free is OFF: Windows gets no battery level from this device over Classic.");
         }
     }
+
+    let _ = writeln!(o, "\n== 6. Logitech HID collections (HID++ battery) ==");
+    super::logi::report(&mut o);
+    for d in super::logi::Logi::default().read() {
+        let _ = writeln!(o, "HID++ answer: {} | {:?} | battery {:?} | charging {:?} | receiver {} | container {}", d.name, d.kind, d.battery, d.charging, d.receiver, d.container.map(guid_string).unwrap_or_default());
+    }
     o
 }
 
@@ -1275,6 +1341,7 @@ fn spawn() -> Shared {
     let t = s.clone();
     let _ = std::thread::Builder::new().name("bt-reader".into()).spawn(move || {
         let (m, cv) = &*t;
+        let mut logi = super::logi::Logi::default();
         loop {
             {
                 let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
@@ -1285,7 +1352,7 @@ fn spawn() -> Shared {
             }
             let t0 = std::time::Instant::now();
             // CI has no Bluetooth radio: RESMON_BT_DEMO fills the page with example devices.
-            let list = if std::env::var_os("RESMON_BT_DEMO").is_some() { demo() } else { read() };
+            let list = if std::env::var_os("RESMON_BT_DEMO").is_some() { demo() } else { read_with(&mut logi) };
             let ms = t0.elapsed().as_secs_f32() * 1000.0;
             crate::perf::record("bluetooth", ms);
             if ms >= SLOW_READ_MS {

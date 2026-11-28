@@ -51,6 +51,8 @@ features = [
   "Win32_Devices_Properties",
   "Win32_Devices_DeviceQuery",
   "Win32_Devices_Bluetooth",
+  # Logitech battery over HID++ (src/sensors/deep/logi.rs).
+  "Win32_Devices_HumanInterfaceDevice",
   "Win32_NetworkManagement_WiFi",
   "Win32_System_Diagnostics_Etw",
   "Win32_System_Pipes",

@@ -91,6 +91,8 @@ fn state(d: &BtDevice) -> String {
             "Charging".into()
         } else if d.hands_free_off {
             "Connected \u{00B7} Hands-Free off, no level".into()
+        } else if d.receiver {
+            "Connected \u{00B7} via receiver".into()
         } else {
             "Connected".into()
         }
