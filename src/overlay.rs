@@ -1,6 +1,6 @@
 //! One widget window per taskbar: layout, drawing, placement.
 
-use crate::app::{accent, short_label, Model, C_CRIT, C_WARN};
+use crate::app::{accent, short_label, Model};
 use crate::render::{create_font, Canvas, Rgba};
 use crate::settings::{LabelStyle, Metric, Mode};
 use crate::taskbar::{self, Edge, Taskbar};
@@ -644,7 +644,7 @@ impl Overlay {
         // Crisp 1px shadow behind text when there's no solid background behind it.
         self.canvas.halo = (opacity < 120).then(|| if m.dark { Rgba(0, 0, 0, 150) } else { Rgba(255, 255, 255, 170) });
         if let Some((t, x, y)) = &more {
-            self.canvas.text(self.faces[1].font, t, *x, *y, fg.mix(Rgba(128, 128, 128, 255), 0.5));
+            self.canvas.text(self.faces[1].font, t, *x, *y, tk.dim);
         }
         for &(i, x, y, vl, vr, spark, with_label, fi) in &cells {
             let font = self.faces[fi].font;
@@ -666,14 +666,14 @@ impl Overlay {
                 }
                 if self.style != LabelStyle::Meters || self.meters[r.idx()].is_none() {
                     // Lightened accent: keeps the colour cue but reads like text.
-                    self.canvas.text(font, short_label(r), tx, y, ac.mix(fg, 0.3));
+                    self.canvas.text(font, short_label(r), tx, y, tk.legible(ac.mix(fg, 0.3), tk.bg));
                 }
             }
             let pct = m.pct_of(r);
             let vc = match (pct, lvl) {
                 (Some(p), _) => m.heat_text(fg, p),
-                (None, 2) => C_CRIT,
-                (None, 1) => C_WARN,
+                (None, 2) => tk.crit,
+                (None, 1) => tk.warn,
                 _ => fg,
             };
             let max_w = self.faces[fi].sticky[r.idx()];

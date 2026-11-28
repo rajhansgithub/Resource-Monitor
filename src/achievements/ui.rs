@@ -179,12 +179,36 @@ fn tier_col(tier: u8, dark: bool) -> Rgba {
     }
 }
 
+/// Text on a tier-coloured pill: near-black or white, whichever reads better.
 fn on_color(c: Rgba) -> Rgba {
-    let lum = (c.0 as u32 * 299 + c.1 as u32 * 587 + c.2 as u32 * 114) / 1000;
-    if lum > 150 {
-        hx(0x14181d)
-    } else {
-        WHITE
+    crate::look::ink_on(c)
+}
+
+// The racks and the medal viewer are physical, dark objects: the same steel
+// and glass in every look and mode. Their inks are checked in
+// `contrast_tests::fixed_inks_read`.
+const RACK_FACE: Rgba = hx(0x2b3037);
+const RACK_NAME: Rgba = hx(0xcfd5dd);
+const RACK_WELL: Rgba = hx(0x12151a);
+const RACK_INK: Rgba = hx(0xe8ebf0);
+const RACK_SOFT: Rgba = hx(0x9aa3b0);
+/// The "0" in an empty well (was 0x5b6571, 3.1:1).
+const RACK_ZERO: Rgba = hx(0x76808e);
+const PLATE_INK: Rgba = hx(0x14181d);
+const FV_CARD: Rgba = Rgba(21, 24, 29, 224);
+const FV_INK: Rgba = Rgba::rgb(240, 242, 245);
+const FV_SOFT: Rgba = Rgba::rgb(176, 184, 196);
+const FV_BTN: Rgba = Rgba(21, 24, 29, 217);
+const FV_BTN_HOT: Rgba = Rgba(48, 54, 64, 235);
+const FV_POLISH: Rgba = Rgba(36, 42, 50, 240);
+const FV_POLISH_HOT: Rgba = Rgba(52, 60, 72, 245);
+const FV_SPOTLESS: Rgba = Rgba::rgb(0x9f, 0xf0, 0xb4);
+const FV_POP: Rgba = Rgba::rgb(0xff, 0xe0, 0x8a);
+
+impl Colors {
+    /// `c` (a tier colour) as text on `under` (opaque or a tint over the card).
+    fn legible(&self, c: Rgba, under: Rgba) -> Rgba {
+        crate::look::tokens(self.dark).legible(c, crate::look::over(under, self.card))
     }
 }
 
@@ -2013,7 +2037,7 @@ impl Ui {
         let (th_b, th_n, th_s) = (cv.measure(f.big, "Ag").1, cv.measure(f.normal, "Ag").1, cv.measure(f.small, "Ag").1);
         let tx = cx + self.sc(30) + self.sc(16);
         let mut y = cy - (th_b + self.sc(2) + th_n + th_s) / 2;
-        cv.text(f.big, &format!("{} \u{b7} {}", rk.name(), title_of(lv)), tx, y, tc);
+        cv.text(f.big, &format!("{} \u{b7} {}", rk.name(), title_of(lv)), tx, y, c.legible(tc, c.card));
         y += th_b + self.sc(2);
         cv.text(f.normal, &format!("{} / {} XP to level {}", fmt_n(into), fmt_n(need), lv + 1), tx, y, c.dim);
         y += th_n;
@@ -2031,9 +2055,9 @@ impl Ui {
         let r = shift(rk.r, dy);
         let s = &self.state;
         let set = &SETS[rk.set];
-        let (ink, soft) = (hx(0xe8ebf0), hx(0x9aa3b0));
+        let (ink, soft) = (RACK_INK, RACK_SOFT);
         let ear = self.sc(26);
-        cv.fill_round(r, self.sc(6) as f32, hx(0x2b3037));
+        cv.fill_round(r, self.sc(6) as f32, RACK_FACE);
         cv.stroke_round(r, self.sc(6) as f32, hx(0x4b525c));
         for left in [true, false] {
             let e = if left { Rect { l: r.l + 1, t: r.t + 1, r: r.l + ear, b: r.b - 1 } } else { Rect { l: r.r - ear, t: r.t + 1, r: r.r - 1, b: r.b - 1 } };
@@ -2047,7 +2071,7 @@ impl Ui {
         let mid_l = rk.plate.l;
         let rec = s.ps.get(set.id).copied().unwrap_or(0).min(7);
         let ty = r.t + self.sc(12);
-        let nw = cv.text(f.mid, set.name, mid_l + self.sc(4), ty, hx(0xcfd5dd));
+        let nw = cv.text(f.mid, set.name, mid_l + self.sc(4), ty, RACK_NAME);
         let led = self.sc(8);
         let ly = ty + cv.measure(f.mid, "Ag").1 / 2;
         let leds = [hx(0x59d98e), if rec > 0 { hx(0x59d98e) } else { hx(0x3a2a2e) }, hx(0xeac35e)];
@@ -2064,12 +2088,12 @@ impl Ui {
             let w = shift(*w, dy);
             let id = set.members[k];
             let tier = s.tier(id).min(7);
-            cv.fill_round(w, self.sc(8) as f32, hx(0x12151a));
+            cv.fill_round(w, self.sc(8) as f32, RACK_WELL);
             let cx = (w.l + w.r) / 2;
             let my = w.t + self.sc(8) + self.sc(36);
             if tier == 0 {
                 dashed_ring(cv, cx, my, self.sc(28), self.sc(2), hx(0x3a414b));
-                text_c(cv, f.small, "0", cx, my, hx(0x5b6571));
+                text_c(cv, f.small, "0", cx, my, RACK_ZERO);
             }
             let b = Catalog::get(id);
             let name = cv.ellipsize(f.bold, b.map_or(id, |b| b.name), w.w() - self.sc(6));
@@ -2083,7 +2107,7 @@ impl Ui {
         cv.fill_round(p, self.sc(5) as f32, hx(0xb2b8c1));
         cv.fill_round(Rect { b: p.t + p.h() / 2, ..p }, self.sc(5) as f32, hx(0xc6cbd3));
         let lead = if rec > 0 { format!("{} {}", TIER_NAMES[rec as usize - 1], RECORD_NOUN) } else { "No rack certified yet".to_string() };
-        let plate_ink = hx(0x14181d);
+        let plate_ink = PLATE_INK;
         let pcy = (p.t + p.b) / 2;
         let label = cv.ellipsize(f.bold, &format!("{} \u{b7} {} \u{b7} Resource Monitor", lead, set.name), p.w() / 2);
         cv.text(f.bold, &label, p.l + self.sc(12), pcy - cv.measure(f.bold, "Ag").1 / 2, plate_ink);
@@ -2142,7 +2166,7 @@ impl Ui {
             if met {
                 cv.fill_round(tr, tk as f32 / 2.0, with_alpha(c.ok, 0.25));
                 cv.stroke_round(tr, tk as f32 / 2.0, c.ok);
-                text_c(cv, f.bold, "\u{2713}", (tr.l + tr.r) / 2, (tr.t + tr.b) / 2, c.ok);
+                text_c(cv, f.bold, "\u{2713}", (tr.l + tr.r) / 2, (tr.t + tr.b) / 2, c.legible(c.ok, with_alpha(c.ok, 0.25)));
             } else {
                 cv.stroke_round(tr, tk as f32 / 2.0, c.track);
                 cv.stroke_round(inflate(tr, -1), tk as f32 / 2.0 - 1.0, c.track);
@@ -2682,7 +2706,7 @@ impl Ui {
         let g = self.fv_geom(e.tier);
         let f = &self.f;
         let sc = |v: i32| self.sc(v);
-        let (ink, soft) = (Rgba::rgb(240, 242, 245), Rgba::rgb(176, 184, 196));
+        let (ink, soft) = (FV_INK, FV_SOFT);
         let accent = self.col.accent;
         cv.clear(Rgba(0, 0, 0, 0));
 
@@ -2690,7 +2714,7 @@ impl Ui {
         let n = fv.ids.len();
         let btn = |cv: &mut Canvas, r: Rect, label: &str, font: HFONT, which: u8, id: u8| {
             let rad = if id == 4 { r.h() as f32 / 2.0 } else { sc(12) as f32 };
-            cv.fill_round(r, rad, if fv.hover == id { Rgba(48, 54, 64, 235) } else { Rgba(21, 24, 29, 217) });
+            cv.fill_round(r, rad, if fv.hover == id { FV_BTN_HOT } else { FV_BTN });
             cv.stroke_round(r, rad, Rgba(0x4a, 0x52, 0x5e, 255));
             text_c(cv, font, label, (r.l + r.r) / 2, (r.t + r.b) / 2, ink);
             if fv.focus == which && self.focus_visible {
@@ -2730,7 +2754,8 @@ impl Ui {
         let pad = sc(18);
         let inner = g.card_w - 2 * pad;
         let mdc = self.mdc;
-        let tcol = tier_col(e.tier, true);
+        // Tier colour as text on the glass card (worst case: a white page under it).
+        let tcol = crate::look::readable(tier_col(e.tier, true), crate::look::over(FV_CARD, WHITE), FV_INK);
         let mut items: Vec<Cl> = vec![
             Cl::T(format!("{} of {}", fv.i + 1, n), f.small, soft, 0),
             Cl::T(format!("UPTIME \u{b7} {}", TIER_NAMES[e.tier as usize - 1].to_uppercase()), f.caps, tcol, sc(4)),
@@ -2781,7 +2806,7 @@ impl Ui {
             + 2 * pad;
         let top = ((self.ch - total) / 2).max(sc(8));
         let card = Rect { l: g.card_l, t: top, r: g.card_l + g.card_w, b: top + total };
-        cv.fill_round(card, sc(12) as f32, Rgba(21, 24, 29, 224));
+        cv.fill_round(card, sc(12) as f32, FV_CARD);
         cv.stroke_round(card, sc(12) as f32, Rgba(0x3a, 0x42, 0x4e, 255));
         let mut y = card.t + pad;
         let pc = Colors { dark: true, track: Rgba(255, 255, 255, 0x2a), ..self.col };
@@ -2823,9 +2848,9 @@ impl Ui {
                     let r = Rect { l: card.l + pad, t: y, r: card.r - pad, b: y + sc(42) };
                     self.polish_r.set(r);
                     let hot = fv.hover == 6;
-                    cv.fill_round(r, sc(10) as f32, if hot { Rgba(52, 60, 72, 245) } else { Rgba(36, 42, 50, 240) });
+                    cv.fill_round(r, sc(10) as f32, if hot { FV_POLISH_HOT } else { FV_POLISH });
                     cv.stroke_round(r, sc(10) as f32, if *clean { Rgba(0x6f, 0xd3, 0x8a, 255) } else if hot { accent } else { Rgba(0x5c, 0x66, 0x75, 255) });
-                    text_c(cv, f.bold, if *clean { "Spotless" } else { "Polish" }, (r.l + r.r) / 2, (r.t + r.b) / 2, if *clean { Rgba::rgb(0x9f, 0xf0, 0xb4) } else { ink });
+                    text_c(cv, f.bold, if *clean { "Spotless" } else { "Polish" }, (r.l + r.r) / 2, (r.t + r.b) / 2, if *clean { FV_SPOTLESS } else { ink });
                     if fv.focus == 4 && self.focus_visible {
                         focus_ring(cv, inflate(r, sc(2)), sc(12) as f32, accent);
                     }
@@ -2834,7 +2859,7 @@ impl Ui {
                         if age < 0.9 {
                             let a = (255.0 * (1.0 - age / 0.9)) as u8;
                             let mw = measure_dc(mdc, f.bold, msg).0;
-                            cv.text(f.bold, msg, r.r - mw, r.t - th(f.bold) - (age * sc(30) as f32) as i32, Rgba(0xff, 0xe0, 0x8a, a));
+                            cv.text(f.bold, msg, r.r - mw, r.t - th(f.bold) - (age * sc(30) as f32) as i32, FV_POP.with_a(a));
                         }
                     }
                     y += sc(42);
@@ -2870,7 +2895,8 @@ impl Ui {
         if sxm < 0.9 || sym < 0.9 {
             return;
         }
-        let dim = ink.with_a(190);
+        // Soft ink, kept readable on the lighter metal faces (bronze).
+        let dim = crate::look::readable(ink.with_a(190), face, ink);
         let inner = (s as f32 * 0.6) as i32;
         let mdc = self.mdc;
         let big = s >= sc(300);
@@ -3654,6 +3680,7 @@ impl Pop {
         let r = Rect { l: 0, t: 0, r: w, b: h };
         let rad = sc(14) as f32;
         let bg = if c.dark { Rgba(32, 32, 36, 246) } else { Rgba(250, 250, 250, 246) };
+        let toast_bg = bg.with_a(255);
         cv.clear(Rgba(0, 0, 0, 0));
         cv.fill_round(Rect { l: 1, t: 1, r: w - 1, b: h - 1 }, rad, with_alpha(bg, all));
         cv.stroke_round(Rect { l: 1, t: 1, r: w - 1, b: h - 1 }, rad, with_alpha(if c.dark { Rgba(255, 255, 255, 40) } else { Rgba(0, 0, 0, 40) }, all));
@@ -3711,7 +3738,7 @@ impl Pop {
             let mut y = (h - total) / 2;
             cv.text(f.caps, "LEVEL UP", tx, y, with_alpha(c.dim, ta));
             y += h_eb;
-            cv.text(self.x.num, &lv.to_string(), tx, y, with_alpha(tc, ta));
+            cv.text(self.x.num, &lv.to_string(), tx, y, with_alpha(c.legible(tc, toast_bg), ta));
             y += h_num;
             cv.text(f.mid, title, tx, y, with_alpha(c.fg, ta));
             y += h_t;
@@ -3729,7 +3756,7 @@ impl Pop {
             let title = cv.ellipsize(f.big, &cur.title, tw);
             cv.text(f.big, &title, tx, y, with_alpha(c.fg, ta));
             y += h_t;
-            cv.text(f.mid, &cur.tier_name, tx, y, with_alpha(tc, ta));
+            cv.text(f.mid, &cur.tier_name, tx, y, with_alpha(c.legible(tc, toast_bg), ta));
             y += h_tn;
             for l in &lines {
                 cv.text(f.normal, l, tx, y, with_alpha(c.dim, ta));
@@ -4214,5 +4241,62 @@ mod seed_tests {
             assert_eq!(web_seed(id), web_seed(id));
         }
         assert!((web_seed("tier0") - web_seed("tier1")).abs() > 0.1, "ids one letter apart differ a lot");
+    }
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+    use crate::look::{contrast, over, MIN_TEXT};
+
+    /// The fixed inks of the racks, the medal viewer and the medal backs read
+    /// at 4.5:1 or better on what they sit on (the viewer's glass measured
+    /// over a white page, its worst case).
+    #[test]
+    fn fixed_inks_read() {
+        let page = Rgba::rgb(255, 255, 255);
+        let card = over(FV_CARD, page);
+        let pairs: Vec<(&str, Rgba, Rgba)> = vec![
+            ("rack name on rack", RACK_NAME, RACK_FACE),
+            ("rack ink on well", RACK_INK, RACK_WELL),
+            ("rack soft on well", RACK_SOFT, RACK_WELL),
+            ("rack zero on well", RACK_ZERO, RACK_WELL),
+            ("plate ink on plate", PLATE_INK, hx(0xb2b8c1)),
+            ("viewer ink on card", FV_INK, card),
+            ("viewer soft on card", FV_SOFT, card),
+            ("viewer pop on card", FV_POP, card),
+            ("viewer ink on button", FV_INK, over(FV_BTN, page)),
+            ("viewer ink on hot button", FV_INK, over(FV_BTN_HOT, page)),
+            ("polish ink", FV_INK, over(FV_POLISH, card)),
+            ("polish ink hot", FV_INK, over(FV_POLISH_HOT, card)),
+            ("spotless", FV_SPOTLESS, over(FV_POLISH, card)),
+            ("spotless hot", FV_SPOTLESS, over(FV_POLISH_HOT, card)),
+        ];
+        let mut bad = Vec::new();
+        for (n, ink, under) in pairs {
+            let r = contrast(ink, under);
+            if r < MIN_TEXT {
+                bad.push(format!("{n}: {r:.2}:1"));
+            }
+        }
+        for tier in 1..=7u8 {
+            let (face, _, ink, _) = back_colors(tier);
+            let dim = crate::look::readable(ink.with_a(190), face, ink);
+            for (n, c) in [("ink", ink), ("dim", dim)] {
+                let r = contrast(c, face);
+                if r < MIN_TEXT {
+                    bad.push(format!("medal back {tier} {n}: {r:.2}:1"));
+                }
+            }
+            let t = crate::look::readable(tier_col(tier, true), card, FV_INK);
+            if contrast(t, card) < MIN_TEXT {
+                bad.push(format!("viewer tier {tier} label"));
+            }
+            let p = tier_col(tier, true);
+            if contrast(on_color(p), p) < MIN_TEXT || contrast(on_color(tier_col(tier, false)), tier_col(tier, false)) < MIN_TEXT {
+                bad.push(format!("tier {tier} pill ink"));
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 }

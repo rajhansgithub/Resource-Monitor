@@ -694,6 +694,7 @@ impl Draw<'_> {
         let hot = self.is_hot(hit);
         let (bg, fg) = if primary { (k.accent_fill, k.on_accent) } else { (k.raised, k.fg) };
         let bg = if hot { bg.mix(k.fg, 0.12) } else { bg };
+        let fg = if primary { k.on(bg) } else { fg };
         cv.fill_round(r, rad, bg);
         if !primary {
             cv.stroke_round(r, rad, k.border);
@@ -750,6 +751,9 @@ impl Draw<'_> {
             let bento = k.look == crate::look::Look::Bento;
             let rad = self.sf(k.r_card as f32);
             let (bg, fg, dim) = if bento { (k.alt, k.alt_fg, k.alt_dim) } else { (k.crit.with_a(if self.dark() { 38 } else { 30 }), k.fg, k.dim) };
+            // What the banner text really sits on, for its ink.
+            let surface = if bento { bg } else { crate::look::over(bg, k.panel) };
+            let (fg, dim) = (k.legible(fg, surface), k.legible(dim, surface));
             cv.fill_round(b, rad, if bento { bg } else { k.panel });
             if !bento {
                 cv.fill_round(b, rad, bg);
@@ -758,7 +762,7 @@ impl Draw<'_> {
             let ic = Rect { l: b.l + s(16), t: b.t + s(18), r: b.l + s(16) + s(34), b: b.t + s(18) + s(34) };
             cv.fill_round(ic, self.sf(k.r_ctl as f32).max(3.0), k.crit);
             let (iw, ih) = cv.measure(self.f.semi, "!");
-            cv.text(self.f.semi, "!", (ic.l + ic.r - iw) / 2, (ic.t + ic.b - ih) / 2, Rgba(255, 255, 255, 255));
+            cv.text(self.f.semi, "!", (ic.l + ic.r - iw) / 2, (ic.t + ic.b - ih) / 2, k.on_crit());
             let miss = sp.missing();
             let title = match miss.iter().find(|x| x.gpu) {
                 Some(_) if miss.len() == 1 => "GPU driver missing".to_string(),
@@ -800,11 +804,11 @@ impl Draw<'_> {
                     let (tw, th) = cv.measure(self.f.tiny, &t);
                     let pr = Rect { l: sx, t: sy, r: sx + tw + s(12), b: sy + th + s(4) };
                     let (pb, pf) = if at != usize::MAX && i < at {
-                        (k.good, Rgba(255, 255, 255, 255))
+                        (k.good, k.on_over(k.good, surface))
                     } else if i == at {
-                        (k.accent_fill, k.on_accent)
+                        (k.accent_fill, k.on_over(k.accent_fill, surface))
                     } else {
-                        (dim.with_a(40), dim)
+                        (dim.with_a(40), k.legible(dim, crate::look::over(dim.with_a(40), surface)))
                     };
                     cv.fill_round(pr, self.sf(k.r_ctl.min(pr.h() / 2) as f32).max(2.0), pb);
                     cv.text(self.f.tiny, &t, pr.l + s(6), pr.t + s(2), pf);
@@ -858,7 +862,7 @@ impl Draw<'_> {
             let nw = cv.numeral(m.num_sm_font, &c.now, vx, vy, ink);
             if !c.max.is_empty() {
                 let mx = format!(" / {}", c.max);
-                cv.text(self.f.small, &mx, vx + nw, vy + s(12), if lcd { ink.with_a(150) } else { k.dim });
+                cv.text(self.f.small, &mx, vx + nw, vy + s(12), if lcd { k.legible(ink.with_a(150), k.lcd) } else { k.dim });
             }
             let mr = Rect { l: x, t: r.t + s(74), r: r.r - s(12), b: r.t + s(74) + s(11) };
             cv.meter(mr, c.frac, tone, k.track);

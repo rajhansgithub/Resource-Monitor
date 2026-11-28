@@ -664,7 +664,7 @@ impl Room {
             let st = Rect { l: r.r - self.sc(10) - sw, t: r.t + self.sc(9), r: r.r - self.sc(10), b: r.t + self.sc(27) };
             cv.stroke_round(st, 2.0, rk.stamp_col);
             let tyh = cv.measure(f.tiny, "Ag").1;
-            cv.text(f.tiny, &rk.stamp, st.l + self.sc(5), (st.t + st.b) / 2 - tyh / 2, rk.stamp_col);
+            cv.text(f.tiny, &rk.stamp, st.l + self.sc(5), (st.t + st.b) / 2 - tyh / 2, lk().legible(rk.stamp_col, lk().panel));
             // vents
             for k in 0..2 {
                 let vy = r.b - self.sc(10) - (k + 1) * self.sc(9);
@@ -779,7 +779,9 @@ impl Room {
             cv.fill_round(Rect { l: (cx - d2) as i32, t: (cy - d2) as i32, r: (cx + d2) as i32, b: (cy + d2) as i32 }, d2, Rgba(12, 14, 18, 235));
             let s = if k > 0 { &c::TIER_NAMES[(k - 1) as usize][..1] } else { "?" };
             let (sw, shh) = cv.measure(f.head, s);
-            cv.text(f.head, s, cx as i32 - sw / 2, cy as i32 - shh / 2, if k > 0 { metal } else { lk().dim });
+            let well = crate::look::over(Rgba(12, 14, 18, 235), metal);
+            let ink = if k > 0 { crate::look::readable(metal, well, crate::look::ink_on(well)) } else { crate::look::readable(lk().dim, well, crate::look::ink_on(well)) };
+            cv.text(f.head, s, cx as i32 - sw / 2, cy as i32 - shh / 2, ink);
         }
     }
 
