@@ -155,17 +155,52 @@ pub fn read() -> Vec<BtDevice> {
 
 /// [`read`] with a HID++ cache kept across reads (the reader thread's).
 pub fn read_with(logi: &mut super::logi::Logi) -> Vec<BtDevice> {
+    let mut lap = Laps::default();
     let aeps = endpoints();
+    lap.mark("endpoints");
     let mut out = if aeps.is_empty() {
         Vec::new()
     } else {
-        let bat = Batteries::from_nodes(&battery_nodes());
-        merge(aeps, &bat, &classic_services())
+        let nodes = battery_nodes();
+        lap.mark("battery");
+        let services = classic_services();
+        lap.mark("services");
+        merge(aeps, &Batteries::from_nodes(&nodes), &services)
     };
     mark_mic_off(&mut out);
+    lap.mark("audio");
     merge_logi(&mut out, logi.read());
+    lap.mark("logitech");
     sort(&mut out);
+    lap.log();
     out
+}
+
+/// Stage times of one read, logged when the read was slow.
+struct Laps {
+    t: std::time::Instant,
+    laps: Vec<(&'static str, u128)>,
+}
+
+impl Default for Laps {
+    fn default() -> Self {
+        Laps { t: std::time::Instant::now(), laps: Vec::new() }
+    }
+}
+
+impl Laps {
+    fn mark(&mut self, what: &'static str) {
+        self.laps.push((what, self.t.elapsed().as_millis()));
+        self.t = std::time::Instant::now();
+    }
+
+    fn log(&self) {
+        let total: u128 = self.laps.iter().map(|x| x.1).sum();
+        if total as f32 >= SLOW_READ_MS {
+            let s: Vec<String> = self.laps.iter().map(|(w, ms)| format!("{w} {ms} ms")).collect();
+            crate::util::diag(&format!("bluetooth read stages: {}", s.join(", ")));
+        }
+    }
 }
 
 /// Example devices for CI screenshots and the frame-time benchmark (`RESMON_BT_DEMO`):
@@ -228,11 +263,109 @@ struct Aep {
 /// Direct, ...), and the synchronous call waits for their discovery: seconds on a
 /// typical PC, which held the sensor thread in v2.22.0. Asks Windows to filter on
 /// `IsPaired` too; if it rejects that, filters on protocol only and checks pairing here.
+///
+/// Even filtered, an enumeration waits for the Bluetooth providers to finish, which took
+/// 30 s on a real PC (v2.23.1: Classic + LE radio, five paired devices). So the endpoints
+/// are first fetched one by one by their ids (`DevGetObjectProperties`, no enumeration):
+/// the ids are `Bluetooth#Bluetooth<local>-<remote>` / `BluetoothLE#BluetoothLE<local>-<remote>`,
+/// the remote addresses come from the paired device nodes (`BTHENUM\DEV_<addr>`,
+/// `BTHLE\DEV_<addr>`), the local one from the radio. The enumeration is the fallback.
 fn endpoints() -> Vec<Aep> {
+    let direct = direct_aeps();
+    if !direct.is_empty() {
+        return direct;
+    }
     query_aeps(Filter::PairedBluetooth)
         .or_else(|| query_aeps(Filter::Bluetooth))
         .or_else(|| query_aeps(Filter::None))
         .unwrap_or_default()
+}
+
+/// Address of the local Bluetooth radio.
+fn local_radio() -> Option<u64> {
+    use windows_sys::Win32::Devices::Bluetooth::{
+        BluetoothFindFirstRadio, BluetoothFindRadioClose, BluetoothGetRadioInfo, BLUETOOTH_FIND_RADIO_PARAMS,
+        BLUETOOTH_RADIO_INFO,
+    };
+    let params = BLUETOOTH_FIND_RADIO_PARAMS { dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32 };
+    let mut radio = null_mut();
+    // SAFETY: sized params, valid out pointer.
+    let find = unsafe { BluetoothFindFirstRadio(&params, &mut radio) };
+    if find.is_null() {
+        return None;
+    }
+    // SAFETY: zeroed plain struct, then sized.
+    let mut info: BLUETOOTH_RADIO_INFO = unsafe { std::mem::zeroed() };
+    info.dwSize = std::mem::size_of::<BLUETOOTH_RADIO_INFO>() as u32;
+    // SAFETY: `radio` came from the find call; `info` is sized.
+    let err = unsafe { BluetoothGetRadioInfo(radio, &mut info) };
+    // SAFETY: closes what the find call opened, once each.
+    unsafe {
+        windows_sys::Win32::Foundation::CloseHandle(radio);
+        BluetoothFindRadioClose(find);
+    }
+    // SAFETY: the union is always a valid u64.
+    let a = unsafe { info.address.Anonymous.ullLong } & 0xFFFF_FFFF_FFFF;
+    (err == 0 && a != 0).then_some(a)
+}
+
+/// "a4:c3:f0:11:22:33".
+fn colon_addr(a: u64) -> String {
+    (0..6).rev().map(|i| format!("{:02x}", (a >> (i * 8)) & 0xFF)).collect::<Vec<_>>().join(":")
+}
+
+/// Remote addresses of paired devices: `BTHENUM\DEV_<addr>\...` (Classic) and
+/// `BTHLE\DEV_<addr>\...` (LE) device nodes.
+fn paired_addrs() -> Vec<(u64, bool)> {
+    let mut out = Vec::new();
+    for (e, classic) in [("BTHENUM", true), ("BTHLE", false)] {
+        for id in ids(Some(e)) {
+            let t = from_wide(&id).to_uppercase();
+            let Some(rest) = t.split('\\').nth(1).and_then(|p| p.strip_prefix("DEV_")) else { continue };
+            if let Ok(a) = u64::from_str_radix(rest, 16) {
+                if rest.len() == 12 && a != 0 && !out.contains(&(a, classic)) {
+                    out.push((a, classic));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The paired endpoints fetched one by one (empty when the radio or the nodes can't be read).
+fn direct_aeps() -> Vec<Aep> {
+    use windows_sys::Win32::Devices::DeviceQuery::{DevFreeObjectProperties, DevGetObjectProperties};
+    let Some(local) = local_radio() else { return Vec::new() };
+    let req: Vec<DEVPROPCOMPKEY> = REQUESTED.iter().map(|k| compkey(*k)).collect();
+    let mut out = Vec::new();
+    for (remote, classic) in paired_addrs() {
+        let id = if classic {
+            format!("Bluetooth#Bluetooth{}-{}", colon_addr(local), colon_addr(remote))
+        } else {
+            format!("BluetoothLE#BluetoothLE{}-{}", colon_addr(local), colon_addr(remote))
+        };
+        let w = wide(&id);
+        let mut n: u32 = 0;
+        let mut props: *mut DEVPROPERTY = null_mut();
+        // SAFETY: NUL-terminated id; `req` outlives the call; valid out pointers.
+        let hr = unsafe { DevGetObjectProperties(DevObjectTypeAEP, w.as_ptr(), DevQueryFlagNone as u32, req.len() as u32, req.as_ptr(), &mut n, &mut props) };
+        if hr < 0 || props.is_null() {
+            continue;
+        }
+        // SAFETY: `props` holds `n` entries until DevFreeObjectProperties.
+        let list = unsafe { std::slice::from_raw_parts(props, n as usize) };
+        let mut a = parse_aep(list);
+        // SAFETY: frees what DevGetObjectProperties returned; `list` is not used after.
+        unsafe { DevFreeObjectProperties(n, props) };
+        a.addr = Some(remote);
+        if a.protocol == 0 {
+            a.protocol = if classic { PROTO_CLASSIC } else { PROTO_LE };
+        }
+        if a.paired != Some(false) && a.container.is_some() {
+            out.push(a);
+        }
+    }
+    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -946,6 +1079,22 @@ pub fn debug_report() -> String {
     let _ = writeln!(o, "Resource Monitor {} - Bluetooth debug report (unix time {now})", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(o, "Contains device names and Bluetooth addresses. Battery key: {{104ea319-6ee2-4701-bd47-8ddbf425bbe5}} 2");
 
+    let _ = writeln!(o, "\n== 0. How long each source takes ==");
+    let time = |f: &dyn Fn() -> String| {
+        let t = std::time::Instant::now();
+        let r = f();
+        format!("{} ms, {r}", t.elapsed().as_millis())
+    };
+    let _ = writeln!(o, "local radio: {}", time(&|| format!("{:?}", local_radio().map(colon_addr))));
+    let _ = writeln!(o, "paired device nodes: {}", time(&|| format!("{} address(es)", paired_addrs().len())));
+    let _ = writeln!(o, "endpoints one by one: {}", time(&|| format!("{} found", direct_aeps().len())));
+    let _ = writeln!(o, "endpoint query, paired + protocol: {}", time(&|| format!("{:?} found", query_aeps(Filter::PairedBluetooth).map(|v| v.len()))));
+    let _ = writeln!(o, "endpoint query, protocol only: {}", time(&|| format!("{:?} found", query_aeps(Filter::Bluetooth).map(|v| v.len()))));
+    let _ = writeln!(o, "battery nodes: {}", time(&|| format!("{} found", battery_nodes().len())));
+    let _ = writeln!(o, "classic services: {}", time(&|| format!("{} device(s)", classic_services().len())));
+    let _ = writeln!(o, "audio endpoints: {}", time(&|| format!("{} endpoint(s)", super::btaudio::endpoints().len())));
+    let _ = writeln!(o, "logitech hid++: {}", time(&|| format!("{} answered", super::logi::Logi::default().read().len())));
+
     let _ = writeln!(o, "\n== 1. What the Bluetooth page shows ==");
     for d in read() {
         let _ = writeln!(
@@ -1545,6 +1694,12 @@ mod tests {
         assert_eq!(d.battery, Some(55));
         assert_eq!(d.last_seen, Some(20));
         assert_eq!(d.kind, Kind::Earbuds);
+    }
+
+    #[test]
+    fn colon_address() {
+        assert_eq!(colon_addr(0x1406a780f2aa), "14:06:a7:80:f2:aa");
+        assert_eq!(addr_from_aep_id(&format!("Bluetooth#Bluetoothac:f2:3c:35:50:28-{}", colon_addr(0x1406a780f2aa))), Some(0x1406a780f2aa));
     }
 
     #[test]
