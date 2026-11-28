@@ -416,7 +416,7 @@ impl Draw<'_> {
         let fill = self.col.fg;
         // Opaque: `card` is translucent white under Mica in dark mode, which vanished on this fill.
         let ink = self.col.bubble;
-        let dim = ink.mix(fill, 0.45);
+        let dim = self.col.legible(ink.mix(fill, 0.45), fill);
         cv.fill_round(r, self.sf(16.0), fill);
         let (l, rr) = (r.l + self.s(20), r.r - self.s(20));
         let wide = r.w() >= self.s(520);
@@ -424,9 +424,10 @@ impl Draw<'_> {
         let chip = "In use";
         let (cw, ch) = cv.measure(self.f.tiny, chip);
         let cr = Rect { l, t: r.t + self.s(20), r: l + cw + self.s(34), b: r.t + self.s(20) + ch + self.s(8) };
-        cv.fill_round(cr, cr.h() as f32 / 2.0, self.col.accent);
-        bt_icon(cv, d.kind, (cr.l + self.s(12)) as f32, ((cr.t + cr.b) / 2) as f32, self.sf(12.0), fill);
-        text_mid(cv, self.f.tiny, chip, cr.l + self.s(22), (cr.t + cr.b) / 2, fill);
+        cv.fill_round(cr, cr.h() as f32 / 2.0, self.col.accent_fill);
+        let chip_ink = self.col.on(self.col.accent_fill);
+        bt_icon(cv, d.kind, (cr.l + self.s(12)) as f32, ((cr.t + cr.b) / 2) as f32, self.sf(12.0), chip_ink);
+        text_mid(cv, self.f.tiny, chip, cr.l + self.s(22), (cr.t + cr.b) / 2, chip_ink);
         let text_r = if wide { r.l + r.w() / 2 } else { rr };
         let nm = cv.ellipsize(self.f.head, &d.name, text_r - l);
         cv.text(self.f.head, &nm, l, cr.b + self.s(10), ink);

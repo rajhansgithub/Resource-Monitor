@@ -335,10 +335,13 @@ struct Pal {
     sb_track: Rgba,
     good: Rgba,
     learning: Rgba,
+    /// The accent fill (toggles, sliders, primary buttons); text on it: `on`.
     accent: Rgba,
     accent_hover: Rgba,
     accent_press: Rgba,
     on_accent: Rgba,
+    /// The accent as text and small marks (links, icons): readable on cards.
+    accent_ink: Rgba,
 }
 
 impl Pal {
@@ -396,7 +399,13 @@ impl Pal {
             accent_hover,
             accent_press,
             on_accent: t.on_accent,
+            accent_ink: t.accent,
         }
+    }
+
+    /// Text colour for a fill drawn on a card: the look's dark or light ink.
+    fn on(&self, fill: Rgba) -> Rgba {
+        crate::look::tokens(self.dark).on_over(fill, self.card)
     }
 
     /// The colours `insights::view` paints with.
@@ -412,7 +421,8 @@ impl Pal {
             line: self.chart_line,
             good: self.good,
             learning: self.learning,
-            accent: self.accent,
+            accent: crate::look::tokens(self.dark).accent,
+            accent_fill: self.accent,
             warn: crate::look::tokens(self.dark).warn,
             crit: crate::look::tokens(self.dark).crit,
         }
@@ -2771,7 +2781,8 @@ impl Ui {
                     }
                     cv.fill_round(r, rad, p.card);
                     cv.stroke_round(r, rad, p.card_border);
-                    let (c_main, c_dim) = if *enabled { (p.fg, p.dim) } else { (p.off, p.off) };
+                    // Disabled text stays readable (dim); the controls show the state.
+                    let (c_main, c_dim) = if *enabled { (p.fg, p.dim) } else { (p.dim, p.dim) };
                     let tx = r.l + self.sc(CARD_PAD);
                     let max_w = (text_r - tx - self.sc(8)).max(self.sc(24));
                     let cy = (r.t + r.b) / 2;
@@ -3136,7 +3147,7 @@ impl Ui {
         }
         cv.stroke_round(r, rad, p.card_border);
         let panel = pg.panel().filter(|_| self.ins_on).and_then(|i| self.panels.get(i));
-        let (c_main, c_dim, c_icon) = if panel.is_some() { (p.fg, p.dim, p.accent) } else { (p.off, p.off, p.off) };
+        let (c_main, c_dim, c_icon) = if panel.is_some() { (p.fg, p.dim, p.accent_ink) } else { (p.dim, p.dim, p.off) };
         let pad = self.sc(CARD_PAD);
         let cy = (r.t + r.b) / 2;
         glyph(cv, f.icon, pg.glyph(), r.l + pad + self.sc(12), r.t + pad + self.sc(10), c_icon);
@@ -3203,7 +3214,7 @@ impl Ui {
         } else {
             p.ctl
         };
-        let text_c = if en { p.fg } else { p.off };
+        let text_c = if en { p.fg } else { p.dim };
         let mut ring_r = (inflate(r, self.sc(3)), rad4 + self.sc(3) as f32);
         match c.kind {
             Kind::Nav(pg) => {
@@ -3350,30 +3361,24 @@ impl Ui {
                     };
                     cv.fill_round(r, rad4, fill);
                     let (tw, th) = cv.measure(f.body, text);
-                    cv.text(f.body, text, (r.l + r.r - tw) / 2, cy - th / 2, p.on_accent);
+                    cv.text(f.body, text, (r.l + r.r - tw) / 2, cy - th / 2, p.on(fill));
                 } else {
                     cv.fill_round(r, rad4, ctl_fill);
                     cv.stroke_round(r, rad4, p.ctl_border);
                     let (tw, th) = cv.measure(f.body, text);
-                    let c = if !en {
-                        p.off
-                    } else if pressed {
-                        p.dim
-                    } else {
-                        p.fg
-                    };
+                    let c = if !en || pressed { p.dim } else { p.fg };
                     cv.text(f.body, text, (r.l + r.r - tw) / 2, cy - th / 2, c);
                 }
             }
             Kind::Link(text) => {
                 let col = if !en {
-                    p.off
+                    p.dim
                 } else if pressed {
-                    p.accent.mix(p.dim, 0.5)
+                    p.accent_ink.mix(p.dim, 0.5)
                 } else if hover {
-                    p.accent.mix(p.fg, 0.25)
+                    p.accent_ink.mix(p.fg, 0.25)
                 } else {
-                    p.accent
+                    p.accent_ink
                 };
                 let (tw, th) = cv.measure(f.body, text);
                 cv.text(f.body, text, (r.l + r.r - tw) / 2, cy - th / 2, col);
