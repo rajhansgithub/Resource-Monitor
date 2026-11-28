@@ -12,7 +12,8 @@
 //!   Bluetooth address in the instance id.
 //! * [`debug_report`] dumps everything the reader sees, for finding why a level is missing.
 //!
-//! `read()` is a one-shot read (a few ms, no polling inside): call it from a sensor thread
+//! `read()` is a one-shot read (a few ms, no polling inside). It still waits on Device
+//! Query, so it never runs on the sensor beat: [`BtReader`] runs it on a thread of its own
 //! every ~30 s. It never panics: every failure just leaves a field empty.
 #![allow(dead_code)]
 
@@ -20,6 +21,7 @@ use crate::util::{from_wide, wide};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
+use std::sync::{Arc, Condvar, Mutex};
 use windows_sys::core::GUID;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_DevNode_PropertyW, CM_Get_DevNode_Property_Keys, CM_Get_Device_ID_ListW,
@@ -28,9 +30,10 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     CM_LOCATE_DEVNODE_NORMAL, CR_BUFFER_SMALL, CR_SUCCESS,
 };
 use windows_sys::Win32::Devices::DeviceQuery::{
-    DevFreeObjects, DevGetObjects, DevObjectTypeAEP, DevObjectTypeAEPContainer,
-    DevObjectTypeDevice, DevQueryFlagAllProperties, DevQueryFlagNone, DEVPROP_FILTER_EXPRESSION,
-    DEVPROP_OPERATOR_EQUALS, DEVPROP_OPERATOR_EXISTS, DEV_OBJECT, DEV_OBJECT_TYPE,
+    DevFreeObjects, DevGetObjects, DevObjectTypeAEP, DevObjectTypeDevice,
+    DevQueryFlagAllProperties, DevQueryFlagNone, DEVPROP_FILTER_EXPRESSION, DEVPROP_OPERATOR_EQUALS,
+    DEVPROP_OPERATOR_EXISTS, DEVPROP_OPERATOR_OR_CLOSE, DEVPROP_OPERATOR_OR_OPEN, DEV_OBJECT,
+    DEV_OBJECT_TYPE,
 };
 use windows_sys::Win32::Devices::Properties::{
     DEVPKEY_Device_ContainerId, DEVPROPCOMPKEY, DEVPROPERTY, DEVPROPKEY, DEVPROP_STORE_SYSTEM,
@@ -206,32 +209,66 @@ struct Aep {
     addr: Option<u64>,
 }
 
-/// Paired Classic and LE endpoints. Asks Windows to filter on `IsPaired`; if it rejects the
-/// filter, asks for everything and filters here.
+/// Paired Classic and LE endpoints.
+///
+/// The query always names the two Bluetooth protocol ids. Without them Device Query asks
+/// every association-endpoint provider, network ones included (WSD, UPnP, DIAL, Wi-Fi
+/// Direct, ...), and the synchronous call waits for their discovery: seconds on a
+/// typical PC, which held the sensor thread in v2.22.0. Asks Windows to filter on
+/// `IsPaired` too; if it rejects that, filters on protocol only and checks pairing here.
 fn endpoints() -> Vec<Aep> {
-    query_aeps(true).or_else(|| query_aeps(false)).unwrap_or_default()
+    query_aeps(Filter::PairedBluetooth)
+        .or_else(|| query_aeps(Filter::Bluetooth))
+        .or_else(|| query_aeps(Filter::None))
+        .unwrap_or_default()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    /// Bluetooth protocols and `IsPaired == true`.
+    PairedBluetooth,
+    /// Bluetooth protocols only.
+    Bluetooth,
+    /// Last resort: every endpoint (slow; only ever runs on the Bluetooth reader thread).
+    None,
 }
 
 /// `DevGetObjects` over the association endpoints. `None` when the call failed.
-fn query_aeps(filtered: bool) -> Option<Vec<Aep>> {
+fn query_aeps(filter: Filter) -> Option<Vec<Aep>> {
     let req: Vec<DEVPROPCOMPKEY> = REQUESTED
         .iter()
         .map(|k| DEVPROPCOMPKEY { Key: *k, Store: DEVPROP_STORE_SYSTEM, LocaleName: null() })
         .collect();
     let mut yes: u8 = DEVPROP_TRUE;
-    let filter = DEVPROP_FILTER_EXPRESSION {
-        Operator: DEVPROP_OPERATOR_EQUALS,
+    let mut classic = GUID::from_u128(PROTO_CLASSIC);
+    let mut le = GUID::from_u128(PROTO_LE);
+    let prop = |op, key: DEVPROPKEY, ty, size: usize, buf: *mut c_void| DEVPROP_FILTER_EXPRESSION {
+        Operator: op,
         Property: DEVPROPERTY {
-            CompKey: DEVPROPCOMPKEY { Key: K_PAIRED, Store: DEVPROP_STORE_SYSTEM, LocaleName: null() },
-            Type: DEVPROP_TYPE_BOOLEAN,
-            BufferSize: 1,
-            Buffer: &mut yes as *mut u8 as *mut c_void,
+            CompKey: DEVPROPCOMPKEY { Key: key, Store: DEVPROP_STORE_SYSTEM, LocaleName: null() },
+            Type: ty,
+            BufferSize: size as u32,
+            Buffer: buf,
         },
     };
-    let (nfilter, pfilter) = if filtered { (1, &filter as *const _) } else { (0, null()) };
+    let marker = |op| prop(op, K_PROTOCOL, 0, 0, null_mut());
+    let gsize = std::mem::size_of::<GUID>();
+    // Top-level terms are ANDed: (protocol == Classic OR protocol == LE) AND paired.
+    let mut filters: Vec<DEVPROP_FILTER_EXPRESSION> = Vec::new();
+    if filter != Filter::None {
+        filters.push(marker(DEVPROP_OPERATOR_OR_OPEN));
+        filters.push(prop(DEVPROP_OPERATOR_EQUALS, K_PROTOCOL, DEVPROP_TYPE_GUID, gsize, &mut classic as *mut GUID as *mut c_void));
+        filters.push(prop(DEVPROP_OPERATOR_EQUALS, K_PROTOCOL, DEVPROP_TYPE_GUID, gsize, &mut le as *mut GUID as *mut c_void));
+        filters.push(marker(DEVPROP_OPERATOR_OR_CLOSE));
+    }
+    if filter == Filter::PairedBluetooth {
+        filters.push(prop(DEVPROP_OPERATOR_EQUALS, K_PAIRED, DEVPROP_TYPE_BOOLEAN, 1, &mut yes as *mut u8 as *mut c_void));
+    }
+    let filtered = filter == Filter::PairedBluetooth;
+    let (nfilter, pfilter) = if filters.is_empty() { (0, null()) } else { (filters.len() as u32, filters.as_ptr()) };
     let mut count: u32 = 0;
     let mut objs: *mut DEV_OBJECT = null_mut();
-    // SAFETY: `req`, `filter` and `yes` outlive the call; the out pointers are valid locals.
+    // SAFETY: `req`, `filters` and the values they point at (`yes`, `classic`, `le`) outlive the call; the out pointers are valid locals.
     let hr = unsafe {
         DevGetObjects(
             DevObjectTypeAEP,
@@ -509,7 +546,7 @@ fn query_battery_nodes() -> Option<Vec<BatNode>> {
         },
     };
     let req = [compkey(K_BATTERY), compkey(DEVPKEY_Device_ContainerId)];
-    let objs = Objects::get(DevObjectTypeDevice, DevQueryFlagNone as u32, &req, Some(&filter))?;
+    let objs = Objects::get(DevObjectTypeDevice, DevQueryFlagNone as u32, &req, std::slice::from_ref(&filter))?;
     let mut out = Vec::new();
     for (id, props) in objs.iter() {
         let mut pct = None;
@@ -709,15 +746,15 @@ struct Objects {
 
 impl Objects {
     /// `None` when the call failed.
-    fn get(ty: DEV_OBJECT_TYPE, flags: u32, req: &[DEVPROPCOMPKEY], filter: Option<&DEVPROP_FILTER_EXPRESSION>) -> Option<Self> {
+    fn get(ty: DEV_OBJECT_TYPE, flags: u32, req: &[DEVPROPCOMPKEY], filter: &[DEVPROP_FILTER_EXPRESSION]) -> Option<Self> {
         Self::get_hr(ty, flags, req, filter).ok()
     }
 
     /// The HRESULT on failure (for the debug report).
-    fn get_hr(ty: DEV_OBJECT_TYPE, flags: u32, req: &[DEVPROPCOMPKEY], filter: Option<&DEVPROP_FILTER_EXPRESSION>) -> Result<Self, i32> {
+    fn get_hr(ty: DEV_OBJECT_TYPE, flags: u32, req: &[DEVPROPCOMPKEY], filter: &[DEVPROP_FILTER_EXPRESSION]) -> Result<Self, i32> {
         let mut count: u32 = 0;
         let mut ptr: *mut DEV_OBJECT = null_mut();
-        let (nf, pf) = filter.map_or((0, null()), |f| (1, f as *const _));
+        let (nf, pf) = if filter.is_empty() { (0, null()) } else { (filter.len() as u32, filter.as_ptr()) };
         let preq = if req.is_empty() { null() } else { req.as_ptr() };
         // SAFETY: `req` and `filter` outlive the call; the out pointers are valid locals.
         let hr = unsafe { DevGetObjects(ty, flags, req.len() as u32, preq, nf, pf, &mut count, &mut ptr) };
@@ -813,7 +850,7 @@ pub fn write_debug_report() -> Option<std::path::PathBuf> {
 }
 
 /// Everything the reader sees, as plain text: the final list, each battery source, and every
-/// property of the paired endpoints, their containers and their device nodes. Slow (100s of
+/// property of the paired endpoints and their device nodes, and the Classic services. Slow (100s of
 /// ms): run it off the UI thread.
 pub fn debug_report() -> String {
     use std::fmt::Write;
@@ -836,7 +873,7 @@ pub fn debug_report() -> String {
         Operator: DEVPROP_OPERATOR_EXISTS,
         Property: DEVPROPERTY { CompKey: compkey(K_BATTERY), Type: DEVPROP_TYPE_EMPTY, BufferSize: 0, Buffer: null_mut() },
     };
-    match Objects::get_hr(DevObjectTypeDevice, DevQueryFlagAllProperties as u32, &[], Some(&filter)) {
+    match Objects::get_hr(DevObjectTypeDevice, DevQueryFlagAllProperties as u32, &[], std::slice::from_ref(&filter)) {
         Err(hr) => {
             let _ = writeln!(o, "Device Query failed: hr 0x{:08x}", hr as u32);
         }
@@ -864,7 +901,21 @@ pub fn debug_report() -> String {
     let _ = writeln!(o, "\n== 3. Bluetooth endpoints, all properties ==");
     let mut containers: Vec<u128> = Vec::new();
     let mut addrs: Vec<u64> = Vec::new();
-    match Objects::get_hr(DevObjectTypeAEP, DevQueryFlagAllProperties as u32, &[], None) {
+    // Only the two Bluetooth protocols: unfiltered, Device Query waits on network discovery.
+    let mut classic = GUID::from_u128(PROTO_CLASSIC);
+    let mut le = GUID::from_u128(PROTO_LE);
+    let term = |op, ty, size: usize, buf: *mut c_void| DEVPROP_FILTER_EXPRESSION {
+        Operator: op,
+        Property: DEVPROPERTY { CompKey: compkey(K_PROTOCOL), Type: ty, BufferSize: size as u32, Buffer: buf },
+    };
+    let gsize = std::mem::size_of::<GUID>();
+    let proto = [
+        term(DEVPROP_OPERATOR_OR_OPEN, DEVPROP_TYPE_EMPTY, 0, null_mut()),
+        term(DEVPROP_OPERATOR_EQUALS, DEVPROP_TYPE_GUID, gsize, &mut classic as *mut GUID as *mut c_void),
+        term(DEVPROP_OPERATOR_EQUALS, DEVPROP_TYPE_GUID, gsize, &mut le as *mut GUID as *mut c_void),
+        term(DEVPROP_OPERATOR_OR_CLOSE, DEVPROP_TYPE_EMPTY, 0, null_mut()),
+    ];
+    match Objects::get_hr(DevObjectTypeAEP, DevQueryFlagAllProperties as u32, &[], &proto) {
         Err(hr) => {
             let _ = writeln!(o, "Device Query failed: hr 0x{:08x}", hr as u32);
         }
@@ -883,20 +934,7 @@ pub fn debug_report() -> String {
     containers.sort_unstable();
     containers.dedup();
 
-    let _ = writeln!(o, "\n== 4. Their containers, all properties ==");
-    if let Some(objs) = Objects::get(DevObjectTypeAEPContainer, DevQueryFlagAllProperties as u32, &[], None) {
-        for (id, props) in objs.iter() {
-            let cid = props
-                .iter()
-                .find(|p| same_key(&p.CompKey.Key, &K_CONTAINER))
-                .and_then(|p| value_bytes(p).and_then(|b| as_guid(p.Type, b)));
-            if cid.is_some_and(|c| containers.contains(&c)) {
-                dump_props(&mut o, &id, props);
-            }
-        }
-    }
-
-    let _ = writeln!(o, "\n== 5. Their device nodes, all properties ==");
+    let _ = writeln!(o, "\n== 4. Their device nodes, all properties ==");
     for id in ids(None) {
         let Some(node) = locate(&id) else { continue };
         let text = from_wide(&id);
@@ -912,7 +950,7 @@ pub fn debug_report() -> String {
         }
     }
 
-    let _ = writeln!(o, "\n== 6. Classic devices and their enabled services ==");
+    let _ = writeln!(o, "\n== 5. Classic devices and their enabled services ==");
     let mut cl: Vec<(u64, Classic)> = classic_services().into_iter().collect();
     cl.sort_by_key(|x| x.0);
     for (addr, c) in &cl {
@@ -1183,9 +1221,116 @@ pub fn kind_from(
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Background reader
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct ReaderState {
+    /// A read is wanted (true while one is queued, not while one runs).
+    job: bool,
+    done: Option<Arc<Vec<BtDevice>>>,
+}
+
+type Shared = Arc<(Mutex<ReaderState>, Condvar)>;
+
+/// Runs [`read`] on a thread of its own, so a slow Device Query never holds the sensor
+/// thread (and with it every number on screen). Cheap until the first `request`.
+#[derive(Default)]
+pub struct BtReader {
+    s: Option<Shared>,
+    latest: Arc<Vec<BtDevice>>,
+}
+
+impl BtReader {
+    /// Ask for a fresh read. Never blocks; repeated asks while one runs collapse into one.
+    pub fn request(&mut self) {
+        let s = self.s.get_or_insert_with(spawn);
+        let (m, cv) = &**s;
+        m.lock().unwrap_or_else(|e| e.into_inner()).job = true;
+        cv.notify_one();
+    }
+
+    /// The newest finished read (empty until the first one lands).
+    pub fn latest(&mut self) -> Arc<Vec<BtDevice>> {
+        if let Some(s) = &self.s {
+            if let Some(d) = s.0.lock().unwrap_or_else(|e| e.into_inner()).done.take() {
+                self.latest = d;
+            }
+        }
+        self.latest.clone()
+    }
+
+    /// Forget the last read (the module was turned off).
+    pub fn clear(&mut self) {
+        if let Some(s) = &self.s {
+            s.0.lock().unwrap_or_else(|e| e.into_inner()).done = None;
+        }
+        self.latest = Arc::default();
+    }
+}
+
+fn spawn() -> Shared {
+    let s: Shared = Arc::default();
+    let t = s.clone();
+    let _ = std::thread::Builder::new().name("bt-reader".into()).spawn(move || {
+        let (m, cv) = &*t;
+        loop {
+            {
+                let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
+                while !st.job {
+                    st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                }
+                st.job = false;
+            }
+            let t0 = std::time::Instant::now();
+            // CI has no Bluetooth radio: RESMON_BT_DEMO fills the page with example devices.
+            let list = if std::env::var_os("RESMON_BT_DEMO").is_some() { demo() } else { read() };
+            let ms = t0.elapsed().as_secs_f32() * 1000.0;
+            crate::perf::record("bluetooth", ms);
+            if ms >= SLOW_READ_MS {
+                crate::util::diag(&format!("slow: bluetooth read {ms:.0} ms ({} devices)", list.len()));
+            }
+            m.lock().unwrap_or_else(|e| e.into_inner()).done = Some(Arc::new(list));
+        }
+    });
+    s
+}
+
+/// A Bluetooth read slower than this is logged to diagnostics.log.
+const SLOW_READ_MS: f32 = 500.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Startup guard: the Bluetooth query is narrowed to the two Bluetooth protocols, so it
+    /// must not wait on network discovery. Prints which filter Windows took (CI log).
+    #[test]
+    fn device_query_is_quick() {
+        let t = std::time::Instant::now();
+        let paired = query_aeps(Filter::PairedBluetooth);
+        let ms = t.elapsed().as_millis();
+        println!("bluetooth query (paired + protocol filter): {ms} ms, {:?} endpoints", paired.as_ref().map(Vec::len));
+        if paired.is_none() {
+            let t = std::time::Instant::now();
+            let proto = query_aeps(Filter::Bluetooth);
+            println!("bluetooth query (protocol filter): {} ms, {:?} endpoints", t.elapsed().as_millis(), proto.as_ref().map(Vec::len));
+        }
+        assert!(ms < 1500, "Bluetooth device query took {ms} ms");
+    }
+
+    /// Asking for a read never waits for it.
+    #[test]
+    fn reader_never_blocks() {
+        let mut r = BtReader::default();
+        let t = std::time::Instant::now();
+        for _ in 0..5 {
+            r.request();
+            let _ = r.latest();
+        }
+        assert!(t.elapsed().as_millis() < 50, "BtReader blocked for {} ms", t.elapsed().as_millis());
+    }
 
     #[test]
     fn cod_headphones() {
