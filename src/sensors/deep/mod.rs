@@ -5,12 +5,15 @@
 
 pub mod battery;
 pub mod bluetooth;
+pub mod btaudio;
+pub mod btmod;
 pub mod cpu;
 pub mod disk;
 pub mod display;
 pub mod etw;
 pub mod gpu;
 pub mod live;
+pub mod logi;
 pub mod net;
 pub mod reader;
 pub mod refresh;
