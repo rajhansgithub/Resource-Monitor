@@ -105,12 +105,28 @@ pub struct Colors {
     pub line: Rgba,
     pub good: Rgba,
     pub learning: Rgba,
+    /// The look's accent as text and marks (readable on cards).
     pub accent: Rgba,
+    /// The accent as a large fill (buttons, chips); text on it: `on`.
+    pub accent_fill: Rgba,
     pub warn: Rgba,
     pub crit: Rgba,
 }
 
 impl Colors {
+    /// Text colour for `fill` drawn on a card (translucent fills are
+    /// composited over the card first): the look's dark or light ink.
+    pub fn on(&self, fill: Rgba) -> Rgba {
+        crate::look::tokens(self.dark).on_over(fill, self.card)
+    }
+
+    /// `c` (a metric, status or tier colour) as text on `under`, a fill or
+    /// tint over the card: nudged toward the best ink until it reads.
+    pub fn legible(&self, c: Rgba, under: Rgba) -> Rgba {
+        let t = crate::look::tokens(self.dark);
+        t.legible(c, crate::look::over(under, crate::look::over(self.card, t.panel)))
+    }
+
     pub fn tone(&self, t: Tone) -> Rgba {
         match t {
             Tone::Good => self.good,

@@ -169,14 +169,20 @@ pub struct Tokens {
     pub well: Rgba,
     pub border: Rgba,
     pub border2: Rgba,
+    /// Body text: at least 4.5:1 on every neutral surface (bg, panel,
+    /// raised, raised2, well).
     pub fg: Rgba,
+    /// Secondary text: at least 4.5:1 on every neutral surface.
     pub dim: Rgba,
+    /// Unlit dots, ghosts and disabled glyph strokes. Not a text colour:
+    /// disabled or muted text uses `dim` (see the source guard in the tests).
     pub off: Rgba,
-    /// The one accent of the look (readable on `panel`).
+    /// The one accent of the look, also used as text: at least 4.5:1 on
+    /// bg, panel and raised. `good` / `warn` / `crit` follow the same rule.
     pub accent: Rgba,
     /// Accent used as a large fill (Lime light uses the bright lime here).
     pub accent_fill: Rgba,
-    /// Text on `accent_fill`.
+    /// Text on `accent_fill` (at least 4.5:1). For any other fill use `on`.
     pub on_accent: Rgba,
     pub good: Rgba,
     pub warn: Rgba,
@@ -218,7 +224,7 @@ pub fn tokens_for(look: Look, dark: bool) -> Tokens {
             border: hx(0x2A2D30),
             border2: hx(0x3B4044),
             fg: hx(0xE8EAE3),
-            dim: hx(0x7D8279),
+            dim: hx(0x92978E),
             off: hx(0x575C54),
             accent: hx(0xC6F24E),
             accent_fill: hx(0xC6F24E),
@@ -251,13 +257,13 @@ pub fn tokens_for(look: Look, dark: bool) -> Tokens {
             border: hx(0xD2D6C6),
             border2: hx(0xB9BEAA),
             fg: hx(0x16180F),
-            dim: hx(0x636858),
+            dim: hx(0x606555),
             off: hx(0x979D8A),
-            accent: hx(0x5B7D00),
+            accent: hx(0x547300),
             accent_fill: hx(0xC6F24E),
             on_accent: hx(0x101112),
-            good: hx(0x5B7D00),
-            warn: hx(0xA45F00),
+            good: hx(0x547300),
+            warn: hx(0x9C5A00),
             crit: hx(0xC42F1C),
             track: hxa(0x16180F, 0x21),
             lcd: hx(0x101112),
@@ -284,14 +290,14 @@ pub fn tokens_for(look: Look, dark: bool) -> Tokens {
             border: hx(0x36363A),
             border2: hx(0x0C0C0D),
             fg: hx(0xEBE7DF),
-            dim: hx(0x8D887F),
+            dim: hx(0xA8A49B),
             off: hx(0x5C5953),
-            accent: hx(0xE8622C),
+            accent: hx(0xEB7A4C),
             accent_fill: hx(0xE8622C),
             on_accent: hx(0x1D1D1F),
             good: hx(0x7FAE62),
             warn: hx(0xE0A43C),
-            crit: hx(0xE5483A),
+            crit: hx(0xEC766B),
             track: hx(0x343438),
             lcd: hx(0x0D0C0A),
             lcd_ink: hx(0xF0A064),
@@ -317,14 +323,14 @@ pub fn tokens_for(look: Look, dark: bool) -> Tokens {
             border: hx(0xD3CAB8),
             border2: hx(0xC9BFAB),
             fg: hx(0x1F1D1A),
-            dim: hx(0x7A7367),
+            dim: hx(0x615C52),
             off: hx(0xA69E90),
-            accent: hx(0xD4561F),
+            accent: hx(0xAA4519),
             accent_fill: hx(0xE8622C),
             on_accent: hx(0x1D1D1F),
-            good: hx(0x5F8A4A),
-            warn: hx(0xB07A1C),
-            crit: hx(0xC8372D),
+            good: hx(0x4B6D3A),
+            warn: hx(0x845C15),
+            crit: hx(0xB83329),
             track: hx(0xCFC5B0),
             lcd: hx(0xC9CDB8),
             lcd_ink: hx(0x2A2D22),
@@ -350,14 +356,14 @@ pub fn tokens_for(look: Look, dark: bool) -> Tokens {
             border: hxa(0xFFFFFF, 0x14),
             border2: hxa(0xFFFFFF, 0x24),
             fg: hx(0xF1ECE4),
-            dim: hx(0x948E85),
+            dim: hx(0xA49E95),
             off: hx(0x625D56),
             accent: hx(0xF5C842),
             accent_fill: hx(0xF5C842),
             on_accent: hx(0x1A1816),
             good: hx(0x5DB27A),
             warn: hx(0xEE8F3A),
-            crit: hx(0xE2523F),
+            crit: hx(0xE76E5E),
             track: hx(0x34302C),
             lcd: hx(0x22201D),
             lcd_ink: hx(0xF1ECE4),
@@ -383,14 +389,14 @@ pub fn tokens_for(look: Look, dark: bool) -> Tokens {
             border: hxa(0x1A1816, 0x17),
             border2: hxa(0x1A1816, 0x2A),
             fg: hx(0x1A1816),
-            dim: hx(0x85807A),
+            dim: hx(0x67635E),
             off: hx(0xB3ADA4),
-            accent: hx(0xB98A00),
+            accent: hx(0x7E5E00),
             accent_fill: hx(0xF5C842),
             on_accent: hx(0x1A1816),
-            good: hx(0x4F9D68),
-            warn: hx(0xD9782A),
-            crit: hx(0xE2523F),
+            good: hx(0x386F4A),
+            warn: hx(0x94521D),
+            crit: hx(0xAC3E30),
             track: hx(0xECE7DF),
             lcd: hx(0xFFFFFF),
             lcd_ink: hx(0x1A1816),
@@ -405,6 +411,153 @@ pub fn tokens_for(look: Look, dark: bool) -> Tokens {
             bars: Bars::Pill,
             caps: false,
         },
+    }
+}
+
+// ------------------------------------------------------------------ contrast
+
+/// WCAG 2 AA minimum contrast for normal-size text.
+pub const MIN_TEXT: f32 = 4.5;
+
+/// sRGB channel to linear light, from a table built once.
+fn lin(v: u8) -> f32 {
+    use std::sync::OnceLock;
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut t = [0.0f32; 256];
+        for (i, x) in t.iter_mut().enumerate() {
+            let c = i as f32 / 255.0;
+            *x = if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        }
+        t
+    })[v as usize]
+}
+
+/// WCAG relative luminance (alpha ignored).
+pub fn luminance(c: Rgba) -> f32 {
+    0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
+}
+
+/// WCAG contrast ratio of two opaque colours, 1..=21.
+pub fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// `top` painted over `under` (source-over); the result is opaque. Use it to
+/// measure a translucent fill or tint against the surface it really sits on.
+pub fn over(top: Rgba, under: Rgba) -> Rgba {
+    let a = top.3 as f32 / 255.0;
+    let f = |t: u8, u: u8| (u as f32 + (t as f32 - u as f32) * a).round() as u8;
+    Rgba(f(top.0, under.0), f(top.1, under.1), f(top.2, under.2), 255)
+}
+
+/// Of the two inks, the one that reads best on the opaque `fill`; pure black
+/// or white when neither reaches `MIN_TEXT`.
+pub fn best_ink(fill: Rgba, dark_ink: Rgba, light_ink: Rgba) -> Rgba {
+    let (cd, cl) = (contrast(dark_ink, fill), contrast(light_ink, fill));
+    let (ink, c) = if cd >= cl { (dark_ink, cd) } else { (light_ink, cl) };
+    if c >= MIN_TEXT {
+        return ink;
+    }
+    let (k, w) = (Rgba::rgb(0, 0, 0), Rgba::rgb(255, 255, 255));
+    if contrast(k, fill) >= contrast(w, fill) {
+        k
+    } else {
+        w
+    }
+}
+
+/// Text ink for any fill when no look is at hand (near-black or white).
+pub fn ink_on(fill: Rgba) -> Rgba {
+    best_ink(over(fill, Rgba::rgb(0, 0, 0)), Rgba::rgb(0x14, 0x18, 0x1d), Rgba::rgb(255, 255, 255))
+}
+
+/// `c` as text on the opaque `under`: itself when it already reaches
+/// `MIN_TEXT`, else mixed toward `toward` in tenths until it does. Keeps the
+/// hue cue of status and metric colours while staying readable.
+pub fn readable(c: Rgba, under: Rgba, toward: Rgba) -> Rgba {
+    let c = over(c, under);
+    if contrast(c, under) >= MIN_TEXT {
+        return c;
+    }
+    for k in 1..=10 {
+        let m = c.mix(toward, k as f32 / 10.0);
+        if contrast(m, under) >= MIN_TEXT {
+            return m;
+        }
+    }
+    best_ink(under, toward, toward)
+}
+
+impl Tokens {
+    /// The look's darkest neutral ink (dark mode: its background; light: its text).
+    pub fn dark_ink(&self) -> Rgba {
+        if self.dark {
+            self.bg
+        } else {
+            self.fg
+        }
+    }
+
+    /// The look's lightest neutral ink (dark mode: its text; light: its panels).
+    pub fn light_ink(&self) -> Rgba {
+        if self.dark {
+            self.fg
+        } else {
+            self.panel
+        }
+    }
+
+    /// Text colour for a fill that sits on a panel: the look's own dark or
+    /// light ink, whichever reads better (translucent fills are composited
+    /// over the panel first).
+    pub fn on(&self, fill: Rgba) -> Rgba {
+        self.on_over(fill, self.panel)
+    }
+
+    /// Like `on`, for a fill drawn over `under` instead of a panel.
+    pub fn on_over(&self, fill: Rgba, under: Rgba) -> Rgba {
+        let under = over(under, self.bg);
+        best_ink(over(fill, under), self.dark_ink(), self.light_ink())
+    }
+
+    #[allow(dead_code)]
+    pub fn on_good(&self) -> Rgba {
+        self.on(self.good)
+    }
+
+    #[allow(dead_code)]
+    pub fn on_warn(&self) -> Rgba {
+        self.on(self.warn)
+    }
+
+    pub fn on_crit(&self) -> Rgba {
+        self.on(self.crit)
+    }
+
+    /// A colour (metric, tier, status, user pick) as text on `under` (which
+    /// may itself be a tint; it is composited over a panel): nudged toward the
+    /// look's best ink until it reaches `MIN_TEXT`.
+    pub fn legible(&self, c: Rgba, under: Rgba) -> Rgba {
+        let under = over(under, over(self.panel, self.bg));
+        readable(c, under, best_ink(under, self.dark_ink(), self.light_ink()))
+    }
+
+    /// Text that warms with load: `base` until 25 points under `warn`, then
+    /// toward the look's `warn`, then `crit`. Every step stays readable on
+    /// the look's surfaces (tested), unlike the bright graphic heat colours.
+    pub fn heat_ink(&self, base: Rgba, pct: f32, warn: f32, crit: f32) -> Rgba {
+        let lo = (warn - 25.0).max(1.0);
+        if pct <= lo {
+            base
+        } else if pct <= warn {
+            base.mix(self.warn, (pct - lo) / (warn - lo).max(1.0))
+        } else if pct <= crit {
+            self.warn.mix(self.crit, (pct - warn) / (crit - warn).max(1.0))
+        } else {
+            self.crit
+        }
     }
 }
 
@@ -519,29 +672,287 @@ mod tests {
         assert_eq!(Look::parse("nope"), None);
     }
 
+    /// Every text / surface pair a look can draw, by name.
+    fn pairs(t: &Tokens) -> Vec<(String, Rgba, Rgba)> {
+        let base = t.bg;
+        let o = |c: Rgba| over(c, base);
+        let panel = o(t.panel);
+        // Neutral surfaces text sits on: window, cards, hovered / pressed
+        // fills, wells, and the translucent hover / selected tints of cards.
+        let neutral = [
+            ("bg", o(t.bg)),
+            ("panel", panel),
+            ("raised", o(t.raised)),
+            ("raised2", o(t.raised2)),
+            ("well", o(t.well)),
+            ("panel+fg@14 (sub)", over(t.fg.with_a(14), panel)),
+            ("panel+fg@26 (hover)", over(t.fg.with_a(26), panel)),
+        ];
+        let mut v = Vec::new();
+        for (tn, tc) in [("fg", t.fg), ("dim", t.dim)] {
+            for (sn, sc) in neutral {
+                v.push((format!("{tn} on {sn}"), tc, sc));
+            }
+        }
+        // Accent and status colours are text too (values, links, labels).
+        let status = [("accent", t.accent), ("good", t.good), ("warn", t.warn), ("crit", t.crit)];
+        for (tn, tc) in status {
+            for (sn, sc) in &neutral[..3] {
+                v.push((format!("{tn} on {sn}"), tc, *sc));
+            }
+            v.push((format!("{tn} on panel+fg@14 (sub)"), tc, neutral[5].1));
+        }
+        // fg on the selected segment of a range / tab control.
+        v.push(("fg on panel+fg@46 (selected segment)".into(), t.fg, over(t.fg.with_a(46), panel)));
+        // fg over history areas and tone tints.
+        for (n, c) in [("accent", t.accent), ("accent_fill", t.accent_fill), ("good", t.good), ("warn", t.warn), ("crit", t.crit)] {
+            v.push((format!("fg on {n}@70 area"), t.fg, over(c.with_a(70), panel)));
+        }
+        // The look's own inverted tile and LCD glass.
+        v.push(("alt_fg on alt".into(), t.alt_fg, o(t.alt)));
+        v.push(("alt_dim on alt".into(), t.alt_dim, o(t.alt)));
+        v.push(("lcd_ink on lcd".into(), t.lcd_ink, o(t.lcd)));
+        // Fixed ink on the accent fill.
+        v.push(("on_accent on accent_fill".into(), t.on_accent, o(t.accent_fill)));
+        // Derived ink on every fill a pill, badge, button or chip uses, in
+        // its rest, hover and pressed shades, solid and as a tint.
+        let shade = if t.dark { Rgba::rgb(0, 0, 0) } else { Rgba::rgb(255, 255, 255) };
+        for (n, c) in [("accent_fill", t.accent_fill), ("accent", t.accent), ("good", t.good), ("warn", t.warn), ("crit", t.crit), ("fg", t.fg), ("alt", t.alt)] {
+            for (sn, f) in [
+                ("", c),
+                (" hover", c.mix(t.fg, 0.15)),
+                (" hover2", c.mix(t.fg, 0.12)),
+                (" shade.1", c.mix(shade, 0.1)),
+                (" shade.2", c.mix(shade, 0.2)),
+                ("@40 tint", c.with_a(40)),
+                ("@70 tint", c.with_a(70)),
+            ] {
+                let fill = over(f, panel);
+                v.push((format!("on({n}{sn})"), t.on(f), fill));
+            }
+        }
+        for (n, c) in [("good", t.good), ("warn", t.warn), ("crit", t.crit)] {
+            let ink = match n {
+                "good" => t.on_good(),
+                "warn" => t.on_warn(),
+                _ => t.on_crit(),
+            };
+            v.push((format!("on_{n} on {n}"), ink, over(c, panel)));
+        }
+        // The load-warmed text ramp, on cards and the window.
+        for base_n in ["fg", "dim"] {
+            let b = if base_n == "fg" { t.fg } else { t.dim };
+            for pct in (0..=100).step_by(5) {
+                let c = t.heat_ink(b, pct as f32, 70.0, 90.0);
+                for (sn, sc) in &neutral[..3] {
+                    v.push((format!("heat_ink({base_n}, {pct}%) on {sn}"), c, *sc));
+                }
+            }
+        }
+        v
+    }
+
     #[test]
     fn text_contrast() {
-        // Relative luminance contrast of fg / dim on the panel colour.
-        fn lum(c: Rgba) -> f32 {
-            let f = |v: u8| {
-                let v = v as f32 / 255.0;
-                if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * f(c.0) + 0.7152 * f(c.1) + 0.0722 * f(c.2)
-        }
-        fn ratio(a: Rgba, b: Rgba) -> f32 {
-            let (x, y) = (lum(a), lum(b));
-            (x.max(y) + 0.05) / (x.min(y) + 0.05)
-        }
+        let mut bad = Vec::new();
+        let mut n = 0;
         for l in Look::ALL {
             for dark in [true, false] {
                 let t = tokens_for(l, dark);
-                assert!(ratio(t.fg, t.panel) >= 7.0, "{:?} {} fg", l, dark);
-                assert!(ratio(t.dim, t.panel) >= 3.0, "{:?} {} dim", l, dark);
-                assert!(ratio(t.accent, t.panel) >= 3.0, "{:?} {} accent", l, dark);
-                assert!(ratio(t.on_accent, t.accent_fill) >= 4.5, "{:?} {} on_accent", l, dark);
+                for (name, ink, under) in pairs(&t) {
+                    n += 1;
+                    let r = contrast(over(ink, under), under);
+                    if r < MIN_TEXT {
+                        bad.push(format!("{} {}: {} = {:.2}:1", l.name(), if dark { "dark" } else { "light" }, name, r));
+                    }
+                }
             }
         }
+        println!("text_contrast: {n} pairs checked");
+        assert!(bad.is_empty(), "{} text pairs below {MIN_TEXT}:1\n{}", bad.len(), bad.join("\n"));
+    }
+
+    #[test]
+    fn graphics_contrast() {
+        // Accents and status colours as marks (bars, rings, dots): 3:1 on cards.
+        let mut bad = Vec::new();
+        for l in Look::ALL {
+            for dark in [true, false] {
+                let t = tokens_for(l, dark);
+                for (n, c) in [("accent", t.accent), ("good", t.good), ("warn", t.warn), ("crit", t.crit)] {
+                    let r = contrast(c, over(t.panel, t.bg));
+                    if r < 3.0 {
+                        bad.push(format!("{} {}: {n} on panel = {r:.2}:1", l.name(), dark));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn helpers_always_reach_aa() {
+        // Any fill, any colour: `on`, `ink_on` and `legible` never return
+        // ink below 4.5:1, in every look and mode.
+        let mut bad = Vec::new();
+        let steps = [0u8, 34, 68, 102, 119, 136, 153, 170, 204, 238, 255];
+        for l in Look::ALL {
+            for dark in [true, false] {
+                let t = tokens_for(l, dark);
+                for &r in &steps {
+                    for &g in &steps {
+                        for &b in &steps {
+                            let c = Rgba::rgb(r, g, b);
+                            let fill = over(c, over(t.panel, t.bg));
+                            let k = contrast(t.on(c), fill);
+                            if k < MIN_TEXT {
+                                bad.push(format!("{} {dark}: on({c:?}) = {k:.2}", l.name()));
+                            }
+                            let k = contrast(ink_on(c), c);
+                            if k < MIN_TEXT {
+                                bad.push(format!("ink_on({c:?}) = {k:.2}"));
+                            }
+                            for (sn, s) in [("panel", t.panel), ("raised", t.raised), ("fg", t.fg), ("accent_fill", t.accent_fill)] {
+                                let under = over(s, t.bg);
+                                let k = contrast(t.legible(c, s), under);
+                                if k < MIN_TEXT {
+                                    bad.push(format!("{} {dark}: legible({c:?}) on {sn} = {k:.2}", l.name()));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        bad.dedup();
+        assert!(bad.is_empty(), "{} cases\n{}", bad.len(), bad[..bad.len().min(40)].join("\n"));
+    }
+
+    #[test]
+    fn contrast_maths() {
+        assert!((contrast(Rgba::rgb(0, 0, 0), Rgba::rgb(255, 255, 255)) - 21.0).abs() < 0.01);
+        assert!((contrast(Rgba::rgb(119, 119, 119), Rgba::rgb(255, 255, 255)) - 4.48).abs() < 0.01);
+        assert_eq!(over(Rgba(255, 255, 255, 0), Rgba::rgb(10, 20, 30)), Rgba::rgb(10, 20, 30));
+        assert_eq!(over(Rgba(255, 255, 255, 255), Rgba::rgb(10, 20, 30)), Rgba::rgb(255, 255, 255));
+        // The reported bug: white on Lime's yellow-green accent pill.
+        let t = tokens_for(Look::Lime, true);
+        assert!(contrast(Rgba::rgb(255, 255, 255), t.accent_fill) < 1.5);
+        assert!(contrast(t.on(t.accent_fill), t.accent_fill) >= 7.0);
+        // The look's own inks come first.
+        assert_eq!(t.on(t.accent_fill), t.bg);
+        assert_eq!(tokens_for(Look::Bento, false).on(tokens_for(Look::Bento, false).alt), tokens_for(Look::Bento, false).panel);
+    }
+
+    /// Text draw calls whose colour argument is fixed ink (a literal, a
+    /// `white` / `black` value, the bright graphic heat colours) or the
+    /// non-text `off` token. Fixed ink ignores the fill and the look under
+    /// it, which is how white-on-yellow happened. Use the look's text tokens,
+    /// `Tokens::on` / `on_over` for text on a fill, or `Tokens::legible` for
+    /// text in a metric / tier / user colour.
+    #[test]
+    fn no_fixed_text_ink() {
+        use std::path::{Path, PathBuf};
+        // Justified exceptions: (file, fragment of the colour argument).
+        const ALLOW: &[(&str, &str)] = &[
+            // Renders a white coverage mask onto a clear canvas; not seen as text.
+            ("achievements/ui.rs", "Rgba(255, 255, 255, 255)"),
+        ];
+        let here = Path::new(file!());
+        let src: PathBuf = if here.is_absolute() {
+            here.parent().unwrap().to_path_buf()
+        } else {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(here).parent().unwrap().to_path_buf()
+        };
+        fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&src, &mut files);
+        assert!(files.len() > 20, "found only {} sources under {}", files.len(), src.display());
+        let calls = [".text(", ".text_right(", ".text_center(", ".numeral(", ".numeral_center(", ".text_wrap(", "text_c(", "text_mid("];
+        let banned = ["Rgba(", "Rgba::rgb(", "hx(", "hxa(", "white", "black", "WHITE", "BLACK", "C_WARN", "C_CRIT"];
+        let mut bad = Vec::new();
+        let mut seen = 0;
+        for f in &files {
+            let rel = f.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+            let s = std::fs::read_to_string(f).unwrap();
+            let b = s.as_bytes();
+            for call in calls {
+                let mut from = 0;
+                while let Some(i) = s[from..].find(call) {
+                    let at = from + i;
+                    from = at + call.len();
+                    // Skip definitions (`fn text_c(`) and longer names (`foo_text_c(`).
+                    let before = &s[..at];
+                    if before.trim_end().ends_with("fn") || (!call.starts_with('.') && at > 0 && (b[at - 1].is_ascii_alphanumeric() || b[at - 1] == b'_')) {
+                        continue;
+                    }
+                    // The argument list, to its matching parenthesis.
+                    if at > 0 && b[at - 1] == b'"' {
+                        continue; // the pattern itself, quoted
+                    }
+                    let open = at + call.len() - 1;
+                    let (mut depth, mut end, mut last) = (0i32, 0, open + 1);
+                    let (mut k, mut in_str) = (open, false);
+                    while k < b.len() {
+                        let ch = b[k];
+                        if in_str {
+                            if ch == b'\\' {
+                                k += 1;
+                            } else if ch == b'"' {
+                                in_str = false;
+                            }
+                        } else if ch == b'"' {
+                            in_str = true;
+                        } else if ch == b'\'' && k + 2 < b.len() && b[k + 2] == b'\'' {
+                            k += 2; // a char literal such as '('
+                        } else if b"([{".contains(&ch) {
+                            depth += 1;
+                        } else if b")]}".contains(&ch) {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = k;
+                                break;
+                            }
+                        } else if ch == b',' && depth == 1 {
+                            last = k + 1;
+                        }
+                        k += 1;
+                    }
+                    if end <= last {
+                        continue;
+                    }
+                    let arg = s[last..end].trim();
+                    if arg.is_empty() || s[open + 1..end].matches(',').count() < 2 {
+                        continue; // not a draw call (e.g. `Reason::text()`)
+                    }
+                    seen += 1;
+                    let fixed = banned.iter().any(|w| {
+                        arg.match_indices(w).any(|(p, _)| {
+                            let ab = arg.as_bytes();
+                            let pre = p == 0 || !(ab[p - 1].is_ascii_alphanumeric() || ab[p - 1] == b'_');
+                            let q = p + w.len();
+                            let post = w.ends_with('(') || q >= ab.len() || !(ab[q].is_ascii_alphanumeric() || ab[q] == b'_');
+                            pre && post
+                        })
+                    });
+                    let off = arg.ends_with(".off") || arg.contains(".off)") || arg.contains(".off }");
+                    if (fixed || off) && !ALLOW.iter().any(|(af, frag)| *af == rel && arg.contains(frag)) {
+                        let line = s[..at].matches('\n').count() + 1;
+                        bad.push(format!("src/{rel}:{line}: text colour `{arg}`"));
+                    }
+                }
+            }
+        }
+        assert!(seen > 200, "the scan found only {seen} text calls; is the pattern still right?");
+        assert!(bad.is_empty(), "{} text draw calls use fixed ink or `off`:\n{}", bad.len(), bad.join("\n"));
     }
 
     #[test]
