@@ -1523,20 +1523,37 @@ fn spawn() -> Shared {
         let mut logi = super::logi::Logi::default();
         let mut helper = super::btmod::Helper::default();
         let demo_env = std::env::var_os("RESMON_BT_DEMO").is_some();
+        // The last read before the helper's levels went in, and what was published from it:
+        // new AirPods levels go out within seconds instead of waiting for the next read.
+        let mut base: Vec<BtDevice> = Vec::new();
+        let mut shown: Vec<BtDevice> = Vec::new();
+        let mut asked = std::time::Instant::now();
         loop {
             {
                 let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
                 while !st.job {
-                    let (g, to) = cv.wait_timeout(st, IDLE_STOP).unwrap_or_else(|e| e.into_inner());
+                    let wait = if helper.running() { HELPER_POLL } else { IDLE_STOP };
+                    let (g, _) = cv.wait_timeout(st, wait).unwrap_or_else(|e| e.into_inner());
                     st = g;
-                    // Nobody looked for a while (Monitor closed): stop the helper's BLE scan.
-                    if to.timed_out() && !st.job && helper.running() {
-                        drop(st);
-                        helper.tick(false);
-                        st = m.lock().unwrap_or_else(|e| e.into_inner());
+                    if st.job || !helper.running() {
+                        continue;
                     }
+                    drop(st);
+                    if asked.elapsed() >= IDLE_STOP {
+                        // Nobody looked for a while (Monitor closed): stop the helper's BLE scan.
+                        helper.tick(false);
+                    } else {
+                        let mut list = base.clone();
+                        super::btmod::apply(&mut list, &helper.readings());
+                        if list != shown {
+                            shown = list.clone();
+                            m.lock().unwrap_or_else(|e| e.into_inner()).done = Some(Arc::new(list));
+                        }
+                    }
+                    st = m.lock().unwrap_or_else(|e| e.into_inner());
                 }
                 st.job = false;
+                asked = std::time::Instant::now();
             }
             let t0 = std::time::Instant::now();
             // CI: RESMON_BT_SLOW_MS makes each read take that long, like a PC whose Device
@@ -1551,7 +1568,9 @@ fn spawn() -> Shared {
             } else {
                 let mut list = read_with(&mut logi);
                 helper.tick(list.iter().any(super::btmod::is_apple));
+                base = list.clone();
                 super::btmod::apply(&mut list, &helper.readings());
+                shown = list.clone();
                 list
             };
             let ms = t0.elapsed().as_secs_f32() * 1000.0;
@@ -1567,6 +1586,9 @@ fn spawn() -> Shared {
 
 /// The helper module stops when no read was asked for this long.
 const IDLE_STOP: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// While the helper runs, its new levels are published this often between reads.
+const HELPER_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A Bluetooth read slower than this is logged to diagnostics.log.
 const SLOW_READ_MS: f32 = 500.0;
