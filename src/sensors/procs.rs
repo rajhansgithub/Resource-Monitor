@@ -109,6 +109,9 @@ pub struct Procs {
     rows: Vec<Row>,
     generation: u32,
     cpus: f64,
+    /// When the previous list was read: CPU and I/O rates span exactly the time between two
+    /// reads (a priming read right before a sample is only a fraction of a tick away).
+    last: Option<std::time::Instant>,
 }
 
 impl Procs {
@@ -121,6 +124,7 @@ impl Procs {
             rows: Vec::new(),
             generation: 0,
             cpus: f64::from(cpus),
+            last: None,
         }
     }
 
@@ -131,6 +135,12 @@ impl Procs {
             self.rows = Vec::new();
             self.buf = Vec::new();
         }
+        self.last = None;
+    }
+
+    /// No previous list: the next `sample` would show every process at 0% CPU.
+    pub fn cold(&self) -> bool {
+        self.prev.is_empty()
     }
 
     /// Reads the process list into `self.buf`; returns the number of valid bytes.
@@ -164,7 +174,10 @@ impl Procs {
     }
 
     /// Fills the top lists of `snap`; with `all`, also every process (Monitor page).
-    pub fn sample(&mut self, elapsed: f64, snap: &mut Snapshot, all: Option<&mut Vec<super::detail::ProcRow>>) {
+    pub fn sample(&mut self, snap: &mut Snapshot, all: Option<&mut Vec<super::detail::ProcRow>>) {
+        let now = std::time::Instant::now();
+        let elapsed = self.last.map_or(0.0, |t| now.duration_since(t).as_secs_f64());
+        self.last = Some(now);
         snap.top_cpu.clear();
         snap.top_io.clear();
         snap.top_mem.clear();
@@ -172,6 +185,7 @@ impl Procs {
 
         let Some(valid) = self.query() else {
             self.prev.clear();
+            self.last = None;
             return;
         };
         self.generation = self.generation.wrapping_add(1);
