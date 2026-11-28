@@ -993,6 +993,8 @@ struct Ui {
     /// Last normal (not minimized / maximized) window rectangle, and maximized.
     normal: Rect,
     maximized: bool,
+    /// Minimized right now (a restore brings the Monitor page live at once).
+    minimized: bool,
     /// The first WM_PAINT happened (logged once).
     painted: bool,
     // ---- Insights
@@ -1095,6 +1097,7 @@ impl Ui {
             animate: animations_on(),
             normal: Rect { l: 0, t: 0, r: 0, b: 0 },
             maximized: false,
+            minimized: false,
             painted: false,
             ins_on: false,
             battery: true,
@@ -2434,6 +2437,28 @@ impl Ui {
 
     /// Show page `p`. `record` = remember the current page for Back.
     /// Insights data is loaded by the caller (it needs the `App`).
+    /// The Monitor page is not on screen: keep its history going while warm, else forget it.
+    fn mon_hidden(&mut self, a: &crate::app::App) {
+        if monitor_warm() {
+            self.mon.feed_hidden(a);
+        } else {
+            self.mon.clear();
+        }
+    }
+
+    /// The Monitor page came on screen (opened, navigated to, restored): fill it from the
+    /// newest sample right away and ask for a fresh one now, not at the next tick.
+    fn monitor_shown(&mut self) {
+        if self.page != Page::Monitor {
+            return;
+        }
+        mark_monitor_seen();
+        if let Some(a) = app() {
+            self.mon.feed(a);
+            a.kick_sample();
+        }
+    }
+
     fn navigate(&mut self, p: Page, record: bool) -> bool {
         self.overlay = false;
         self.tip = None;
@@ -2465,6 +2490,7 @@ impl Ui {
         self.scroll = 0.0;
         self.target = 0;
         self.chart_hover = None;
+        self.monitor_shown();
         if let Some(f) = self.focus {
             if self.control(f).is_some_and(|c| c.layer == Layer::Page) {
                 self.focus = None;
@@ -4529,6 +4555,11 @@ pub fn open(a: &mut crate::app::App, page: Page) {
         state.take_ach(ach_of(a));
         state.normal = rect;
         state.maximized = max;
+        if let Some(w) = MON_STASH.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            if monitor_warm() {
+                state.mon.put_warm(w);
+            }
+        }
         free_ui();
         UI = Box::into_raw(state);
 
@@ -4555,6 +4586,16 @@ pub fn open(a: &mut crate::app::App, page: Page) {
         a.settings_win = hwnd;
         ShowWindow(hwnd, if max { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL });
         SetForegroundWindow(hwnd);
+        // Opened on the Monitor page: numbers from the newest sample on the first frame.
+        if page == Page::Monitor {
+            mark_monitor_seen();
+            if let Some(u) = ui() {
+                u.mon.feed(a);
+                u.layout();
+                invalidate(hwnd);
+            }
+            a.kick_sample();
+        }
     }
 }
 
@@ -4604,10 +4645,11 @@ pub fn app_changed(dark: bool, a: &crate::app::App) {
 /// Insights page or Overview; then the panels are rebuilt at most every 2 s
 /// and the window repaints only when something visible changed.
 pub fn insights_tick(a: &crate::app::App) {
-    let Some(u) = ui() else { return };
-    if u.hwnd.is_null() {
+    let Some(u) = ui().filter(|u| !u.hwnd.is_null()) else {
+        // Window closed: the Monitor history it kept goes on for a while, then is dropped.
+        warm_tick(a);
         return;
-    }
+    };
     // A battery appeared or went away (a UPS, a docked tablet): show or hide the
     // battery-only cards. A plain compare from the snapshot; no polling of its own.
     let battery = view::has_battery(a);
@@ -4624,20 +4666,24 @@ pub fn insights_tick(a: &crate::app::App) {
             u.refresh_hover();
             invalidate(u.hwnd);
         }
+        u.mon_hidden(a);
         return;
     }
     if u.page == Page::Monitor {
         if monitor_visible() {
+            mark_monitor_seen();
             let _p = crate::perf::span("mon_feed_layout");
             u.mon.feed(a);
             // Process rows reorder every tick: lay out again (cheap, no text measuring).
             u.layout();
             u.refresh_hover();
             invalidate(u.hwnd);
+        } else {
+            u.mon_hidden(a);
         }
         return;
     }
-    u.mon.clear();
+    u.mon_hidden(a);
     if !(u.page.shows_insights() || u.page == Page::Achievements) {
         return;
     }
@@ -4646,6 +4692,41 @@ pub fn insights_tick(a: &crate::app::App) {
         u.kick();
     }
     sync_insights(a, false);
+}
+
+// ---- Monitor data kept warm -------------------------------------------------------------------
+
+/// After the Monitor page leaves the screen (another page, minimized, window closed) its
+/// detail keeps being sampled this long, and its charts keep their history, so coming back
+/// shows full, live charts at once instead of zeros and "Collecting...".
+const WARM_SECS: u64 = 60;
+
+static MON_SEEN: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+/// Monitor history from a window that closed, kept for `WARM_SECS`.
+static MON_STASH: std::sync::Mutex<Option<crate::monitor::Warm>> = std::sync::Mutex::new(None);
+
+fn mark_monitor_seen() {
+    *MON_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+/// The Monitor page is on screen, or was within the last minute.
+pub fn monitor_warm() -> bool {
+    monitor_visible()
+        || MON_SEEN.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed().as_secs() < WARM_SECS)
+}
+
+/// Window closed: feed the stashed history while warm, then let it go.
+fn warm_tick(a: &crate::app::App) {
+    let warm = monitor_warm();
+    let mut st = MON_STASH.lock().unwrap_or_else(|e| e.into_inner());
+    if warm {
+        if let Some(w) = st.as_mut() {
+            w.push(a);
+        }
+    } else {
+        *st = None;
+    }
 }
 
 /// The Monitor page is open and on screen: the app samples its extra detail.
@@ -4752,7 +4833,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                     SIZE_RESTORED => u.maximized = false,
                     _ => {}
                 }
+                let was_min = std::mem::replace(&mut u.minimized, w as u32 == SIZE_MINIMIZED);
                 if w as u32 != SIZE_MINIMIZED {
+                    if was_min {
+                        u.monitor_shown();
+                    }
                     u.resized((l & 0xFFFF) as i32, ((l >> 16) & 0xFFFF) as i32);
                 }
             }
@@ -4953,6 +5038,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             0
         }
         WM_NCDESTROY => {
+            if let Some(u) = ui() {
+                if monitor_warm() {
+                    *MON_STASH.lock().unwrap_or_else(|e| e.into_inner()) = Some(u.mon.take_warm());
+                }
+            }
             free_ui();
             DefWindowProcW(hwnd, msg, w, l)
         }

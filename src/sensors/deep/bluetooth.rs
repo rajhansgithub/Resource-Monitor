@@ -1284,6 +1284,12 @@ fn spawn() -> Shared {
                 st.job = false;
             }
             let t0 = std::time::Instant::now();
+            // CI: RESMON_BT_SLOW_MS makes each read take that long, like a PC whose Device
+            // Query waits on network discovery (the v2.22.0-v2.23.0 freeze), so the startup
+            // guard can prove nothing else waits for it.
+            if let Some(ms) = std::env::var("RESMON_BT_SLOW_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+                std::thread::sleep(std::time::Duration::from_millis(ms.min(120_000)));
+            }
             // CI has no Bluetooth radio: RESMON_BT_DEMO fills the page with example devices.
             let list = if std::env::var_os("RESMON_BT_DEMO").is_some() { demo() } else { read() };
             let ms = t0.elapsed().as_secs_f32() * 1000.0;

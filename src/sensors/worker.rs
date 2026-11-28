@@ -26,8 +26,16 @@ pub struct Sample {
 struct State {
     job: Option<(SampleOpts, bool)>,
     busy: bool,
+    /// When the sample being taken started (the watchdog's clock).
+    since: Option<std::time::Instant>,
+    /// The current stall was logged already.
+    stall_logged: bool,
     done: Option<Sample>,
 }
+
+/// A sample still running after this long while the UI asks for the next one is a stall:
+/// logged once, with the stage it is stuck in.
+const STALL_SECS: u64 = 3;
 
 pub struct Worker {
     s: Arc<(Mutex<State>, Condvar)>,
@@ -48,6 +56,8 @@ impl Worker {
                     loop {
                         if let Some(j) = st.job.take() {
                             st.busy = true;
+                            st.since = Some(std::time::Instant::now());
+                            st.stall_logged = false;
                             break j;
                         }
                         st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
@@ -55,13 +65,15 @@ impl Worker {
                 };
                 let p = crate::perf::span("sample");
                 let t0 = std::time::Instant::now();
-                let snap = sensors.sample(&opts).clone();
+                let (snap, stages) = sensors.sample_timed(&opts);
+                let snap = snap.clone();
                 let detail = opts.detail.then(|| sensors.detail().clone());
                 drop(p);
-                crate::perf::slow_sample(t0.elapsed().as_millis(), opts.detail);
+                crate::perf::slow_sample(t0.elapsed().as_millis(), opts.detail, &stages);
                 {
                     let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
                     st.busy = false;
+                    st.since = None;
                     // A baseline never replaces a real tick still waiting.
                     if !(baseline && st.done.as_ref().is_some_and(|d| !d.baseline)) {
                         st.done = Some(Sample { opts, snap, detail, baseline });
@@ -73,16 +85,28 @@ impl Worker {
         Worker { s }
     }
 
-    /// Ask for a sample. Ignored while one is being taken (the next tick asks again).
+    /// Ask for a sample. While one is being taken the newest ask waits and runs the moment
+    /// it ends (asks in between collapse into it), so a slow sample delays a tick but never
+    /// drops one. A baseline never replaces a real tick that is waiting.
     pub fn request(&self, opts: SampleOpts, baseline: bool) {
         let (m, cv) = &*self.s;
         let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
-        if st.busy || st.job.is_some() {
+        if st.busy {
+            if let Some(t) = st.since {
+                let secs = t.elapsed().as_secs();
+                if secs >= STALL_SECS && !st.stall_logged {
+                    st.stall_logged = true;
+                    crate::perf::stalled(secs);
+                }
+            }
+        }
+        if baseline && st.job.as_ref().is_some_and(|j| !j.1) {
             return;
         }
         st.job = Some((opts, baseline));
         cv.notify_one();
     }
+
 
     /// The sample the last `WM_APP_SAMPLED` announced.
     pub fn take(&self) -> Option<Sample> {

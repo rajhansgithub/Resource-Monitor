@@ -61,7 +61,9 @@ fn spawn() -> Shared {
                 }
             };
             let p = crate::perf::span("deep-static");
+            let t0 = std::time::Instant::now();
             let d = read_all(&disks);
+            crate::perf::slow_read("device facts", t0.elapsed().as_millis());
             drop(p);
             m.lock().unwrap_or_else(|e| e.into_inner()).done = Some(Arc::new(d));
         }

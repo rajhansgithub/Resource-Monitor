@@ -660,24 +660,28 @@ jobs:
           name: bt-shots
           path: target/bt-shots/
           if-no-files-found: warn
-      - name: Startup timing guard (real sensors, Bluetooth module on)
+      - name: Live data guard (real sensors, a 45 s Bluetooth read simulated)
         shell: pwsh
         run: |
-          # v2.22.0 regression: the Bluetooth device query ran on the sensor thread and held
-          # the Monitor page on "Collecting..." for up to a minute. Real sensors here (no
-          # RESMON_BT_DEMO): the first Monitor data must land within the budget, cold start
-          # and reopen alike, and no sensor sample may be slow.
+          # v2.22.0-v2.23.0 regression: the Bluetooth device query ran on the sensor thread.
+          # On a PC where it takes about a minute every number in the app froze: the Monitor
+          # page sat on zeros and "Collecting..." after every open and its charts moved once a
+          # minute. Real sensors here (no demo data), the Bluetooth module on, and every
+          # Bluetooth read made to take 45 s (RESMON_BT_SLOW_MS) like on such a PC. Checks:
+          #  * first Monitor data within 1.5 s of launch, with per-core values and processes
+          #  * reopen within the warm minute and after it: fresh data within 1 s
+          #  * cadence: at the 500 ms interval every 10 s window has >= 17 samples and no gap
+          #    over 1.2 s, on the overview, the CPU, Network and Bluetooth pages and Full speed
+          #  * no sensor stall, no slow sample (a slow Bluetooth read is expected and allowed)
+          #  * the values match what Windows reports (Task Manager's sources)
           $dir = "$env:LOCALAPPDATA/ResourceMonitor"
           New-Item -ItemType Directory -Force $dir | Out-Null
-          Add-Content "$dir/settings.ini" "`nmod_bluetooth = 1`n"
+          Add-Content "$dir/settings.ini" "`nmod_bluetooth = 1`ninterval_ms = 500`n"
           $log = "$dir/diagnostics.log"
           if (Test-Path $log) { Remove-Item $log }
-          Remove-Item Env:RESMON_BT_DEMO, Env:RESMON_DEV, Env:RESMON_PAGE -ErrorAction SilentlyContinue
+          Remove-Item Env:RESMON_BT_DEMO, Env:RESMON_DEV, Env:RESMON_PAGE, Env:RESMON_INSIGHTS_DEMO -ErrorAction SilentlyContinue
           $env:RESMON_PERF = "1"
-          $p = Start-Process target/release/ResourceMonitor.exe -ArgumentList "--monitor" -PassThru
-          Start-Sleep -Seconds 12
-          # Reopen: close the window (the app stays in the tray), wait past a Bluetooth
-          # re-read (30 s), then a second launch with --monitor opens the page again.
+          $env:RESMON_BT_SLOW_MS = "45000"
           Add-Type @"
           using System; using System.Runtime.InteropServices;
           public static class SG {
@@ -685,26 +689,88 @@ jobs:
             [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
           }
           "@
-          $h = [SG]::FindWindowW("ResourceMonitor.Window", [NullString]::Value)
-          if ($h -ne [IntPtr]::Zero) { [void][SG]::SendMessageW($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
-          Start-Sleep -Seconds 35
-          Add-Content $log "guard reopen"
-          Start-Process target/release/ResourceMonitor.exe -ArgumentList "--monitor" | Out-Null
-          Start-Sleep -Seconds 8
-          $exited = $p.HasExited
-          if (-not $exited) { Stop-Process -Id $p.Id }
-          Remove-Item Env:RESMON_PERF
-          $lines = if (Test-Path $log) { Get-Content $log } else { @() }
-          $lines | Where-Object { $_ -match "startup |open |slow|guard " } | ForEach-Object { Write-Output $_ }
+          function Close-Main { $h = [SG]::FindWindowW("ResourceMonitor.Window", [NullString]::Value); if ($h -ne [IntPtr]::Zero) { [void][SG]::SendMessageW($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } }
           $fails = @()
-          if ($exited) { $fails += "app exited early" }
-          $first = $lines | Select-String -Pattern "startup first Monitor detail: (\d+) ms" | Select-Object -First 1
-          if (-not $first) { $fails += "no Monitor data logged within 12 s" }
-          elseif ([int]$first.Matches[0].Groups[1].Value -gt 2500) { $fails += "first Monitor data took $($first.Matches[0].Groups[1].Value) ms (budget 2500)" }
-          $opens = @($lines | Select-String -Pattern "open Monitor: first data (\d+) ms")
-          if ($opens.Count -lt 2) { $fails += "reopen: no Monitor data logged within 8 s" }
-          foreach ($o in $opens) { if ([int]$o.Matches[0].Groups[1].Value -gt 2500) { $fails += "Monitor open took $($o.Matches[0].Groups[1].Value) ms (budget 2500)" } }
-          $lines | Select-String -Pattern "slow" | ForEach-Object { $fails += "slow: $($_.Line)" }
+          $win = @()
+
+          # 1. Cold start on the Monitor page, then close and reopen inside and after the warm minute.
+          $p = Start-Process target/release/ResourceMonitor.exe -ArgumentList "--monitor" -PassThru
+          $cpuJob = Start-Job { Get-Counter '\Processor Information(_Total)\% Processor Utility' -SampleInterval 1 -MaxSamples 20 | ForEach-Object { $_.CounterSamples[0].CookedValue } }
+          Start-Sleep -Seconds 22
+          $osA = Get-CimInstance Win32_OperatingSystem
+          $procA = (Get-Process).Count
+          Close-Main
+          Start-Sleep -Seconds 15
+          Add-Content $log "guard reopen warm"
+          Start-Process target/release/ResourceMonitor.exe -ArgumentList "--monitor" | Out-Null
+          Start-Sleep -Seconds 12
+          Close-Main
+          Start-Sleep -Seconds 65
+          Add-Content $log "guard reopen cold"
+          Start-Process target/release/ResourceMonitor.exe -ArgumentList "--monitor" | Out-Null
+          Start-Sleep -Seconds 12
+          if ($p.HasExited) { $fails += "app exited early (code $($p.ExitCode))" } else { Stop-Process -Id $p.Id }
+          $cpuWin = @(Receive-Job $cpuJob -Wait)
+          $lines = if (Test-Path $log) { @(Get-Content $log) } else { @() }
+          $win += , @("overview", $lines)
+
+          # 2. Device pages and Full speed: each must keep the live beat.
+          foreach ($pg in "cpu", "net", "bt", "speed") {
+            Remove-Item $log -ErrorAction SilentlyContinue
+            if ($pg -eq "speed") { Remove-Item Env:RESMON_DEV -ErrorAction SilentlyContinue; $arg = "--full-speed" } else { $env:RESMON_DEV = $pg; $arg = "--monitor" }
+            $q = Start-Process target/release/ResourceMonitor.exe -ArgumentList $arg -PassThru
+            Start-Sleep -Seconds 23
+            if ($q.HasExited) { $fails += "$pg : app exited early (code $($q.ExitCode))" } else { Stop-Process -Id $q.Id }
+            $win += , @($pg, $(if (Test-Path $log) { @(Get-Content $log) } else { @() }))
+          }
+          Remove-Item Env:RESMON_DEV, Env:RESMON_PERF, Env:RESMON_BT_SLOW_MS -ErrorAction SilentlyContinue
+
+          foreach ($w in $win) {
+            $pg = $w[0]; $ls = $w[1]
+            Write-Output "== $pg"
+            $ls | Where-Object { $_ -match "startup |open |slow|stalled|guard |cadence|values|Monitor data|read " } | ForEach-Object { Write-Output $_ }
+            $ls | Where-Object { $_ -match "stalled" } | ForEach-Object { $fails += "$pg : $_" }
+            $ls | Where-Object { $_ -match "slow" -and $_ -notmatch "bluetooth read" } | ForEach-Object { $fails += "$pg : $_" }
+            $cad = @($ls | Select-String -Pattern "cadence: (\d+) samples in ([\d.]+) s, interval (\d+) ms, max gap (\d+) ms")
+            if ($cad.Count -lt 1) { $fails += "$pg : no cadence logged" }
+            foreach ($c in $cad) {
+              $n = [int]$c.Matches[0].Groups[1].Value; $gap = [int]$c.Matches[0].Groups[4].Value
+              if ($n -lt 17) { $fails += "$pg : only $n samples in 10 s at 500 ms ($($c.Line))" }
+              if ($gap -gt 1200) { $fails += "$pg : a $gap ms gap between samples ($($c.Line))" }
+            }
+          }
+
+          $ls = $win[0][1]
+          $first = $ls | Select-String -Pattern "startup first Monitor detail: (\d+) ms" | Select-Object -First 1
+          if (-not $first) { $fails += "no Monitor data logged after launch" }
+          elseif ([int]$first.Matches[0].Groups[1].Value -gt 1500) { $fails += "first Monitor data took $($first.Matches[0].Groups[1].Value) ms (budget 1500)" }
+          $md = @($ls | Select-String -Pattern "Monitor data: per-core values (\d+), logical (\d+), processes (\d+), process rows (\d+)")
+          if ($md.Count -lt 3) { $fails += "Monitor data logged $($md.Count) times (launch, warm reopen, cold reopen: 3)" }
+          foreach ($m in $md) {
+            $g = $m.Matches[0].Groups
+            if ([int]$g[1].Value -lt 1 -or [int]$g[2].Value -lt 1) { $fails += "Monitor opened without per-core values: $($m.Line)" }
+            if ([int]$g[3].Value -lt 10 -or [int]$g[4].Value -lt 10) { $fails += "Monitor opened without processes: $($m.Line)" }
+          }
+          $opens = @($ls | Select-String -Pattern "open Monitor: first data (\d+) ms")
+          if ($opens.Count -lt 3) { $fails += "Monitor opens logged: $($opens.Count) of 3" }
+          foreach ($o in $opens) { if ([int]$o.Matches[0].Groups[1].Value -gt 1000) { $fails += "Monitor open took $($o.Matches[0].Groups[1].Value) ms (budget 1000)" } }
+
+          # Same numbers as Windows (Task Manager reads these same sources).
+          # The second 10 s window (the first one holds the app's own start-up work).
+          $v = $ls | Select-String -Pattern "values: cpu ([\d.]+) % .*ram used (\d+) MB of (\d+) MB, uptime (\d+) s, processes (\d+), threads (\d+), handles (\d+), logical (\d+)" | Select-Object -Skip 1 -First 1
+          if (-not $v) { $fails += "no values line" } else {
+            $g = $v.Matches[0].Groups
+            $cpuWin = @($cpuWin | Where-Object { $_ -is [double] } | Select-Object -Skip 10 -First 10)
+            $winCpu = if ($cpuWin.Count) { ($cpuWin | Measure-Object -Average).Average } else { -1 }
+            $winUsed = [int](($osA.TotalVisibleMemorySize - $osA.FreePhysicalMemory) / 1024)
+            $winTotal = [int]($osA.TotalVisibleMemorySize / 1024)
+            Write-Output ("compare: cpu app {0} / Windows {1:N1} %, ram used app {2} / Windows {3} MB, total app {4} / Windows {5} MB, processes app {6} / Windows {7}, logical app {8} / Windows {9}" -f $g[1].Value, $winCpu, $g[2].Value, $winUsed, $g[3].Value, $winTotal, $g[5].Value, $procA, $g[8].Value, [Environment]::ProcessorCount)
+            if ($winCpu -ge 0 -and [math]::Abs([double]$g[1].Value - $winCpu) -gt 10) { $fails += "CPU differs from Windows: app $($g[1].Value) %, Windows $([math]::Round($winCpu, 1)) %" }
+            if ([math]::Abs([int]$g[2].Value - $winUsed) -gt [math]::Max(400, $winTotal * 0.05)) { $fails += "RAM used differs from Windows: app $($g[2].Value) MB, Windows $winUsed MB" }
+            if ([math]::Abs([int]$g[3].Value - $winTotal) -gt 64) { $fails += "RAM total differs from Windows: app $($g[3].Value) MB, Windows $winTotal MB" }
+            if ([math]::Abs([int]$g[5].Value - $procA) -gt 25) { $fails += "process count differs from Windows: app $($g[5].Value), Windows $procA" }
+            if ([int]$g[8].Value -ne [Environment]::ProcessorCount) { $fails += "logical processors: app $($g[8].Value), Windows $([Environment]::ProcessorCount)" }
+          }
           if ($fails.Count -gt 0) { $fails | ForEach-Object { Write-Error $_ }; exit 1 }
       - name: Frame-time benchmark (scroll + resize on every page)
         shell: pwsh

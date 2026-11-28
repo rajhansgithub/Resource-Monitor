@@ -3,7 +3,7 @@
 //! PUBLIC API CONTRACT (used by the UI — do not change signatures):
 //!
 //!   let mut s = Sensors::new();
-//!   let snap: &Snapshot = s.sample(&SampleOpts { .. });   // call ~once per interval
+//!   let (snap, stages) = s.sample_timed(&SampleOpts { .. }); // ~once per interval; stages = slowest parts
 //!   let list: Vec<AdapterInfo> = worker::adapters();        // for the tray menu
 //!   let pid: Option<u32> = sensors::find_process("Memory Compression"); // one-shot, never per tick
 //!
@@ -130,6 +130,10 @@ pub struct SampleOpts {
     pub bt: bool,
 }
 
+/// Gap between the priming collection and the real one when counters were just attached:
+/// long enough for steady rates, short enough that the first numbers feel instant.
+const PRIME_MS: u64 = 150;
+
 /// Monotonic clock based on QueryPerformanceCounter.
 struct Clock {
     freq: f64,
@@ -170,6 +174,8 @@ pub struct Sensors {
     net_detail: net::NetDetail,
     deep: deep::live::LiveSensors,
     gpu_pids: Vec<(u32, f32)>,
+    /// `pdh::Query::added` at the last priming collection.
+    primed: u32,
     // Declared last: counters above are dropped before the query that owns them.
     pdh: Option<pdh::Query>,
 }
@@ -191,12 +197,15 @@ impl Sensors {
             net_detail: net::NetDetail::default(),
             deep: deep::live::LiveSensors::default(),
             gpu_pids: Vec::new(),
+            primed: 0,
             pdh: pdh::Query::open(),
         }
     }
 
-    pub fn sample(&mut self, opts: &SampleOpts) -> &Snapshot {
-        let elapsed = self.clock.tick();
+    /// `sample`, plus what took the time ("PDH collect 190 ms, processes 9 ms").
+    pub fn sample_timed(&mut self, opts: &SampleOpts) -> (&Snapshot, String) {
+        use crate::perf::Stage;
+        let mut st = crate::perf::Stages::start();
         let mut owned;
         let opts = if opts.detail && !(opts.gpu && opts.disk && opts.procs) {
             owned = opts.clone();
@@ -210,6 +219,7 @@ impl Sensors {
 
         // One PDH collection per sample; counters are attached only while their metric is enabled.
         if let Some(q) = &self.pdh {
+            st.enter(Stage::Attach);
             self.cpu.attach(q);
             self.perf.attach(q);
             self.gpu.sync(q, opts.gpu);
@@ -217,13 +227,31 @@ impl Sensors {
             self.detail.sync(q, opts.detail);
             self.deep.sync(q, if opts.detail { opts.dev } else { None });
             self.deep.bt_on = opts.bt;
+            // Counters just attached (app start, Monitor or a device page opening) have no
+            // previous value, and rate counters read nothing on their first collection: the
+            // page would show 0% and "Collecting..." for a whole interval. Collect once now
+            // and again a moment later, so the very first numbers are real.
+            if q.added() != self.primed {
+                st.enter(Stage::Prime);
+                self.primed = q.added();
+                q.collect();
+                if opts.procs && self.procs.cold() {
+                    let mut scratch = Snapshot::default();
+                    self.procs.sample(&mut scratch, None);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(PRIME_MS));
+            }
+            st.enter(Stage::Collect);
             q.collect();
         }
+        let elapsed = self.clock.tick();
 
         let s = &mut self.snap;
         s.elapsed = elapsed;
+        st.enter(Stage::Cpu);
         s.cpu = self.cpu.sample();
         self.perf.sample(s);
+        st.enter(Stage::Memory);
         (s.ram_used, s.ram_total) = mem::usage();
         s.ram_pct = if s.ram_total > 0 {
             (s.ram_used as f64 / s.ram_total as f64 * 100.0) as f32
@@ -231,12 +259,16 @@ impl Sensors {
             0.0
         };
 
+        st.enter(Stage::Gpu);
         (s.gpu, s.vram_used) = if opts.gpu { self.gpu.sample() } else { (None, None) };
 
+        st.enter(Stage::GpuTemp);
         (s.gpu_temp, s.gpu_fan_rpm) = if opts.gpu { self.gpu_temp.sample() } else { (None, None) };
         s.gpu_power_w = None;
+        st.enter(Stage::DriveSpace);
         (s.disk_used, s.disk_total, s.disk_used_pct) = self.sys_drive.sample(elapsed);
 
+        st.enter(Stage::Disk);
         if opts.disk {
             let d = self.disk.sample();
             (s.disk_read, s.disk_write, s.disk_active) = (d.read, d.write, d.active);
@@ -244,11 +276,13 @@ impl Sensors {
             (s.disk_read, s.disk_write, s.disk_active) = (0.0, 0.0, None);
         }
 
+        st.enter(Stage::Network);
         self.net.sample(opts.adapter.as_deref(), elapsed, s);
 
+        st.enter(Stage::Processes);
         if opts.procs {
             let all = opts.detail.then_some(&mut self.detail.d.procs);
-            self.procs.sample(elapsed, s, all);
+            self.procs.sample(s, all);
         } else {
             self.procs.reset();
             s.top_cpu.clear();
@@ -258,14 +292,18 @@ impl Sensors {
         }
 
         if opts.detail {
+            st.enter(Stage::Detail);
             self.detail.sample(elapsed);
+            st.enter(Stage::GpuDetail);
             let d = &mut self.detail.d;
             self.gpu.detail(&mut d.engines, &mut self.gpu_pids);
             for p in &mut d.procs {
                 p.gpu = self.gpu_pids.iter().find(|g| g.0 == p.pid).map_or(0.0, |g| g.1);
             }
+            st.enter(Stage::Adapters);
             let slow = self.detail.slow_due();
             self.net_detail.sample(elapsed, slow, &mut self.detail.d.adapters);
+            st.enter(Stage::DevicePage);
             let d = &mut self.detail.d;
             let nums: Vec<u32> = d.disks.iter().filter_map(|x| x.num).collect();
             self.deep.sample(elapsed, &nums, &mut d.deep);
@@ -273,9 +311,11 @@ impl Sensors {
             self.net_detail.reset();
         }
 
+        st.enter(Stage::Power);
+        let s = &mut self.snap;
         s.battery = power::battery();
         s.uptime_secs = power::uptime_secs();
-        &self.snap
+        (&self.snap, st.finish())
     }
 
     /// Monitor page detail from the last sample taken with `SampleOpts::detail`.
@@ -288,4 +328,54 @@ impl Sensors {
 /// One full process-list query: call once at start (or after a failure), never per tick.
 pub fn find_process(name: &str) -> Option<u32> {
     procs::find_pid(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The first Monitor sample after the page opens already holds real numbers: per-core
+    /// load, process rows and memory, not zeros waiting for a second tick. Counters attached
+    /// just now are primed once; the next sample does not wait again.
+    #[test]
+    fn first_monitor_sample_is_real_and_quick() {
+        let mut s = Sensors::new();
+        let opts = SampleOpts { detail: true, gpu: true, disk: true, procs: true, bt: true, ..Default::default() };
+        let t = std::time::Instant::now();
+        let (snap, stages) = s.sample_timed(&opts);
+        let snap = snap.clone();
+        let ms = t.elapsed().as_millis();
+        let d = s.detail().clone();
+        println!(
+            "first Monitor sample: {ms} ms ({stages}); per-core {} of {} logical, processes {}, rows {}, ram {} MB",
+            d.core_pct.len(),
+            d.logical,
+            d.processes,
+            d.procs.len(),
+            snap.ram_used >> 20
+        );
+        assert!(ms < 1500, "first Monitor sample took {ms} ms ({stages})");
+        assert!(d.logical > 0 && !d.core_pct.is_empty(), "no per-core values on the first sample");
+        assert!(d.processes > 0 && !d.procs.is_empty(), "no processes on the first sample");
+        assert!(snap.ram_total > 0 && snap.ram_used > 0, "no memory numbers on the first sample");
+        assert!(snap.uptime_secs > 0);
+        let primed = s.primed;
+        let t = std::time::Instant::now();
+        let (_, stages) = s.sample_timed(&opts);
+        let ms = t.elapsed().as_millis();
+        println!("second Monitor sample: {ms} ms ({stages})");
+        assert_eq!(s.primed, primed, "the second sample primed again");
+        assert!(!stages.contains("prime"), "the second sample waited to prime: {stages}");
+    }
+
+    /// A slow source on the sensor thread names itself: the breakdown lists the stages.
+    #[test]
+    fn stages_name_the_slow_part() {
+        let mut st = crate::perf::Stages::start();
+        st.enter(crate::perf::Stage::Collect);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        st.enter(crate::perf::Stage::Processes);
+        let b = st.finish();
+        assert!(b.starts_with("PDH collect"), "{b}");
+    }
 }
