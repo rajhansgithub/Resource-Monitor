@@ -145,7 +145,9 @@ impl HwReader {
         let full = self.latest.os.is_empty();
         let prev = (*self.latest).clone();
         let spawned = std::thread::Builder::new().name("hw-inventory".into()).spawn(move || {
+            let t0 = std::time::Instant::now();
             let h = if full { read_all() } else { Hw { drives: drives(), vols: vols(), ..prev } };
+            crate::perf::slow_read(if full { "hardware inventory" } else { "drives and volumes" }, t0.elapsed().as_millis());
             if let Ok(mut o) = out.lock() {
                 *o = Some(h);
             }

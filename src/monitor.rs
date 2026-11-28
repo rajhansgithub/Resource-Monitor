@@ -34,7 +34,7 @@ const RANGES: [(&str, usize); 3] = [("1m", 60), ("5m", 300), ("1h", 3600)];
 const SORTS: [&str; 5] = ["CPU", "Memory", "Disk", "GPU", "Name"];
 /// Reflow animation length, seconds.
 const MOVE_S: f32 = 0.34;
-/// App names looked up per tick (each reads one executable's version resource).
+/// App names asked for per tick (each reads one executable's version resource, off the UI thread).
 const NAMES_PER_TICK: usize = 6;
 
 /// What a click on the page does.
@@ -204,6 +204,68 @@ fn sync_series(list: &mut Vec<Series>, keys: &[&str]) -> bool {
     !same
 }
 
+/// Add one sample's per-device values to their histories.
+fn push_detail(
+    cores: &mut Vec<VecDeque<f32>>,
+    kern: &mut VecDeque<f32>,
+    engines: &mut Vec<Series>,
+    disks: &mut Vec<Series>,
+    nets: &mut Vec<Series>,
+    d: &Detail,
+) {
+    // A sample without per-core values (counters still priming) adds no zero dip.
+    if d.core_pct.is_empty() {
+        return;
+    }
+    if cores.len() != d.core_pct.len() {
+        *cores = vec![VecDeque::new(); d.core_pct.len()];
+    }
+    for (q, v) in cores.iter_mut().zip(&d.core_pct) {
+        push(q, *v);
+    }
+    push(kern, d.kernel.unwrap_or(0.0));
+    let keys: Vec<&str> = d.engines.iter().map(|e| e.0.as_str()).collect();
+    sync_series(engines, &keys);
+    for (s, e) in engines.iter_mut().zip(&d.engines) {
+        s.push(e.1, 0.0);
+    }
+    let keys: Vec<&str> = d.disks.iter().map(|x| x.name.as_str()).collect();
+    sync_series(disks, &keys);
+    for (s, x) in disks.iter_mut().zip(&d.disks) {
+        s.push(x.read as f32, x.write as f32);
+    }
+    let keys: Vec<&str> = d.adapters.iter().map(|x| x.alias.as_str()).collect();
+    sync_series(nets, &keys);
+    for (s, x) in nets.iter_mut().zip(&d.adapters) {
+        s.push(x.down as f32, x.up as f32);
+    }
+}
+
+/// The page's per-device history and app names, kept for a while after the window closes
+/// (and fed meanwhile) so a reopen shows full, unbroken charts at once.
+#[derive(Default)]
+pub struct Warm {
+    cores: Vec<VecDeque<f32>>,
+    kern: VecDeque<f32>,
+    engines: Vec<Series>,
+    disks: Vec<Series>,
+    nets: Vec<Series>,
+    names: HashMap<String, String>,
+    name_fails: HashMap<String, u8>,
+    /// `App::m.samples` of the last sample added.
+    fed: u64,
+}
+
+impl Warm {
+    /// Add the sample just taken while the window is closed.
+    pub fn push(&mut self, a: &App) {
+        if self.fed != a.m.samples {
+            self.fed = a.m.samples;
+            push_detail(&mut self.cores, &mut self.kern, &mut self.engines, &mut self.disks, &mut self.nets, a.detail());
+        }
+    }
+}
+
 pub struct Monitor {
     pub range: usize,
     pub sort: u8,
@@ -223,6 +285,10 @@ pub struct Monitor {
     names: HashMap<String, String>,
     /// Failed name lookups by key (gives up after a few).
     name_fails: HashMap<String, u8>,
+    /// Names asked of the name thread, not answered yet.
+    asked: HashSet<String>,
+    /// `App::m.samples` of the last sample added to the per-device history.
+    fed: u64,
     /// Apps (groups) in the last sample.
     apps: usize,
     /// Row order while paused.
@@ -299,6 +365,8 @@ impl Monitor {
             open: HashSet::new(),
             names: HashMap::new(),
             name_fails: HashMap::new(),
+            asked: HashSet::new(),
+            fed: 0,
             apps: 0,
             pinned: Vec::new(),
             motion: true,
@@ -363,6 +431,41 @@ impl Monitor {
         self.dp.clear();
     }
 
+    /// Move the history out (the window is closing while the data stays warm).
+    pub fn take_warm(&mut self) -> Warm {
+        Warm {
+            cores: std::mem::take(&mut self.cores),
+            kern: std::mem::take(&mut self.kern),
+            engines: std::mem::take(&mut self.engines),
+            disks: std::mem::take(&mut self.disks),
+            nets: std::mem::take(&mut self.nets),
+            names: std::mem::take(&mut self.names),
+            name_fails: std::mem::take(&mut self.name_fails),
+            fed: self.fed,
+        }
+    }
+
+    /// Take history kept while the window was closed.
+    pub fn put_warm(&mut self, w: Warm) {
+        self.cores = w.cores;
+        self.kern = w.kern;
+        self.engines = w.engines;
+        self.disks = w.disks;
+        self.nets = w.nets;
+        self.names = w.names;
+        self.name_fails = w.name_fails;
+        self.fed = w.fed;
+    }
+
+    /// The page is not on screen but its data is still warm: keep the history going
+    /// (no layout, no drawing).
+    pub fn feed_hidden(&mut self, a: &App) {
+        if self.fed != a.m.samples {
+            self.fed = a.m.samples;
+            push_detail(&mut self.cores, &mut self.kern, &mut self.engines, &mut self.disks, &mut self.nets, a.detail());
+        }
+    }
+
     fn sc(&self, v: i32) -> i32 {
         (v * self.dpi as i32 + 48) / 96
     }
@@ -399,28 +502,10 @@ impl Monitor {
         self.h_down = copy(Metric::Down);
         self.h_up = copy(Metric::Up);
 
-        let d = &self.det;
-        if self.cores.len() != d.core_pct.len() {
-            self.cores = vec![VecDeque::new(); d.core_pct.len()];
-        }
-        for (q, v) in self.cores.iter_mut().zip(&d.core_pct) {
-            push(q, *v);
-        }
-        push(&mut self.kern, d.kernel.unwrap_or(0.0));
-        let keys: Vec<&str> = d.engines.iter().map(|e| e.0.as_str()).collect();
-        sync_series(&mut self.engines, &keys);
-        for (s, e) in self.engines.iter_mut().zip(&d.engines) {
-            s.push(e.1, 0.0);
-        }
-        let keys: Vec<&str> = d.disks.iter().map(|x| x.name.as_str()).collect();
-        sync_series(&mut self.disks, &keys);
-        for (s, x) in self.disks.iter_mut().zip(&d.disks) {
-            s.push(x.read as f32, x.write as f32);
-        }
-        let keys: Vec<&str> = d.adapters.iter().map(|x| x.alias.as_str()).collect();
-        sync_series(&mut self.nets, &keys);
-        for (s, x) in self.nets.iter_mut().zip(&d.adapters) {
-            s.push(x.down as f32, x.up as f32);
+        // Once per sample: an immediate refill on open must not repeat the last point.
+        if self.fed != a.m.samples {
+            self.fed = a.m.samples;
+            push_detail(&mut self.cores, &mut self.kern, &mut self.engines, &mut self.disks, &mut self.nets, &self.det);
         }
 
         // 14 days of data usage, oldest first.
@@ -450,25 +535,17 @@ impl Monitor {
         shape != self.shape() || self.view.is_some()
     }
 
-    /// Look up the friendly names of a few apps not named yet.
+    /// Friendly names of apps not named yet: asked of the name thread (a few per tick),
+    /// answers picked up on later ticks. Nothing here reads a file on the UI thread.
     fn lookup_names(&mut self) {
-        let mut todo: Vec<(String, u32)> = Vec::new();
-        for p in &self.det.procs {
-            if todo.len() >= NAMES_PER_TICK {
-                break;
-            }
-            let k = p.name.to_lowercase();
-            if !self.names.contains_key(&k) && !todo.iter().any(|t| t.0 == k) {
-                todo.push((k, p.pid));
-            }
-        }
-        for (k, pid) in todo {
-            match appname::describe(pid) {
+        for (k, n) in appname::answers() {
+            self.asked.remove(&k);
+            match n {
                 Some(n) => {
                     self.names.insert(k, n);
                 }
                 None => {
-                    // Another process of the app may be readable next tick; give up after 3.
+                    // Another process of the app may be readable next time; give up after 3.
                     let f = self.name_fails.entry(k.clone()).or_insert(0);
                     *f += 1;
                     if *f >= 3 {
@@ -476,6 +553,18 @@ impl Monitor {
                         self.names.insert(k, bare);
                     }
                 }
+            }
+        }
+        let mut n = 0;
+        for p in &self.det.procs {
+            if n >= NAMES_PER_TICK {
+                break;
+            }
+            let k = p.name.to_lowercase();
+            if !self.names.contains_key(&k) && !self.asked.contains(&k) {
+                appname::ask(&k, p.pid);
+                self.asked.insert(k);
+                n += 1;
             }
         }
     }
