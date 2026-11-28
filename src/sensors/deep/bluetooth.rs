@@ -78,6 +78,9 @@ pub struct BtDevice {
     pub classic: bool,
     /// Last time Windows saw it, unix seconds.
     pub last_seen: Option<u64>,
+    /// An audio device whose Hands-Free service is turned off: Windows gets Classic battery
+    /// levels over Hands-Free, so it can't report one.
+    pub hands_free_off: bool,
 }
 
 // ---- property keys (from the Windows SDK headers: devpkey.h, devpropdef.h, BluetoothAEP) ----
@@ -139,7 +142,7 @@ pub fn read() -> Vec<BtDevice> {
         return Vec::new();
     }
     let bat = Batteries::from_nodes(&battery_nodes());
-    let mut out = merge(aeps, &bat);
+    let mut out = merge(aeps, &bat, &classic_services());
     out.sort_by(|a, b| {
         b.connected
             .cmp(&a.connected)
@@ -402,7 +405,7 @@ struct Acc {
 }
 
 /// One `BtDevice` per container; adds batteries and the kind.
-fn merge(aeps: Vec<Aep>, bat: &Batteries) -> Vec<BtDevice> {
+fn merge(aeps: Vec<Aep>, bat: &Batteries, services: &HashMap<u64, Classic>) -> Vec<BtDevice> {
     let mut map: HashMap<u128, Acc> = HashMap::new();
     for a in aeps {
         let Some(cid) = a.container else { continue };
@@ -437,6 +440,10 @@ fn merge(aeps: Vec<Aep>, bat: &Batteries) -> Vec<BtDevice> {
             continue;
         }
         acc.dev.kind = kind_from(acc.major, acc.minor, acc.appearance, &acc.dev.name);
+        let audio = matches!(acc.dev.kind, Kind::Earbuds | Kind::Headphones | Kind::Headset);
+        acc.dev.hands_free_off = audio
+            && acc.dev.battery.is_none()
+            && acc.addrs.iter().filter_map(|x| services.get(x)).any(|c| !c.services.is_empty() && !c.has(SVC_HANDS_FREE));
         out.push(acc.dev);
     }
     out
@@ -601,6 +608,89 @@ fn node_battery(node: u32) -> Option<u8> {
 fn node_container(node: u32) -> Option<u128> {
     let (ty, buf, size) = node_prop(node, &DEVPKEY_Device_ContainerId)?;
     as_guid(ty, &buf[..size])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Classic services (Bluetooth API)
+// ---------------------------------------------------------------------------------------------
+
+/// A remembered Classic device and the services Windows has enabled for it.
+struct Classic {
+    name: String,
+    connected: bool,
+    cod: u32,
+    services: Vec<u128>,
+}
+
+impl Classic {
+    fn has(&self, uuid16: u16) -> bool {
+        self.services.contains(&uuid(uuid16))
+    }
+}
+
+/// Hands-Free (the service Classic battery levels arrive over) and a few others, for the report.
+const SVC_HANDS_FREE: u16 = 0x111E;
+const SVC_NAMES: [(u16, &str); 9] = [
+    (0x111E, "Hands-Free (battery + mic)"),
+    (0x1108, "Headset (old mic profile)"),
+    (0x110B, "Audio sink (A2DP)"),
+    (0x110E, "Remote control (AVRCP)"),
+    (0x110C, "Remote control target (AVRCP)"),
+    (0x1124, "HID"),
+    (0x1101, "Serial port"),
+    (0x112F, "Phonebook"),
+    (0x1132, "Messages"),
+];
+
+/// A Bluetooth SIG 16-bit UUID as a full 128-bit service id.
+const fn uuid(short: u16) -> u128 {
+    (short as u128) << 96 | 0x0000_1000_8000_0080_5F9B_34FB
+}
+
+/// Remembered Classic devices by address, with their enabled services. No inquiry (no radio
+/// scan), so it only reads Windows' own records: a few ms.
+fn classic_services() -> HashMap<u64, Classic> {
+    use windows_sys::Win32::Devices::Bluetooth::{
+        BluetoothEnumerateInstalledServices, BluetoothFindDeviceClose, BluetoothFindFirstDevice,
+        BluetoothFindNextDevice, BLUETOOTH_DEVICE_INFO, BLUETOOTH_DEVICE_SEARCH_PARAMS,
+    };
+    let mut out = HashMap::new();
+    let params = BLUETOOTH_DEVICE_SEARCH_PARAMS {
+        dwSize: std::mem::size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32,
+        fReturnAuthenticated: 1,
+        fReturnRemembered: 1,
+        fReturnUnknown: 0,
+        fReturnConnected: 1,
+        fIssueInquiry: 0,
+        cTimeoutMultiplier: 0,
+        hRadio: null_mut(),
+    };
+    // SAFETY: plain C struct; all-zero is a valid value before dwSize is set.
+    let mut info: BLUETOOTH_DEVICE_INFO = unsafe { std::mem::zeroed() };
+    info.dwSize = std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32;
+    // SAFETY: `params` and `info` are valid, sized structs.
+    let find = unsafe { BluetoothFindFirstDevice(&params, &mut info) };
+    if find.is_null() {
+        return out;
+    }
+    loop {
+        let mut guids = [GUID::from_u128(0); 32];
+        let mut n = guids.len() as u32;
+        // SAFETY: `guids` holds `n` entries; `info` came from the find call.
+        let err = unsafe { BluetoothEnumerateInstalledServices(null_mut(), &info, &mut n, guids.as_mut_ptr()) };
+        let services = if err == 0 { guids[..(n as usize).min(guids.len())].iter().map(guid_u128).collect() } else { Vec::new() };
+        // SAFETY: the union is always a valid u64.
+        let addr = unsafe { info.Address.Anonymous.ullLong } & 0xFFFF_FFFF_FFFF;
+        out.insert(addr, Classic { name: from_wide(&info.szName), connected: info.fConnected != 0, cod: info.ulClassofDevice, services });
+        info.dwSize = std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32;
+        // SAFETY: `find` is open; `info` is sized.
+        if unsafe { BluetoothFindNextDevice(find, &mut info) } == 0 {
+            break;
+        }
+    }
+    // SAFETY: closes the handle opened above, once.
+    unsafe { BluetoothFindDeviceClose(find) };
+    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -819,6 +909,23 @@ pub fn debug_report() -> String {
         for (k, ty, buf) in node_all_props(node) {
             let lab = key_label(&k);
             let _ = writeln!(o, "    {} {}{} = {}", guid_string(guid_u128(&k.fmtid)), k.pid, if lab.is_empty() { String::new() } else { format!(" ({lab})") }, value_text(ty, &buf));
+        }
+    }
+
+    let _ = writeln!(o, "\n== 6. Classic devices and their enabled services ==");
+    let mut cl: Vec<(u64, Classic)> = classic_services().into_iter().collect();
+    cl.sort_by_key(|x| x.0);
+    for (addr, c) in &cl {
+        let _ = writeln!(o, "{} | {:012x} | connected {} | class of device 0x{:06x}", c.name, addr, c.connected, c.cod);
+        if c.services.is_empty() {
+            let _ = writeln!(o, "    (no services listed)");
+        }
+        for g in &c.services {
+            let named = SVC_NAMES.iter().find(|x| uuid(x.0) == *g).map_or("", |x| x.1);
+            let _ = writeln!(o, "    {} {named}", guid_string(*g));
+        }
+        if !c.has(SVC_HANDS_FREE) {
+            let _ = writeln!(o, "    -> Hands-Free is OFF: Windows gets no battery level from this device over Classic.");
         }
     }
     o
@@ -1169,7 +1276,7 @@ mod tests {
         };
         let mut bat = Batteries::default();
         bat.by_cid.insert(cid, 55u8);
-        let v = merge(vec![le, classic], &bat);
+        let v = merge(vec![le, classic], &bat, &HashMap::new());
         assert_eq!(v.len(), 1);
         let d = &v[0];
         assert_eq!(d.name, "Pods");
