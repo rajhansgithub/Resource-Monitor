@@ -27,7 +27,7 @@ use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerf
 use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 use windows_sys::Win32::UI::Controls::MARGINS;
-use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT,
     VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
@@ -3847,7 +3847,9 @@ pub fn show_moments(owner: HWND, moments: &[Moment], state: &State, dark: bool) 
     unsafe {
         if pop().is_none() {
             let hinst = GetModuleHandleW(std::ptr::null());
-            let dpi = GetDpiForSystem().max(96);
+            // Shown on the primary work area (place()): use that monitor's DPI, not the
+            // sign-in DPI, so the toast is sized right after a scaling change or on mixed-DPI setups.
+            let dpi = crate::taskbar::monitor_dpi(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY));
             let cls = wide(CLASS_POP);
             let title = wide("Achievements");
             let hwnd = CreateWindowExW(

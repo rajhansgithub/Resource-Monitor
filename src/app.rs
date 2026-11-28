@@ -481,6 +481,16 @@ pub fn create(hinst: HINSTANCE, after_update: bool) -> Option<()> {
         if hwnd.is_null() {
             return None;
         }
+        // Elevated ("Run as administrator"), Windows drops messages that
+        // lower-integrity processes send us: Explorer's tray-icon clicks,
+        // TaskbarCreated after it restarts, appbar notifications, and the
+        // "bring to front" a normal second launch posts. Let those through.
+        // No effect when not elevated.
+        for m in [RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), crate::tray::WM_TRAY, WM_APPBAR, WM_APP_ACTIVATE] {
+            if m != 0 {
+                ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, std::ptr::null_mut());
+            }
+        }
         let s = Settings::load();
         let first_run = s.first_run;
         let pick_look = s.look.is_none();
@@ -1251,7 +1261,7 @@ impl App {
         let mut i = 0;
         while i < self.overlays.len() {
             let o = &self.overlays[i];
-            let owner_ok = (self.m.s.mode == Mode::Dock && !o.tb.hwnd.is_null()) == !o.owner.is_null();
+            let owner_ok = (self.m.s.mode == Mode::Dock && !o.tb.hwnd.is_null()) == o.docked;
             if owner_ok && wanted.iter().any(|t| t.hwnd == o.tb.hwnd) {
                 i += 1;
             } else {
