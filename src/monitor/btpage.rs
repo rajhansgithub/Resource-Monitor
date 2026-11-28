@@ -89,6 +89,8 @@ fn state(d: &BtDevice) -> String {
     if d.connected {
         if d.charging == Some(true) {
             "Charging".into()
+        } else if d.hands_free_off {
+            "Connected \u{00B7} Hands-Free off, no level".into()
         } else {
             "Connected".into()
         }
@@ -140,7 +142,15 @@ impl Monitor {
         }
         match b.iter().filter(|d| d.connected).filter_map(|d| level(d).map(|l| (l, d))).min_by_key(|x| x.0) {
             Some((l, d)) => (Tone::Good, "Every connected device has charge.".into(), format!("Lowest: {} at {l}% \u{00B7} {sub}", d.name)),
-            None => (Tone::Info, format!("{on} connected. None report a battery level."), sub),
+            None => match b.iter().find(|d| d.connected && d.hands_free_off) {
+                // Classic levels come over Hands-Free: say so instead of a bare "no level".
+                Some(d) => (
+                    Tone::Info,
+                    format!("{}: Hands-Free is off, so Windows gets no battery level.", d.name),
+                    "Turn Hands-Free back on: Control Panel > Devices and Printers > the device > Services. Then disable its Hands-Free mic in Sound settings to keep music mode.".into(),
+                ),
+                None => (Tone::Info, format!("{on} connected. None report a battery level."), sub),
+            },
         }
     }
 
