@@ -19,6 +19,10 @@ const PENDING_FILE: &str = "achievements-new.json";
 const PENDING_MAX: usize = 50;
 
 pub fn roaming_path() -> Option<PathBuf> {
+    // A portable copy keeps everything beside its exe (seeded from the roaming copy once).
+    if util::is_portable() {
+        return None;
+    }
     std::env::var_os("APPDATA").map(|b| PathBuf::from(b).join("ResourceMonitor").join(FILE))
 }
 

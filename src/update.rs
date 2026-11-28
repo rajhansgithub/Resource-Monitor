@@ -93,6 +93,9 @@ enum Outcome {
 
 fn run(stage: &dyn Fn(usize, isize)) -> Result<Option<String>, Outcome> {
     let fail = |m: &str| Outcome::Failed(m.to_string());
+    if crate::util::is_portable() {
+        return Err(fail("This is a portable test build: it doesn't update itself. The installed app updates as usual."));
+    }
     let api = format!("https://api.github.com/repos/{}/releases/latest", REPO);
     let json = get(&api, "application/vnd.github+json", &|_, _| {}).map_err(|e| match e.as_str() {
         "HTTP 404" => fail("GitHub answered 404: the repository is private (or has no releases), so it can't be read without signing in."),

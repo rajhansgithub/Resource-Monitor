@@ -70,7 +70,9 @@ fn main() {
         let full_speed = std::env::args().any(|a| a.eq_ignore_ascii_case("--full-speed"));
         // Restarted as administrator from a device page: the old instance is closing.
         let elevated = std::env::args().any(|a| a.eq_ignore_ascii_case("--elevated"));
-        let name = wide("Local\\ResourceMonitor.SingleInstance");
+        // A portable copy runs next to the installed app: its own lock and main window class.
+        util::seed_portable();
+        let name = wide(if util::is_portable() { "Local\\ResourceMonitor.Portable.SingleInstance" } else { "Local\\ResourceMonitor.SingleInstance" });
         let mut mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         // Just updated: the previous version is still shutting down; wait for it.
         let mut tries = 0;
@@ -81,7 +83,7 @@ fn main() {
             tries += 1;
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let h = util::find_window(app::MAIN_CLASS);
+            let h = util::find_window(app::main_class());
             if !h.is_null() {
                 // Let the running instance bring its windows to the front.
                 AllowSetForegroundWindow(ASFW_ANY);

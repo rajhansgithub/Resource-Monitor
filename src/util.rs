@@ -17,16 +17,78 @@ pub fn from_wide(buf: &[u16]) -> String {
 }
 
 pub fn data_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir());
-    let d = base.join("ResourceMonitor");
+    let d = match portable_dir() {
+        Some(p) => p.clone(),
+        None => installed_data_dir(),
+    };
     let _ = std::fs::create_dir_all(&d);
     d
 }
 
+/// `%LOCALAPPDATA%\ResourceMonitor`: the installed app's data (not created here).
+fn installed_data_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir())
+        .join("ResourceMonitor")
+}
+
 pub fn legacy_dir() -> Option<PathBuf> {
+    if is_portable() {
+        return None;
+    }
     std::env::var_os("LOCALAPPDATA").map(|b| PathBuf::from(b).join("WindowsNetworkMonitor"))
+}
+
+/// Portable copy: the exe's name contains "portable" (`ResourceMonitor-Portable.exe`). It keeps its data in
+/// `<exe name>-data` beside the exe and never touches the installed app: not its data, autostart entry,
+/// shortcuts or updates, and it runs next to it (own single-instance lock).
+pub fn portable_dir() -> Option<&'static PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        portable_dir_for(&exe)
+    })
+    .as_ref()
+}
+
+fn portable_dir_for(exe: &std::path::Path) -> Option<PathBuf> {
+    let stem = exe.file_stem()?.to_string_lossy().into_owned();
+    stem.to_ascii_lowercase().contains("portable").then(|| exe.with_file_name(format!("{stem}-data")))
+}
+
+pub fn is_portable() -> bool {
+    portable_dir().is_some()
+}
+
+/// First start of a portable copy: start from a copy of the installed app's settings and history, so it
+/// looks like the real thing. The installed files are only read.
+pub fn seed_portable() {
+    let Some(dir) = portable_dir() else { return };
+    let mark = dir.join("seeded.txt");
+    if mark.exists() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(dir);
+    let src = installed_data_dir();
+    for f in ["settings.ini", "usage.csv", "insights.json", "achievements.json"] {
+        let to = dir.join(f);
+        if !to.exists() {
+            let _ = std::fs::copy(src.join(f), &to);
+        }
+    }
+    // Achievements roam; the local copy may be missing or older.
+    if let Some(roam) = std::env::var_os("APPDATA").map(|b| PathBuf::from(b).join("ResourceMonitor").join("achievements.json")) {
+        let to = dir.join("achievements.json");
+        let newer = |a: &std::path::Path, b: &std::path::Path| {
+            let m = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            m(a) > m(b)
+        };
+        if roam.exists() && (!to.exists() || newer(&roam, &to)) {
+            let _ = std::fs::copy(&roam, &to);
+        }
+    }
+    let _ = std::fs::write(&mark, format!("copied from {}\n", src.display()));
 }
 
 /// Write file atomically (tmp + rename) so a crash/power loss never corrupts data.
@@ -218,5 +280,21 @@ pub fn interactive(on: bool) {
             &mut state as *mut _ as *mut _,
             std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::portable_dir_for;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn portable_by_exe_name() {
+        let d = portable_dir_for(Path::new(r"D:\Tools\ResourceMonitor-Portable.exe"));
+        assert_eq!(d, Some(PathBuf::from(r"D:\Tools\ResourceMonitor-Portable-data")));
+        assert!(portable_dir_for(Path::new(r"C:\x\resmon portable test.exe")).is_some());
+        assert_eq!(portable_dir_for(Path::new(r"C:\Users\a\AppData\Local\Programs\Emulsion Labs\Resource Monitor\ResourceMonitor.exe")), None);
+        // The test runner itself is never portable.
+        assert!(!super::is_portable());
     }
 }
