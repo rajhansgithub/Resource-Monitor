@@ -132,16 +132,11 @@ pub fn heat(base: Rgba, pct: f32, warn: f32, crit: f32) -> Rgba {
     }
 }
 
-/// Same ramp for text: stays the normal text colour until it gets busy.
-pub fn heat_text(fg: Rgba, pct: f32, warn: f32, crit: f32) -> Rgba {
-    let lo = (warn - 25.0).max(1.0);
-    if pct <= lo {
-        fg
-    } else if pct <= warn {
-        fg.mix(C_WARN, (pct - lo) / (warn - lo).max(1.0))
-    } else {
-        heat(C_WARN, pct, warn, crit)
-    }
+/// Same ramp for text: stays the normal text colour until it gets busy, then
+/// warms through the look's own `warn` and `crit` text colours (the bright
+/// `C_WARN` / `C_CRIT` above are for marks and vanish as text on light cards).
+pub fn heat_text(fg: Rgba, pct: f32, warn: f32, crit: f32, dark: bool) -> Rgba {
+    crate::look::tokens(dark).heat_ink(fg, pct, warn, crit)
 }
 
 pub fn short_label(m: Metric) -> &'static str {
@@ -244,7 +239,7 @@ impl Model {
     }
 
     pub fn heat_text(&self, fg: Rgba, pct: f32) -> Rgba {
-        heat_text(fg, pct, self.s.warn_pct, self.s.crit_pct)
+        heat_text(fg, pct, self.s.warn_pct, self.s.crit_pct, self.dark)
     }
 
     pub fn cycle_usage(&self) -> Option<(u64, f64)> {
