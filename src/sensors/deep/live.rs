@@ -6,7 +6,7 @@
 //! pinging (two tiny ICMP echoes a second, on its own thread) so the outage log covers the
 //! whole session, not only the minutes the page was on screen.
 
-use super::{battery, bluetooth, cpu, etw, etw_disk, gpu, net, reader::Reader, refresh::Meter, AppNet, DeepLive, Dev};
+use super::{battery, bluetooth, cpu, etw, etw_disk, gpu, net, reader::Reader, refresh::Meter, smooth::Smooth, AppNet, DeepLive, Dev};
 use std::sync::{Arc, Mutex};
 use crate::sensors::pdh::{Counter, Query};
 
@@ -140,6 +140,10 @@ pub struct LiveSensors {
     etw: Etw<etw::NetEtw>,
     /// Per-letter disk bytes by app (drive pages).
     etw_disk: Etw<etw_disk::DiskEtw>,
+    /// Per-app network rates averaged over a few seconds (see `smooth`).
+    net_smooth: Smooth<u32>,
+    /// Per-(letter, app) disk rates averaged the same way.
+    disk_smooth: Smooth<(u8, u32)>,
     /// The Bluetooth module is on (set before each sample).
     pub bt_on: bool,
     bt: std::sync::Arc<Vec<bluetooth::BtDevice>>,
@@ -203,10 +207,12 @@ impl LiveSensors {
         if old == Some(Dev::Net) {
             self.wlan = None;
             self.etw.stop();
+            self.net_smooth.clear();
         }
         let drive = |d: Option<Dev>| matches!(d, Some(Dev::Disk(_)));
         if drive(old) && !drive(new) {
             self.etw_disk.stop();
+            self.disk_smooth.clear();
         }
     }
 
@@ -270,7 +276,10 @@ impl LiveSensors {
             Dev::Disk(_) => {
                 let (st, e) = self.etw_disk.poll(etw_disk::DiskEtw::start);
                 out.vol_apps_state = st;
-                out.vol_apps = e.map_or(Vec::new(), |e| e.take(elapsed));
+                out.vol_apps = match e {
+                    Some(e) => smooth_disk(&mut self.disk_smooth, elapsed, e.take(elapsed)),
+                    None => Vec::new(),
+                };
             }
             Dev::Mem | Dev::Bluetooth => {}
         }
@@ -312,7 +321,7 @@ impl LiveSensors {
         let (st, e) = self.etw.poll(etw::NetEtw::start);
         out.app_net_state = st;
         if let Some(e) = e {
-            out.app_net = e.take(elapsed);
+            out.app_net = smooth_net(&mut self.net_smooth, elapsed, e.take(elapsed));
         }
     }
 
@@ -374,9 +383,58 @@ impl LiveSensors {
     }
 }
 
+/// Per-app network rows with their rates averaged over the window. Every pid that ever
+/// moved a byte is in `rows` (totals since start), so only the rates change.
+fn smooth_net(sm: &mut Smooth<u32>, elapsed: f64, mut rows: Vec<etw::AppBytes>) -> Vec<etw::AppBytes> {
+    let avg = sm.push(elapsed, rows.iter().map(|a| (a.pid, a.down_bps, a.up_bps)));
+    for a in &mut rows {
+        (a.down_bps, a.up_bps) = avg.get(&a.pid).copied().unwrap_or((0.0, 0.0));
+    }
+    rows.sort_by(|a, b| {
+        (b.down_bps + b.up_bps)
+            .total_cmp(&(a.down_bps + a.up_bps))
+            .then((b.total_down + b.total_up).cmp(&(a.total_down + a.total_up)))
+            .then(a.pid.cmp(&b.pid))
+    });
+    rows
+}
+
+/// Per-letter disk rows averaged over the window, busiest first.
+fn smooth_disk(sm: &mut Smooth<(u8, u32)>, elapsed: f64, rows: Vec<etw_disk::VolApp>) -> Vec<etw_disk::VolApp> {
+    let avg = sm.push(elapsed, rows.iter().map(|a| ((a.letter, a.pid), a.read_bps, a.write_bps)));
+    let mut v: Vec<etw_disk::VolApp> =
+        avg.into_iter().map(|((letter, pid), (r, w))| etw_disk::VolApp { letter, pid, read_bps: r, write_bps: w }).collect();
+    v.sort_by(|a, b| (b.read_bps + b.write_bps).total_cmp(&(a.read_bps + a.write_bps)).then(a.letter.cmp(&b.letter)).then(a.pid.cmp(&b.pid)));
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v2.29.0 flicker guard: an app whose bytes land only on every other sample stays in
+    /// the per-app network list on every sample.
+    #[test]
+    fn net_rows_hold_between_flushes() {
+        let mut sm = Smooth::default();
+        for i in 0..8u64 {
+            let rate = if i % 2 == 0 { 4000.0 } else { 0.0 };
+            let row = etw::AppBytes { pid: 42, down_bps: rate, up_bps: 0.0, total_down: 4000 * (i / 2 + 1), total_up: 0 };
+            let v = smooth_net(&mut sm, 1.0, vec![row]);
+            assert!(v[0].down_bps > 0.0, "sample {i} read 0 B/s");
+        }
+    }
+
+    /// Same for the per-drive app list.
+    #[test]
+    fn disk_rows_hold_between_flushes() {
+        let mut sm = Smooth::default();
+        for i in 0..8 {
+            let rows = if i % 2 == 0 { vec![etw_disk::VolApp { letter: b'C', pid: 9, read_bps: 1e6, write_bps: 0.0 }] } else { Vec::new() };
+            let v = smooth_disk(&mut sm, 1.0, rows);
+            assert_eq!(v.len(), 1, "sample {i} lost the app");
+        }
+    }
 
     /// Startup guard (v2.22.0 regression): with the Bluetooth module on, the Monitor page's
     /// deep sample must not wait for the Bluetooth read, or the first numbers on the page

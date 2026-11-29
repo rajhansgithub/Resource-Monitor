@@ -18,6 +18,7 @@ pub mod logi;
 pub mod net;
 pub mod reader;
 pub mod refresh;
+pub mod smooth;
 pub mod space;
 pub mod sony;
 pub mod speed;
