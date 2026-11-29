@@ -2639,7 +2639,9 @@ mod tests {
                     for (k, v) in items {
                         let ctx = format!("{look:?} {dpi} dpi, {dip} DIP, {tile} px tile: {k} = {v}");
                         // Whole, closed up around " / " where needed (as `kv` draws it).
-                        assert!(tw(f.tiny, k) <= room || tw(f.tiny, &k.replace(" / ", "/")) <= room, "{ctx}: key");
+                        let closed = k.replace(" / ", "/");
+                        let short = crate::monitor::short_key(&closed).unwrap_or(&closed);
+                        assert!(tw(f.tiny, k) <= room || tw(f.tiny, &closed) <= room || tw(f.tiny, short) <= room, "{ctx}: key");
                         let (vf, vt) = crate::render::fit_text(&[f.semi, f.small, f.tiny], v, room);
                         assert!(tw(vf, &vt) <= room, "{ctx}: value drawn as {vt}");
                     }

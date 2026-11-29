@@ -1449,8 +1449,14 @@ impl Draw<'_> {
     fn kv(&self, cv: &mut Canvas, r: Rect, k: &str, v: &str) {
         cv.fill_round(r, self.sf(6.0), self.sub);
         let room = r.w() - self.s(20);
-        // "CORES / THREADS" closes up to "CORES/THREADS" before it loses letters.
-        let k = if cv.measure(self.f.tiny, k).0 > room && k.contains(" / ") { std::borrow::Cow::Owned(cv.ellipsize(self.f.tiny, &k.replace(" / ", "/"), room)) } else { cv.fit_text(&[self.f.tiny], k, room).1 };
+        // "CORES / THREADS" closes up to "CORES/THREADS", then "CORES/THR", before it loses letters.
+        let k = if cv.measure(self.f.tiny, k).0 > room && k.contains(" / ") {
+            let closed = k.replace(" / ", "/");
+            let k = if cv.measure(self.f.tiny, &closed).0 > room { short_key(&closed).unwrap_or(&closed).to_string() } else { closed };
+            std::borrow::Cow::Owned(cv.ellipsize(self.f.tiny, &k, room))
+        } else {
+            cv.fit_text(&[self.f.tiny], k, room).1
+        };
         self.cap(cv, &k, r.l + self.s(10), r.t + self.s(6));
         // A long value steps down a size before it loses characters.
         let (f, v) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], v, room);
@@ -2850,5 +2856,13 @@ mod tests {
         m.sort_top();
         assert_eq!(m.top.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), ["chrome.exe", "code.exe", "explorer.exe"]);
         assert_eq!(m.top[2].p.mem, 9 << 30, "values still update");
+    }
+}
+
+/// Short form of a closed-up fact-tile key, for tiles too narrow for it whole.
+pub(crate) fn short_key(k: &str) -> Option<&'static str> {
+    match k {
+        "CORES/THREADS" => Some("CORES/THR"),
+        _ => None,
     }
 }
