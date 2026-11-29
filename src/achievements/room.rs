@@ -942,3 +942,44 @@ pub fn draw_chip(cv: &mut Canvas, f: &Fonts, col: &Colors, dpi: u32, r: Rect, s:
     let s2 = cv.ellipsize(f.tiny, &sub, maxw);
     cv.text(f.tiny, &s2, x, y + h1, col.dim);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Server Room on any window to 3600 DIP (100 / 150 / 200 %): the
+    /// header, the floor and the tray span the page, the racks reach both sides
+    /// of the floor (inside its padding) and never overlap.
+    #[test]
+    fn room_fills_wide_windows() {
+        assert!(crate::fonts::ready(), "bundled fonts did not load");
+        let mdc = unsafe { windows_sys::Win32::Graphics::Gdi::CreateCompatibleDC(std::ptr::null_mut()) };
+        let st = State::default();
+        for dpi in [96u32, 144, 192] {
+            let s = |v: i32| (v * dpi as i32 + 48) / 96;
+            let fs = crate::settings_ui::Fonts::for_look(dpi, crate::look::Look::Lime);
+            let f = fs.view();
+            let mut room = Room::new();
+            room.want_big = false;
+            for dip in (624..=3600).step_by(8).chain([3112]) {
+                let (l, r) = (s(320), s(320) + s(dip));
+                room.layout(&st, mdc, &f, dpi, l, r, 0, s(900));
+                let ctx = format!("{dip} DIP at {dpi} dpi");
+                assert_eq!((room.head.l, room.head.r), (l, r), "{ctx}: header");
+                assert_eq!((room.floor.l, room.floor.r), (l, r), "{ctx}: floor");
+                assert_eq!((room.tray.l, room.tray.r), (l + s(16), r - s(16)), "{ctx}: tray");
+                let racks: Vec<Rect> = room.racks.iter().map(|k| k.r).collect();
+                assert_eq!(racks.iter().map(|k| k.l).min(), Some(l + s(16)), "{ctx}: racks left");
+                let right = racks.iter().map(|k| k.r).max().unwrap();
+                assert!(r - s(16) - right <= 4, "{ctx}: racks stop {} px short", r - s(16) - right);
+                for (i, a) in racks.iter().enumerate() {
+                    for b in &racks[i + 1..] {
+                        assert!(a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t, "{ctx}: {a:?} overlaps {b:?}");
+                    }
+                }
+            }
+            fs.free();
+        }
+        unsafe { windows_sys::Win32::Graphics::Gdi::DeleteDC(mdc) };
+    }
+}

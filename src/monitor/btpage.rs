@@ -332,7 +332,9 @@ impl Monitor {
             }
             1 => {
                 // Cards of at least 230 px; double width for earbuds with per-bud levels.
-                let cols = ((w + gap) / (self.sc(230) + gap)).clamp(1, 6);
+                // Never more columns than the cards take, so a few devices share the row.
+                let spans: i32 = self.bt().iter().map(|d| if per_bud(d) { 2 } else { 1 }).sum();
+                let cols = ((w + gap) / (self.sc(230) + gap)).clamp(1, 6).min(spans.max(1));
                 let colw = (w - gap * (cols - 1)) as f32 / cols as f32;
                 let h = self.sc(150);
                 let (mut c, mut t) = (0, y);
@@ -376,12 +378,18 @@ impl Monitor {
                 let rest: Vec<usize> = (0..n).filter(|i| Some(*i) != hero).collect();
                 if !rest.is_empty() {
                     let cols = ((w + gap) / (self.sc(160) + gap)).clamp(1, 8).min(rest.len() as i32);
-                    let tw = (w - gap * (cols - 1)) as f32 / cols as f32;
                     let h = self.sc(150);
+                    // Balanced rows (9 in room for 8: 5 + 4), and a short last row spans the page too.
+                    let cols = rest.len().div_ceil(rest.len().div_ceil(cols as usize)) as i32;
+                    let tw = (w - gap * (cols - 1)) as f32 / cols as f32;
+                    let last_row = (rest.len() as i32 - 1) / cols;
+                    let last_n = rest.len() as i32 - last_row * cols;
+                    let tw_last = (w - gap * (last_n - 1)) as f32 / last_n as f32;
                     for (k, i) in rest.iter().enumerate() {
                         let (row, c) = (k as i32 / cols, k as i32 % cols);
+                        let (n_row, tw) = if row == last_row { (last_n, tw_last) } else { (cols, tw) };
                         let x0 = l + (c as f32 * (tw + gap as f32)).round() as i32;
-                        let x1 = if c == cols - 1 { r } else { l + ((c + 1) as f32 * (tw + gap as f32) - gap as f32).round() as i32 };
+                        let x1 = if c == n_row - 1 { r } else { l + ((c + 1) as f32 * (tw + gap as f32) - gap as f32).round() as i32 };
                         let tt = t + row * (h + gap);
                         lay.tiles.push((*i, Rect { l: x0, t: tt, r: x1, b: tt + h }));
                     }
