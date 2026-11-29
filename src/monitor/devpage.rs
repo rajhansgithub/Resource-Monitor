@@ -2512,7 +2512,7 @@ mod tests {
     fn lpddr(n: usize) -> Vec<Dimm> {
         let ch = ["A", "B", "C", "D"];
         (0..n)
-            .map(|i| Dimm { slot: format!("Controller{}-Channel{}-DIMM0", i / 4, ch[i % 4]), size: 12 << 30, maker: "Samsung".into(), part: "K3KL9L90CM-MGCT".into(), speed: 6400, rated: 6400 })
+            .map(|i| Dimm { slot: format!("Controller{}-Channel{}-DIMM0", i / 4, ch[i % 4]), size: 12 << 30, maker: "Samsung".into(), part: "K3KL9L90CM-MGCT".into(), speed: 6400, rated: 6400, form: 0x0B })
             .collect()
     }
 

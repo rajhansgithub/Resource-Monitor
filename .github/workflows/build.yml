@@ -829,8 +829,9 @@ jobs:
           $env:RESMON_BT_DEMO = "1"
           $log = "$dir/diagnostics.log"
           $fails = @()
-          foreach ($pg in "monitor", "monitor:bt", "monitor:cpu", "monitor:gpu", "monitor:disk0", "monitor:net", "overview", "incidents", "achievements", "general", "colours") {
-            $env:RESMON_PAGE = $pg.Split(":")[0]
+          foreach ($pg in "monitor", "monitor-icons", "monitor:bt", "monitor:cpu", "monitor:gpu", "monitor:disk0", "monitor:net", "overview", "incidents", "achievements", "general", "colours") {
+            # monitor-icons: the Monitor page with lit part icon tiles (they repaint ~30 times a second).
+            if ($pg -eq "monitor-icons") { $env:RESMON_TILES = "icons"; $env:RESMON_PAGE = "monitor" } else { Remove-Item Env:RESMON_TILES -ErrorAction SilentlyContinue; $env:RESMON_PAGE = $pg.Split(":")[0] }
             if ($pg.Contains(":")) { $env:RESMON_DEV = $pg.Split(":")[1] } else { Remove-Item Env:RESMON_DEV -ErrorAction SilentlyContinue }
             $p = Start-Process target/release/ResourceMonitor.exe -ArgumentList "--insights" -PassThru
             Start-Sleep -Seconds 6
@@ -856,7 +857,7 @@ jobs:
             if ($p.HasExited) { $fails += "$pg : app exited early (code $($p.ExitCode))" } else { Stop-Process -Id $p.Id }
             Start-Sleep -Seconds 1
           }
-          Remove-Item Env:RESMON_PERF, Env:RESMON_INSIGHTS_DEMO, Env:RESMON_BT_DEMO, Env:RESMON_PAGE, Env:RESMON_DEV -ErrorAction SilentlyContinue
+          Remove-Item Env:RESMON_PERF, Env:RESMON_INSIGHTS_DEMO, Env:RESMON_BT_DEMO, Env:RESMON_PAGE, Env:RESMON_DEV, Env:RESMON_TILES -ErrorAction SilentlyContinue
           if (Test-Path $log) { Select-String -Path $log -Pattern "bench |perf " | ForEach-Object { $_.Line } }
           if ($fails.Count -gt 0) { $fails | ForEach-Object { Write-Error $_ }; exit 1 }
       - name: Installer
