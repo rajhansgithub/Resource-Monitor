@@ -314,9 +314,19 @@ fn size(a: &App) -> (i32, i32) {
 
 pub fn reposition(a: &mut App) {
     let (w, h) = size(a);
-    let Some((anchor, tb, _)) = a.anchor() else {
+    let Some((x, y)) = place(a, w, h) else {
         return;
     };
+    unsafe {
+        SetWindowPos(a.popup, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+        InvalidateRect(a.popup, std::ptr::null(), 0);
+    }
+}
+
+/// Where a `w`×`h` box goes next to the taskbar strip: the hover popup's spot.
+/// The update window uses it too, so both sit in the same place.
+pub fn place(a: &App, w: i32, h: i32) -> Option<(i32, i32)> {
+    let (anchor, tb, _) = a.anchor()?;
     let g = sc(a, 10.0);
     // Taskbar side: a fixed 5 px at every DPI (the 100% look), so the popup
     // sits close to the strip it opened from.
@@ -345,11 +355,7 @@ pub fn reposition(a: &mut App) {
         )
     };
     let clear = |(x, y): (i32, i32)| !(x < anchor.r && x + w > anchor.l && y < anchor.b && y + h > anchor.t);
-    let (x, y) = order.iter().map(|p| clamp(*p)).find(|p| clear(*p)).unwrap_or_else(|| clamp(order[0]));
-    unsafe {
-        SetWindowPos(a.popup, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
-        InvalidateRect(a.popup, std::ptr::null(), 0);
-    }
+    Some(order.iter().map(|p| clamp(*p)).find(|p| clear(*p)).unwrap_or_else(|| clamp(order[0])))
 }
 
 pub fn show(a: &mut App, pinned: bool) {
