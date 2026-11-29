@@ -25,6 +25,8 @@ param(
   [string]$Tag,
   [switch]$Publish,
   [switch]$NoTest,
+  [switch]$NoBuild,
+  [string]$NotesFile,
   [string]$BuildDir
 )
 $ErrorActionPreference = 'Stop'
@@ -60,7 +62,7 @@ Write-Host "commit $($sha.Substring(0,7))  $(git log -1 --format=%s)`nversion $v
 $env:CARGO_TARGET_DIR = Join-Path $BuildDir 'target'
 $rel = Join-Path $env:CARGO_TARGET_DIR 'release'
 
-if (-not $NoTest) {
+if (-not $NoTest -and -not $NoBuild) {
   Step 'cargo test --release' {
     $sb = Join-Path $BuildDir 'target\sandbox'
     New-Item -ItemType Directory -Force "$sb\Local", "$sb\Roaming" | Out-Null
@@ -70,6 +72,11 @@ if (-not $NoTest) {
   }
 }
 
+if ($NoBuild) {
+  # Publish what the last run built; it must be this commit's build.
+  $exeVer = (Get-Item "$rel\ResourceMonitor.exe").VersionInfo.ProductVersion
+  if (-not $exeVer -or -not $exeVer.StartsWith($ver)) { throw "built exe is $exeVer, not $ver: rebuild without -NoBuild" }
+} else {
 Step 'build (helper first, its hash baked into the app)' {
   Native { cargo build --release --bin mod_bluetooth } 'build mod_bluetooth'
   $env:RESMON_MOD_BT_SHA256 = (Get-FileHash "$rel\mod_bluetooth.exe" -Algorithm SHA256).Hash.ToLower()
@@ -97,6 +104,7 @@ Step 'installer' {
   if ($rel -ne $link) { throw "unexpected target dir $rel" }
   Native { & $iscc /Qp setup.iss } 'ISCC'
 }
+}
 
 $files = @("$rel\ResourceMonitor.exe", "$rel\mod_bluetooth.exe", (Join-Path $BuildDir 'dist\Setup_ResourceMonitor.exe'))
 foreach ($f in $files) { $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(); Write-Host ("{0,-28} {1,10:N0} B  sha256 {2}" -f (Split-Path $f -Leaf), (Get-Item $f).Length, $h) }
@@ -110,7 +118,8 @@ if ($Publish) {
     if ($exists) {
       Native { gh release upload $Tag @files --clobber --repo rajhansgithub/Windows_Resource_Monitoring_Tool } 'gh release upload'
     } else {
-      Native { gh release create $Tag @files --target $sha --title "Resource Monitor $Tag" --generate-notes --repo rajhansgithub/Windows_Resource_Monitoring_Tool } 'gh release create'
+      $notes = if ($NotesFile) { @('--notes-file', (Resolve-Path $NotesFile).Path) } else { @('--generate-notes') }
+      Native { gh release create $Tag @files --target $sha --title "Resource Monitor $Tag" @notes --repo rajhansgithub/Windows_Resource_Monitoring_Tool } 'gh release create'
     }
     # Check what GitHub serves: same bytes as built here.
     $assets = gh api "repos/rajhansgithub/Windows_Resource_Monitoring_Tool/releases/tags/$Tag" --jq '.assets[] | .name + " " + .digest'
