@@ -204,7 +204,7 @@ impl LiveSensors {
             self.wlan = None;
             self.etw.stop();
         }
-        let drive = |d: Option<Dev>| matches!(d, Some(Dev::Disk(_) | Dev::Vol(_)));
+        let drive = |d: Option<Dev>| matches!(d, Some(Dev::Disk(_)));
         if drive(old) && !drive(new) {
             self.etw_disk.stop();
         }
@@ -267,7 +267,7 @@ impl LiveSensors {
                 }
                 out.batteries = self.bat.clone();
             }
-            Dev::Disk(_) | Dev::Vol(_) => {
+            Dev::Disk(_) => {
                 let (st, e) = self.etw_disk.poll(etw_disk::DiskEtw::start);
                 out.vol_apps_state = st;
                 out.vol_apps = e.map_or(Vec::new(), |e| e.take(elapsed));

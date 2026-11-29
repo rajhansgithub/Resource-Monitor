@@ -1245,6 +1245,9 @@ impl Monitor {
     /// The tiles band (content coordinates).
     pub fn tiles_band(&self) -> Option<Rect> {
         if self.view.is_some() {
+            if !self.dp.drives.is_empty() {
+                return self.drives_band().map(|b| Rect { l: self.l, r: self.r, ..b });
+            }
             if !self.dp.part.is_empty() {
                 return Some(Rect { l: self.l, r: self.r, ..self.dp.part });
             }
