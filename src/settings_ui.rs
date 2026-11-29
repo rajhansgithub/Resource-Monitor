@@ -1960,7 +1960,9 @@ impl Ui {
         let mut mon_anim = false;
         for (n, d) in defs.into_iter().enumerate() {
             if let (Def::Card { .. }, Some((lw, gap, _))) = (&d, split) {
-                let Def::Card { title, desc, enabled, cells } = d else { continue };
+                let Def::Card { title, desc, enabled, cells } = d else {
+                    continue;
+                };
                 let top = side.unwrap_or(y);
                 let rect = Rect { l: l + lw + gap, t: top, r, b: top + self.sc(ROW_H) };
                 self.push_card(rect, title, desc, enabled, cells, &mut controls, &mut blocks);
@@ -2990,7 +2992,9 @@ impl Ui {
 
     /// The accent pill left of the selected item, sliding between items.
     fn draw_indicator(&self, cv: &mut Canvas, band: Option<(i32, i32)>, menu: bool) {
-        let Some(c) = self.control(nav_id(self.page)) else { return };
+        let Some(c) = self.control(nav_id(self.page)) else {
+            return;
+        };
         if (c.layer == Layer::Menu) != menu {
             return;
         }
@@ -3253,8 +3257,12 @@ impl Ui {
 
     /// Compact pane: the hovered item's name, beside it.
     fn draw_tip(&self, cv: &mut Canvas) {
-        let Some(pg) = self.tip.filter(|_| !self.labels()) else { return };
-        let Some(c) = self.control(nav_id(pg)) else { return };
+        let Some(pg) = self.tip.filter(|_| !self.labels()) else {
+            return;
+        };
+        let Some(c) = self.control(nav_id(pg)) else {
+            return;
+        };
         let r = self.client_rect(c);
         let p = self.pal;
         let f = &self.fonts;
@@ -3757,7 +3765,8 @@ pub(crate) fn set_icon_pick(slot: u8, val: u8) {
             1 => &mut s.icon_gpu,
             2 => &mut s.icon_disk,
             3 => &mut s.icon_eth,
-            _ => &mut s.icon_wifi,
+            4 => &mut s.icon_wifi,
+            _ => &mut s.icon_net,
         };
         if *f != val {
             *f = val;
@@ -3771,7 +3780,8 @@ pub(crate) fn set_icon_pick(slot: u8, val: u8) {
             1 => d.icon_gpu = val,
             2 => d.icon_disk = val,
             3 => d.icon_eth = val,
-            _ => d.icon_wifi = val,
+            4 => d.icon_wifi = val,
+            _ => d.icon_net = val,
         }
     }
     crate::popup::refresh();

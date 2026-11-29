@@ -375,7 +375,7 @@ pub struct Monitor {
     /// Tiles drawn as lit part icons (from the settings each tick).
     pub icons: bool,
     /// Icon picks from the settings: memory, GPU, disk, Ethernet style, Wi-Fi style.
-    pub icon_picks: [u8; 5],
+    pub icon_picks: [u8; 6],
     /// Moving parts of the icons, stepped by the host each frame.
     pub ianim: liticon::Anim,
 }
@@ -442,7 +442,7 @@ impl Monitor {
             sp: speedpage::SpeedState::default(),
             speed: false,
             icons: false,
-            icon_picks: [0; 5],
+            icon_picks: [0; 6],
             ianim: liticon::Anim::default(),
         }
     }
@@ -522,7 +522,7 @@ impl Monitor {
         // RESMON_TILES=icons: the CI frame-time benchmark of the icon tiles.
         static FORCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         self.icons = a.m.s.tile_icons || *FORCE.get_or_init(|| std::env::var("RESMON_TILES").is_ok_and(|v| v == "icons"));
-        self.icon_picks = [a.m.s.icon_mem, a.m.s.icon_gpu, a.m.s.icon_disk, a.m.s.icon_eth, a.m.s.icon_wifi];
+        self.icon_picks = [a.m.s.icon_mem, a.m.s.icon_gpu, a.m.s.icon_disk, a.m.s.icon_eth, a.m.s.icon_wifi, a.m.s.icon_net];
         if !self.bt_on && self.view == Some(Dev::Bluetooth) {
             self.close_dev();
         }
@@ -1211,7 +1211,23 @@ impl Monitor {
     /// Icon tiles on screen with parts that move: the host steps `ianim` and
     /// repaints just the tiles.
     pub fn icons_moving(&self) -> bool {
-        self.icons && self.motion && self.view.is_none() && !self.speed && !self.vits.is_empty()
+        self.icons && self.motion && self.view.is_none() && !self.speed && !self.vits.is_empty() && self.icons_busy()
+    }
+
+    /// A tile on screen has a glyph whose parts move at the current values.
+    fn icons_busy(&self) -> bool {
+        let s = &self.snap;
+        let pk = self.picks();
+        let lv = |v: f32| Live { v, ..Live::default() };
+        self.vits.iter().any(|(v, _)| match v {
+            Vit::Gpu => pk.gpu.moves(&lv(s.gpu.unwrap_or(0.0))) || Glyph::Temp.moves(&lv(s.gpu_temp.unwrap_or(0.0))),
+            Vit::Disk => pk.disk.moves(&lv(s.disk_active.unwrap_or(0.0))),
+            Vit::Net => pk.net.moves(&Live { down: log_frac(s.net_down), up: log_frac(s.net_up), ..Live::default() }),
+            Vit::Bat => s.battery.as_ref().is_some_and(|b| {
+                Glyph::Battery.moves(&Live { v: b.percent as f32, charging: b.charging, on_ac: b.on_ac, ..Live::default() })
+            }),
+            _ => false,
+        })
     }
 
     /// The tiles band (content coordinates).
@@ -1233,7 +1249,7 @@ impl Monitor {
         let seen = liticon::detect(&self.det, &self.snap);
         let p = self.icon_picks;
         let mut v = Vec::new();
-        fn list(v: &mut Vec<(String, u8, u8, bool)>, p: [u8; 5], slot: usize, t: &[(&str, &str)], auto: Option<&str>) {
+        fn list(v: &mut Vec<(String, u8, u8, bool)>, p: [u8; 6], slot: usize, t: &[(&str, &str)], auto: Option<&str>) {
             for (i, (_, name)) in t.iter().enumerate() {
                 let label = match (i, auto) {
                     (0, Some(a)) => format!("Auto ({a})"),
@@ -1248,9 +1264,15 @@ impl Monitor {
             1 => list(&mut v, p, 1, &liticon::GPU_CHOICES, Some(&det_name(&liticon::GPU_CHOICES, seen[1]))),
             2 => list(&mut v, p, 2, &liticon::DISK_CHOICES, Some(&det_name(&liticon::DISK_CHOICES, seen[2]))),
             _ => {
-                v.push(("Ethernet".into(), 255, 0, false));
+                let now = match seen[3] {
+                    1 => "Wi-Fi",
+                    2 => "Ethernet",
+                    _ => "detecting",
+                };
+                list(&mut v, p, 5, &liticon::NET_CHOICES, Some(&format!("{now} in use")));
+                v.push(("Ethernet style".into(), 255, 0, false));
                 list(&mut v, p, 3, &liticon::ETH_CHOICES, None);
-                v.push(("Wi-Fi".into(), 255, 0, false));
+                v.push(("Wi-Fi style".into(), 255, 0, false));
                 list(&mut v, p, 4, &liticon::WIFI_CHOICES, None);
             }
         }
@@ -1953,21 +1975,31 @@ impl Draw<'_> {
         self.text_c(cv, self.f.small, &sub, (r.l + r.r) / 2, r.t + self.s(112), self.col.dim);
     }
 
-    /// Tall, narrow drawing (duplex cable): big on the left, its plug above the
-    /// numbers, which sit on the same rows as the other tiles' numbers, tucked
-    /// right of the cable. Placed from a fixed typical number width, so nothing
+    /// Tall, narrow drawing (duplex cable): big on the left, its plug's top on
+    /// the line where the other tiles' icons start (the top of the RJ45
+    /// socket), the numbers on the same rows as theirs in a fixed column at the
+    /// tile's right edge. Placed from a fixed typical number width, so nothing
     /// shifts as the values change.
     #[allow(clippy::too_many_arguments)]
     fn icon_tall(&self, cv: &mut Canvas, r: Rect, g: Glyph, lv: &Live, tk: &crate::look::Tokens, a: &str, b: &str) {
         // Placed from a typical width ("88.8 KB/s"; wider values use the margin).
         let tw = cv.measure(self.f.semi, "\u{2193} 88.8 KB/s").0;
         let gap = self.s(8);
-        // The plug spans 30..70 of the drawing's box and 0..80 down; the cable (with its packets) reaches 56 across.
-        let size = ((r.h() - self.s(18 + 34)) as f32 / 0.8).min((r.w() - self.s(12) - gap - tw) as f32 / 0.28).max(self.sf(40.0));
+        let (_, nh) = cv.measure(self.f.semi, "8");
+        // The other tiles' icon (see `icon_cell`): the socket outline starts 16% down its box.
+        let isz = self.sf(60.0).min((r.w() - self.s(20)) as f32).max(0.0);
+        let line = (r.t + self.s(22)) as f32 + isz * 0.16;
+        // The plug spans 30..70 of the drawing's box, its latch starts 2 down, the boot
+        // ends at 53 (above the numbers) and the cable at 78 (above the chart).
+        let num_top = (r.t + self.s(95) - nh / 2 - self.s(4)) as f32;
+        let size = (((r.b - self.s(34)) as f32 - line) / 0.76)
+            .min((r.w() - self.s(12) - gap - tw) as f32 / 0.28)
+            .min((num_top - line) / 0.51)
+            .max(self.sf(40.0));
         let group = ((size * 0.28) as i32 + gap + tw).max((size * 0.4) as i32);
         let left = r.l + ((r.w() - group) / 2).max(self.s(4));
-        liticon::draw(cv, g, left as f32 - size * 0.3, (r.t + self.s(18)) as f32, size, lv, &self.m.ianim, tk);
-        let tx = left + (size * 0.28) as i32 + gap;
+        liticon::draw(cv, g, left as f32 - size * 0.3, line - size * 0.02, size, lv, &self.m.ianim, tk);
+        let tx = (left + (size * 0.28) as i32 + gap).max(r.r - self.s(12) - tw);
         let a = cv.ellipsize(self.f.semi, a, r.r - tx - self.s(4));
         let b = cv.ellipsize(self.f.small, b, r.r - tx - self.s(4));
         let (_, ah) = cv.measure(self.f.semi, &a);

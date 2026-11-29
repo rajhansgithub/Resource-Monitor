@@ -212,6 +212,8 @@ pub struct Settings {
     pub icon_disk: u8,
     pub icon_eth: u8,
     pub icon_wifi: u8,
+    /// Network icon kind: 0 auto (the connection in use), 1 Ethernet, 2 Wi-Fi.
+    pub icon_net: u8,
 }
 
 impl Default for Settings {
@@ -278,6 +280,7 @@ impl Default for Settings {
             icon_disk: 0,
             icon_eth: 0,
             icon_wifi: 0,
+            icon_net: 0,
         }
     }
 }
@@ -396,7 +399,9 @@ impl Settings {
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with('[') {
                 continue;
             }
-            let Some((k, v)) = line.split_once('=') else { continue };
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
             let (k, v) = (k.trim(), v.trim());
             if let Some(mk) = k.strip_prefix("color.") {
                 let hex = v.trim_start_matches('#');
@@ -478,6 +483,7 @@ impl Settings {
                 "icon_disk" => self.icon_disk = choice(&crate::liticon::DISK_CHOICES, v).unwrap_or(self.icon_disk),
                 "icon_ethernet" => self.icon_eth = choice(&crate::liticon::ETH_CHOICES, v).unwrap_or(self.icon_eth),
                 "icon_wifi" => self.icon_wifi = choice(&crate::liticon::WIFI_CHOICES, v).unwrap_or(self.icon_wifi),
+                "icon_network" => self.icon_net = choice(&crate::liticon::NET_CHOICES, v).unwrap_or(self.icon_net),
                 "max_width_pct" => {
                     self.max_width_pct = v.parse().map(|x: u32| x.min(90)).unwrap_or(self.max_width_pct)
                 }
@@ -683,11 +689,12 @@ impl Settings {
                 t[(i as usize).min(t.len() - 1)].0
             }
             o.push_str(&format!(
-                "\n# Tiles: gauges | icons; icon picks (auto = detected)\ntile_style = {}\nicon_memory = {}\nicon_gpu = {}\nicon_disk = {}\nicon_ethernet = {}\nicon_wifi = {}\n",
+                "\n# Tiles: gauges | icons; icon picks (auto = detected)\ntile_style = {}\nicon_memory = {}\nicon_gpu = {}\nicon_disk = {}\nicon_network = {}\nicon_ethernet = {}\nicon_wifi = {}\n",
                 if self.tile_icons { "icons" } else { "gauges" },
                 k(&MEM_CHOICES, self.icon_mem),
                 k(&GPU_CHOICES, self.icon_gpu),
                 k(&DISK_CHOICES, self.icon_disk),
+                k(&NET_CHOICES, self.icon_net),
                 k(&ETH_CHOICES, self.icon_eth),
                 k(&WIFI_CHOICES, self.icon_wifi),
             ));
@@ -762,8 +769,9 @@ mod tests {
         let mut s = Settings::default();
         assert!(!s.tile_icons, "gauges until picked");
         assert_eq!((s.icon_mem, s.icon_gpu, s.icon_disk, s.icon_eth, s.icon_wifi), (0, 0, 0, 0, 0));
-        s.apply("tile_style = Icons\nicon_memory = camm\nicon_gpu = chip\nicon_disk = HDD\nicon_ethernet = cable\nicon_wifi = fan\n");
+        s.apply("tile_style = Icons\nicon_memory = camm\nicon_gpu = chip\nicon_disk = HDD\nicon_ethernet = cable\nicon_wifi = fan\nicon_network = wifi\n");
         assert!(s.tile_icons);
+        assert_eq!(s.icon_net, 2);
         assert_eq!((s.icon_mem, s.icon_gpu, s.icon_disk, s.icon_eth, s.icon_wifi), (3, 3, 3, 2, 2));
         s.apply("icon_memory = floppy\n");
         assert_eq!(s.icon_mem, 3, "unknown word keeps the pick");

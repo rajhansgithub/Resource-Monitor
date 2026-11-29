@@ -314,7 +314,9 @@ fn size(a: &App) -> (i32, i32) {
 
 pub fn reposition(a: &mut App) {
     let (w, h) = size(a);
-    let Some((anchor, tb, _)) = a.anchor() else { return };
+    let Some((anchor, tb, _)) = a.anchor() else {
+        return;
+    };
     let g = sc(a, 10.0);
     // Taskbar side: a fixed 5 px at every DPI (the 100% look), so the popup
     // sits close to the strip it opened from.
@@ -435,7 +437,9 @@ fn reduce(h: &VecDeque<f32>, n: usize, cols: usize, peak: bool) -> Vec<f32> {
             let hi = ((k + 1) * n / m).max(lo + 1);
             let (mut sum, mut cnt, mut mx) = (0.0f32, 0u32, f32::MIN);
             for w in lo..hi {
-                let Some(i) = (len + w).checked_sub(n) else { continue };
+                let Some(i) = (len + w).checked_sub(n) else {
+                    continue;
+                };
                 let v = h[i];
                 sum += v;
                 cnt += 1;
@@ -641,6 +645,16 @@ pub(crate) fn dial(c: &mut Canvas, cx: f32, cy: f32, r: f32, thick: f32, frac: f
 }
 
 /// Network rate on a log scale, 1 KB/s (empty) to 1 GB/s (full).
+/// "28.4 / 63.6 GB": the unit once when both sides share it, so it fits a
+/// narrow gauge card.
+fn used_of(used: u64, total: u64) -> String {
+    let (u, t) = (fmt::bytes(used), fmt::bytes(total));
+    match (u.rsplit_once(' '), t.rsplit_once(' ')) {
+        (Some((un, uu)), Some((_, tu))) if uu == tu => format!("{un} / {t}"),
+        _ => format!("{u} / {t}"),
+    }
+}
+
 pub(crate) fn log_frac(bytes_per_s: f64) -> f32 {
     ((bytes_per_s.max(1024.0) / 1024.0).log10() / 6.0).clamp(0.0, 1.0) as f32
 }
@@ -812,7 +826,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         Gauge {
             label: "MEMORY",
             pct: s.ram_pct,
-            sub: format!("{} / {}", fmt::bytes(s.ram_used), fmt::bytes(s.ram_total)),
+            sub: used_of(s.ram_used, s.ram_total),
             sub_col: pal.dim,
             m: Metric::Ram,
             hit: PopupHit::TaskMgr,
@@ -839,7 +853,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         });
     }
     let icons = a.s.tile_icons;
-    let pk = crate::liticon::resolve([a.s.icon_mem, a.s.icon_gpu, a.s.icon_disk, a.s.icon_eth, a.s.icon_wifi], crate::liticon::detect(a.detail(), s));
+    let pk = crate::liticon::resolve([a.s.icon_mem, a.s.icon_gpu, a.s.icon_disk, a.s.icon_eth, a.s.icon_wifi, a.s.icon_net], crate::liticon::detect(a.detail(), s));
     let an = crate::liticon::Anim::default();
     let live = crate::liticon::Live { warn: a.s.warn_pct, crit: a.s.crit_pct, ..Default::default() };
     let n = gauges.len() as i32;
@@ -1239,7 +1253,9 @@ fn on_mouse_leave(hwnd: HWND) {
 }
 
 fn on_set_cursor(hwnd: HWND) -> bool {
-    let Some(a) = crate::app::app() else { return false };
+    let Some(a) = crate::app::app() else {
+        return false;
+    };
     let mut pt = POINT { x: 0, y: 0 };
     unsafe {
         GetCursorPos(&mut pt);

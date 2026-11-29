@@ -57,6 +57,28 @@ impl Glyph {
     pub fn beside(self) -> bool {
         self == Glyph::EthCable
     }
+
+    /// Something in this glyph moves at these values (packets, fans, flicker,
+    /// charging). When nothing does, the caller stops stepping and repainting:
+    /// an idle page draws once per sample.
+    pub fn moves(self, v: &Live) -> bool {
+        match self {
+            Glyph::GpuCard => v.v > 2.0,
+            Glyph::Temp => v.v >= 70.0,
+            Glyph::Nvme | Glyph::Ssd | Glyph::Hdd | Glyph::Usb => v.v > DISK_IDLE,
+            Glyph::EthLanes | Glyph::EthPins | Glyph::EthCable | Glyph::WifiPackets | Glyph::WifiRipple => net_busy(v),
+            Glyph::Battery => v.charging || v.v < 15.0 || v.on_ac && v.v >= 99.0,
+            _ => false,
+        }
+    }
+}
+
+/// Disk activity (%) at or under which a drive glyph stands still.
+const DISK_IDLE: f32 = 0.5;
+
+/// Traffic over ~2 KB/s either way (0.05 on the log scale) moves the network glyphs.
+fn net_busy(v: &Live) -> bool {
+    v.down > 0.05 || v.up > 0.05
 }
 
 /// Memory icon choice: 0 auto, then the form factors.
@@ -64,6 +86,8 @@ pub const MEM_CHOICES: [(&str, &str); 6] =
     [("auto", "Auto"), ("dimm", "DIMM (desktop stick)"), ("sodimm", "SO-DIMM (laptop, mini PC)"), ("camm", "CAMM2 (flat module)"), ("soldered", "Soldered (LPDDR on the board)"), ("onpkg", "On-package (beside the CPU die)")];
 pub const GPU_CHOICES: [(&str, &str); 4] = [("auto", "Auto"), ("card", "Graphics card"), ("builtin", "Built-in GPU"), ("chip", "Laptop GPU chip")];
 pub const DISK_CHOICES: [(&str, &str); 5] = [("auto", "Auto"), ("nvme", "NVMe M.2"), ("ssd", "SATA SSD"), ("hdd", "Hard disk"), ("usb", "USB drive")];
+/// Network icon kind: auto follows the connection in use.
+pub const NET_CHOICES: [(&str, &str); 3] = [("auto", "Auto"), ("ethernet", "Ethernet"), ("wifi", "Wi-Fi")];
 pub const ETH_CHOICES: [(&str, &str); 3] = [("lanes", "A \u{00B7} Packet lanes"), ("pins", "B \u{00B7} Pin meter"), ("cable", "D \u{00B7} Duplex cable")];
 pub const WIFI_CHOICES: [(&str, &str); 3] = [("packets", "W1 \u{00B7} Signal + packets"), ("ripple", "W2 \u{00B7} Split ripple"), ("fan", "W3 \u{00B7} Split fan")];
 
@@ -94,6 +118,66 @@ pub fn mem_from_smbios(form: u8) -> u8 {
     }
 }
 
+/// Memory icon index for the first fitted module. LPDDR is never a socketed
+/// stick, but firmware often labels it "DIMM" (form 0x09) or "Other": unless
+/// it says CAMM or die, LPDDR is soldered, and on-package on the chips that
+/// carry it inside the CPU package (Intel Lunar Lake, "Core Ultra ...V").
+pub fn mem_kind(form: u8, mem_type: &str, cpu: &str) -> u8 {
+    let lp = mem_type.to_ascii_uppercase().starts_with("LPDDR");
+    match mem_from_smbios(form) {
+        3 | 5 => mem_from_smbios(form),
+        _ if lp && lunar_lake(cpu) => 5,
+        _ if lp => 4,
+        k => k,
+    }
+}
+
+/// Intel Core Ultra 200V series ("Intel(R) Core(TM) Ultra 7 258V"): memory on the package.
+fn lunar_lake(cpu: &str) -> bool {
+    let c = cpu.to_ascii_lowercase();
+    c.contains("ultra")
+        && c.split_whitespace()
+            .any(|w| w.len() == 4 && w.starts_with('2') && w.ends_with('v') && w[..3].bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// GPU icon index (into `GPU_CHOICES`) from the adapter name; `vram` = its own
+/// memory, `laptop` = a battery is present. Built-in GPUs on big APUs carve a
+/// large "dedicated" share out of system memory, so the name decides first.
+pub fn gpu_kind(name: &str, vram: u64, laptop: bool) -> u8 {
+    let n = name.to_ascii_lowercase().replace("(tm)", "").replace("(r)", "");
+    let words: Vec<&str> = n.split_whitespace().collect();
+    // Intel discrete: "Arc A770", "Arc B580", "Arc Pro A60". Built in: "Arc Graphics", "Arc 140V", UHD, Iris.
+    let arc_card = words.windows(2).any(|w| {
+        w[0] == "arc" && {
+            let x = if w[1] == "pro" { "" } else { w[1] };
+            let x = x.as_bytes();
+            x.len() >= 2 && matches!(x[0], b'a' | b'b') && x[1].is_ascii_digit()
+        }
+    }) || words.windows(3).any(|w| w[0] == "arc" && w[1] == "pro");
+    let builtin = if n.contains("intel") {
+        !arc_card
+    } else if n.contains("radeon") {
+        // Discrete Radeons are "RX ...", "Pro W...", "VII"; built-in ones end in "Graphics".
+        !words.contains(&"rx") && n.contains("graphics")
+    } else if n.contains("adreno") || n.contains("qualcomm") || n.contains("mali") {
+        true
+    } else if n.contains("nvidia") || n.contains("geforce") || n.contains("quadro") || n.contains("rtx") {
+        false
+    } else {
+        vram < (1 << 30)
+    };
+    let mobile = n.contains("laptop")
+        || n.contains("max-q")
+        || words
+            .iter()
+            .any(|w| w.len() > 3 && w.starts_with(|c: char| c.is_ascii_digit()) && (w.ends_with('m') || w.ends_with('s')) && words.contains(&"rx"));
+    match () {
+        _ if builtin => 2,
+        _ if mobile || laptop => 3,
+        _ => 1,
+    }
+}
+
 /// The glyphs a machine shows: picks from the settings, auto ones detected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Picks {
@@ -115,17 +199,8 @@ static SEEN: [std::sync::atomic::AtomicU8; 4] = [const { std::sync::atomic::Atom
 pub fn detect(det: &crate::sensors::detail::Detail, snap: &crate::sensors::Snapshot) -> [u8; 4] {
     use std::sync::atomic::Ordering::Relaxed;
     let hw = &det.hw;
-    let mem = hw.dimms.iter().find(|d| d.size > 0).map(|d| mem_from_smbios(d.form));
-    let gpu = (!det.gpu_name.is_empty()).then(|| {
-        // Under 1 GB of its own memory: the GPU shares system memory (built in).
-        if det.vram_total < (1 << 30) {
-            2
-        } else if snap.battery.is_some() {
-            3
-        } else {
-            1
-        }
-    });
+    let mem = hw.dimms.iter().find(|d| d.size > 0).map(|d| mem_kind(d.form, &hw.mem_type, &det.cpu_name));
+    let gpu = (!det.gpu_name.is_empty()).then(|| gpu_kind(&det.gpu_name, det.vram_total, snap.battery.is_some()));
     let sys = hw.vols.iter().find(|v| v.letter.eq_ignore_ascii_case("C:")).and_then(|v| v.disk).unwrap_or(0);
     let disk = hw.drive(sys).map(|d| match () {
         _ if d.bus.eq_ignore_ascii_case("USB") => 4,
@@ -151,11 +226,15 @@ pub fn detect(det: &crate::sensors::detail::Detail, snap: &crate::sensors::Snaps
     out
 }
 
-/// The glyphs to draw. `picks` = settings (memory, GPU, disk, Ethernet style, Wi-Fi style).
-pub fn resolve(picks: [u8; 5], seen: [u8; 4]) -> Picks {
+/// The glyphs to draw. `picks` = settings (memory, GPU, disk, Ethernet style, Wi-Fi style, network kind).
+pub fn resolve(picks: [u8; 6], seen: [u8; 4]) -> Picks {
     let pick = |p: u8, d: u8| if p > 0 { p } else { d.max(1) };
     let gpu = gpu_glyph(pick(picks[1], seen[1]));
-    let wifi = seen[3] == 1;
+    let wifi = match picks[5] {
+        1 => false,
+        2 => true,
+        _ => seen[3] == 1,
+    };
     Picks {
         mem: mem_glyph(pick(picks[0], seen[0])),
         gpu,
@@ -695,7 +774,7 @@ impl Pen<'_, '_> {
     fn nvme(&mut self, act: f32, an: &Anim) {
         let col = self.heat(act);
         let a = (act / 100.0 * 1.2).min(1.0);
-        let ctl = (act / 30.0 + 0.05).min(1.0);
+        let ctl = if act > DISK_IDLE { (act / 30.0 + 0.05).min(1.0) } else { 0.0 };
         self.flicker(&[[17.0, 44.0, 10.0, 12.0]], ctl, self.tk.accent_fill, an.seed, 0);
         let mut cells = Vec::new();
         for i in 0..4 {
@@ -792,7 +871,7 @@ impl Pen<'_, '_> {
         let fill = self.tk.accent_fill;
         self.fill(14.0, 20.0, 10.0, 6.0, 1.5, fill);
         let rate = 2.0 + 12.0 * (v.down - 0.2).max(0.0) + 8.0 * v.up;
-        let on = (an.t * rate).sin() > 0.0;
+        let on = net_busy(v) && (an.t * rate).sin() > 0.0;
         if on {
             let w = self.tk.warn;
             self.fill(75.0, 19.0, 12.0, 8.0, 2.0, w.with_a(70));
@@ -871,7 +950,7 @@ impl Pen<'_, '_> {
             self.line(&[(x, 7.0), (x, 15.0)], 2.0, ink);
         }
         self.stroke(&[(36.0, 40.0), (64.0, 40.0), (57.0, 53.0), (43.0, 53.0), (36.0, 40.0)], ink);
-        self.line(&[(50.0, 53.0), (50.0, 78.0)], 12.0, fg.with_a(40));
+        self.line(&[(50.0, 53.0), (50.0, 78.0)], 18.0, fg.with_a(40));
         let mut pts = |lv: f32, ph: f32, off: f32, col: Rgba, inward: bool| {
             let n = (2.0 + lv * 4.0).round() as usize;
             for i in 0..n {
@@ -883,8 +962,8 @@ impl Pen<'_, '_> {
                 self.disc(50.0 + off, 53.0 + t * 25.0, 2.1, col.with_a(a));
             }
         };
-        pts(v.down, an.pd, -3.0, fill, true);
-        pts(v.up, an.pu, 3.0, fg, false);
+        pts(v.down, an.pd, -4.5, fill, true);
+        pts(v.up, an.pu, 4.5, fg, false);
     }
 
     // Wi-Fi: a 108° fan of three bands over a dot at (50, 80).
@@ -1039,6 +1118,60 @@ mod tests {
         assert_eq!(mem_glyph(mem_from_smbios(0x0B)), Glyph::Soldered);
         assert_eq!(mem_glyph(mem_from_smbios(0x10)), Glyph::OnPackage);
         assert_eq!(mem_glyph(mem_from_smbios(0x02)), Glyph::Dimm, "unknown reads as a stick");
+    }
+
+    #[test]
+    fn lpddr_is_never_a_stick() {
+        let strix = "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S";
+        assert_eq!(mem_glyph(mem_kind(0x09, "LPDDR5", strix)), Glyph::Soldered, "firmware says DIMM");
+        assert_eq!(mem_glyph(mem_kind(0x02, "LPDDR4", "Intel(R) Core(TM) i7-1165G7")), Glyph::Soldered);
+        assert_eq!(mem_glyph(mem_kind(0x09, "LPDDR5", "Intel(R) Core(TM) Ultra 7 258V")), Glyph::OnPackage);
+        assert_eq!(mem_glyph(mem_kind(0x11, "LPDDR5", "Intel(R) Core(TM) Ultra 7 155H")), Glyph::Camm, "LPCAMM2");
+        assert_eq!(mem_glyph(mem_kind(0x09, "DDR5", strix)), Glyph::Dimm);
+        assert_eq!(mem_glyph(mem_kind(0x0D, "DDR5", "")), Glyph::SoDimm);
+    }
+
+    #[test]
+    fn gpu_kind_reads_the_name() {
+        const GB: u64 = 1 << 30;
+        // Big APU: a 32 GB carve-out still means built in.
+        assert_eq!(gpu_kind("AMD Radeon(TM) 8060S Graphics", 32 * GB, false), 2);
+        assert_eq!(gpu_kind("AMD Radeon 780M Graphics", 512 << 20, true), 2);
+        assert_eq!(gpu_kind("AMD Radeon RX 7900 XTX", 24 * GB, false), 1);
+        assert_eq!(gpu_kind("AMD Radeon RX 7600M XT", 8 * GB, false), 3);
+        assert_eq!(gpu_kind("Intel(R) UHD Graphics 770", 128 << 20, false), 2);
+        assert_eq!(gpu_kind("Intel(R) Arc(TM) Graphics", 128 << 20, true), 2);
+        assert_eq!(gpu_kind("Intel(R) Arc(TM) 140V GPU (16GB)", 128 << 20, true), 2);
+        assert_eq!(gpu_kind("Intel(R) Arc(TM) A770 Graphics", 16 * GB, false), 1);
+        assert_eq!(gpu_kind("Intel(R) Arc(TM) B580 Graphics", 12 * GB, false), 1);
+        assert_eq!(gpu_kind("NVIDIA GeForce RTX 4090", 24 * GB, false), 1);
+        assert_eq!(gpu_kind("NVIDIA GeForce RTX 4070 Laptop GPU", 8 * GB, true), 3);
+        assert_eq!(gpu_kind("Qualcomm(R) Adreno(TM) X1-85 GPU", 0, true), 2);
+    }
+
+    #[test]
+    fn idle_glyphs_stand_still() {
+        let idle = Live::default();
+        for g in [
+            Glyph::GpuCard,
+            Glyph::Nvme,
+            Glyph::Hdd,
+            Glyph::EthLanes,
+            Glyph::EthCable,
+            Glyph::WifiPackets,
+            Glyph::Cpu,
+            Glyph::Dimm,
+        ] {
+            assert!(!g.moves(&idle), "{g:?}");
+        }
+        assert!(Glyph::Battery.moves(&Live {
+            v: 50.0,
+            charging: true,
+            ..Live::default()
+        }));
+        assert!(!Glyph::Battery.moves(&Live { v: 50.0, ..Live::default() }));
+        assert!(Glyph::EthLanes.moves(&Live { down: 0.3, ..Live::default() }));
+        assert!(Glyph::GpuCard.moves(&Live { v: 40.0, ..Live::default() }));
     }
 
     #[test]
