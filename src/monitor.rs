@@ -22,6 +22,8 @@ use crate::util::Rect;
 use std::collections::{HashMap, HashSet, VecDeque};
 use windows_sys::Win32::Graphics::Gdi::HFONT;
 
+mod addonpage;
+pub(crate) use addonpage::mic_glyph;
 mod btpage;
 mod devpage;
 mod speedpage;
@@ -106,6 +108,10 @@ pub enum Hit {
     TileStyle(bool),
     /// Icon tile's style menu: 0 memory, 1 GPU, 2 disk, 3 network.
     IconPick(u8),
+    /// Add-ons page: open / close this add-on's tile (`addons::Addon::idx`).
+    AddonOpen(u8),
+    /// Add-ons page: this add-on's on / off switch.
+    AddonSwitch(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +123,8 @@ enum Sec {
     Net,
     /// Paired Bluetooth devices (the Bluetooth module).
     Bt,
+    /// The add-ons that are on, one line each.
+    Addons,
     Sys,
     Procs,
 }
@@ -365,6 +373,10 @@ pub struct Monitor {
     pub bt_on: bool,
     /// Bluetooth page layout: 0 list, 1 rack, 2 hero.
     pub bt_layout: u8,
+    /// Add-ons that are on (from the settings each tick).
+    pub addons_on: crate::sensors::deep::addons::On,
+    /// The add-on tile opened across the Add-ons page.
+    pub addon_open: Option<crate::sensors::deep::addons::Addon>,
     /// Earbud "battery on, mic off" fix in progress / its outcome.
     bt_fix: btpage::FixState,
     /// Download of the Bluetooth helper module (AirPods per-bud levels).
@@ -438,6 +450,8 @@ impl Monitor {
             slot_short: Default::default(),
             bt_on: true,
             bt_layout: 1,
+            addons_on: crate::sensors::deep::addons::On::default(),
+            addon_open: None,
             bt_fix: btpage::FixState::default(),
             bt_get: Default::default(),
             sp: speedpage::SpeedState::default(),
@@ -520,6 +534,7 @@ impl Monitor {
         self.ms = a.m.s.interval_ms.max(100) as usize;
         self.bt_on = a.m.s.mod_bluetooth;
         self.bt_layout = a.m.s.bt_layout_now();
+        self.addons_on = a.m.s.addons_on();
         // RESMON_TILES=icons: the CI frame-time benchmark of the icon tiles.
         static FORCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         self.icons = a.m.s.tile_icons || *FORCE.get_or_init(|| std::env::var("RESMON_TILES").is_ok_and(|v| v == "icons"));
@@ -786,7 +801,7 @@ impl Monitor {
             hw.displays.len(),
             self.rows(),
             self.det.adapters.iter().filter(|a| a.connected).count(),
-            if self.bt_on { self.bt().len() } else { 0 },
+            if self.bt_on { self.bt().len() } else { 0 } + 100 * self.addons_on.0.iter().filter(|b| **b).count(),
             usize::from(self.icons),
             usize::from(self.snap.battery.is_some()),
         ]
@@ -1012,6 +1027,9 @@ impl Monitor {
         if self.has_bt() {
             items.push((Sec::Bt, if cols >= 6 { 2 } else { 1 }));
         }
+        if self.has_addons() {
+            items.push((Sec::Addons, 1));
+        }
         let sys = if cols >= 6 && self.has_bt() { cols - 2 } else { cols };
         items.push((Sec::Sys, sys));
         items.push((Sec::Procs, cols));
@@ -1097,6 +1115,7 @@ impl Monitor {
                 head + tiles + s(8) + rest + foot
             }
             Sec::Bt => self.bt_card_h(),
+            Sec::Addons => self.sc(14 + 20 + 12) + (self.addons_on.0.iter().filter(|b| **b).count().max(1) as i32) * self.sc(34) + self.sc(12),
             Sec::Procs => head + s(28) + self.rows() as i32 * s(30) + s(8 + 24) + foot,
         }
     }
@@ -1221,7 +1240,7 @@ impl Monitor {
         }
         match self.view {
             // A device page: its part card, or the Bluetooth cards (charging, low).
-            Some(_) => self.part_moving() || self.bt_moving(),
+            Some(_) => self.part_moving() || self.bt_moving() || self.addons_moving(),
             None => self.icons && !self.vits.is_empty() && self.icons_busy(),
         }
     }
@@ -1250,6 +1269,9 @@ impl Monitor {
             }
             if !self.dp.part.is_empty() {
                 return Some(Rect { l: self.l, r: self.r, ..self.dp.part });
+            }
+            if self.view == Some(Dev::Addons) {
+                return self.addons_band();
             }
             return self.bt_band();
         }
@@ -1327,6 +1349,7 @@ impl Monitor {
             Sec::Gpu => self.hits.push((r, Hit::Open(Dev::Gpu))),
             Sec::Net => self.hits.push((r, Hit::Open(Dev::Net))),
             Sec::Bt => self.hits.push((r, Hit::Open(Dev::Bluetooth))),
+            Sec::Addons => self.hits.push((r, Hit::Open(Dev::Addons))),
             Sec::Disk => {
                 let rows: Vec<u32> = self.det.disks.iter().map(|d| d.num.unwrap_or(u32::MAX)).collect();
                 let mut y = r.t + head;
@@ -1457,10 +1480,12 @@ impl Monitor {
                 Sec::Net => d.nets(cv, r),
                 Sec::Sys => d.system(cv, r),
                 Sec::Bt => d.bt_card(cv, r),
+                Sec::Addons => d.addons_card(cv, r),
                 Sec::Procs => d.procs(cv, r),
             }
             let whole = match sec {
                 Sec::Bt => Some(Dev::Bluetooth),
+                Sec::Addons => Some(Dev::Addons),
                 Sec::Cpu => Some(Dev::Cpu),
                 Sec::Mem => Some(Dev::Mem),
                 Sec::Gpu => Some(Dev::Gpu),

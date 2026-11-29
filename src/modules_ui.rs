@@ -20,6 +20,7 @@ use super::{Fonts, Pal};
 use crate::look::{Bars, Tokens};
 use crate::modules::{self, Act, Ctl, Fail, File, Get, Id, Inputs, Kind as MKind, Led, Needs, State};
 use crate::render::{measure_text, wrap_lines, Canvas, Rgba};
+use crate::sensors::deep::addons::Addon;
 use crate::sensors::deep::btmod;
 use crate::util::Rect;
 use std::time::Instant;
@@ -186,22 +187,23 @@ impl ModPage {
 
     /// Before a layout: read everything when nothing is known yet, else just take the
     /// window's draft switches (no app access in the middle of a settings apply).
-    pub fn prepare(&mut self, a: Option<&crate::app::App>, bt_on: bool, extras_on: bool) {
+    pub fn prepare(&mut self, a: Option<&crate::app::App>, bt_on: bool, extras_on: bool, addons: [bool; 4]) {
         match &mut self.snap {
             Some(s) => {
                 s.inputs.bt_on = bt_on;
                 s.inputs.extras_on = extras_on;
+                s.inputs.addons = addons;
                 s.inputs.admin_later = self.admin_later;
             }
             None => {
-                self.refresh(a, bt_on, extras_on);
+                self.refresh(a, bt_on, extras_on, addons);
             }
         }
     }
 
     /// Read the inputs again (the app tick, a timer beat, after an action). `bt_on` /
     /// `extras_on` are the window's draft switches. Returns true when anything shown changed.
-    pub fn refresh(&mut self, a: Option<&crate::app::App>, bt_on: bool, extras_on: bool) -> bool {
+    pub fn refresh(&mut self, a: Option<&crate::app::App>, bt_on: bool, extras_on: bool, addons: [bool; 4]) -> bool {
         use std::sync::OnceLock;
         static ELEVATED: OnceLock<bool> = OnceLock::new();
         let elevated = *ELEVATED.get_or_init(crate::sensors::deep::reader::elevated);
@@ -229,6 +231,7 @@ impl ModPage {
             running: btmod::running(),
             apple: bt.apple,
             admin_later: self.admin_later,
+            addons,
         };
         let snap = Snap { inputs, file: fs, bt };
         if self.snap.as_ref() == Some(&snap) {
@@ -937,6 +940,8 @@ fn reading(m: &modules::Module, st: &State, s: &Snap) -> (String, String, String
         ),
         (Id::Admin, State::Admin) => (("On".into(), String::new()), "Running as administrator: drive health, per-app network and drive activity.".into()),
         (Id::Admin, _) => (("Off".into(), String::new()), "Needs administrator. Everything else works without it.".into()),
+        (Id::Addon(_), State::On) => (("On".into(), String::new()), "Its panel is on the Monitor page, under Add-ons.".into()),
+        (Id::Addon(_), _) => (("Off".into(), String::new()), "Switched off. It reads nothing and its slot on Add-ons stays empty.".into()),
         (_, _) => ((st.line(), String::new()), String::new()),
     };
     (big.0, big.1, sub)
@@ -986,6 +991,7 @@ fn facts(m: &modules::Module, st: &State, s: &Snap) -> Vec<(&'static str, String
         (Id::Bluetooth, State::On) => "Its own thread",
         (Id::BtExtras, State::Running) => "1 small process",
         (Id::Admin, State::Admin) => "Event tracing",
+        (Id::Addon(_), State::On) => "The add-ons thread",
         _ => "Nothing now",
     };
     vec![
@@ -1137,6 +1143,44 @@ fn draw_glyph(cv: &mut Canvas, id: Id, st: &State, s: &Snap, g: Rect, tk: &Token
             fill(crate::liquid::Dev::Pods, vals, cv);
         }
         Id::Admin => admin_glyph(cv, g, st.level(), &t),
+        Id::Addon(a) => addon_glyph(cv, a, g, *st == State::On, &t),
+    }
+}
+
+/// The add-on's sign, in the accent when on, the off ink when off.
+fn addon_glyph(cv: &mut Canvas, a: Addon, g: Rect, on: bool, tk: &Tokens) {
+    use std::f32::consts::PI;
+    let k = g.w().min(g.h()) as f32 / 100.0;
+    let (cx, cy) = ((g.l + g.r) as f32 / 2.0, (g.t + g.b) as f32 / 2.0);
+    let th = (5.0 * k).max(1.0);
+    let c = if on { tk.accent_fill } else { tk.off };
+    let rect = |x0: f32, y0: f32, x1: f32, y1: f32| Rect { l: (cx + x0 * k) as i32, t: (cy + y0 * k) as i32, r: (cx + x1 * k) as i32, b: (cy + y1 * k) as i32 };
+    match a {
+        Addon::Usb => {
+            // A plug: body, metal shell and its two windows, the cable.
+            cv.fill_round(rect(-18.0, -10.0, 18.0, 24.0), 5.0 * k, c);
+            cv.stroke_round(rect(-13.0, -36.0, 13.0, -10.0), 2.0 * k, c);
+            cv.fill_rect(rect(-7.0, -28.0, -2.0, -22.0), c);
+            cv.fill_rect(rect(2.0, -28.0, 7.0, -22.0), c);
+            cv.stroke_poly(&[(cx, cy + 24.0 * k), (cx, cy + 42.0 * k)], th, |_, _| c);
+        }
+        Addon::Privacy => crate::monitor::mic_glyph(cv, cx, cy, 42.0 * k, c, on, th),
+        Addon::Thermal => {
+            // A thermometer: stem, bulb, the level inside.
+            cv.stroke_round(rect(-9.0, -42.0, 9.0, 18.0), 9.0 * k, c);
+            cv.fill_disc(cx, cy + 26.0 * k, 16.0 * k, c);
+            cv.fill_round(rect(-3.5, if on { -24.0 } else { 4.0 }, 3.5, 20.0), 3.5 * k, c);
+            for y in [-30.0f32, -18.0, -6.0] {
+                cv.stroke_poly(&[(cx + 16.0 * k, cy + y * k), (cx + 26.0 * k, cy + y * k)], th * 0.7, |_, _| c);
+            }
+        }
+        Addon::Reboot => {
+            // A circular arrow.
+            let r = 32.0 * k;
+            cv.stroke_arc(cx, cy, r, th, -0.35 * PI, 1.35 * PI, c);
+            let (ax, ay) = (cx + r * (-0.35 * PI).cos(), cy + r * (-0.35 * PI).sin());
+            cv.stroke_poly(&[(ax - 14.0 * k, ay - 6.0 * k), (ax, ay), (ax - 4.0 * k, ay + 14.0 * k)], th, |_, _| c);
+        }
     }
 }
 

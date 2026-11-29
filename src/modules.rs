@@ -5,6 +5,8 @@
 //! Only real modules are listed. A new one drops in by adding an `Id`, its `Module` row and
 //! its arm in `state`; the page lays out and draws whatever is here.
 
+use crate::sensors::deep::addons::Addon;
+
 /// Which module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Id {
@@ -15,6 +17,8 @@ pub enum Id {
     /// Built in: the readings Windows only gives an elevated app (SATA SMART, per-app network
     /// bytes, busiest apps per drive).
     Admin,
+    /// Built in: one of the Monitor's Add-ons tab panels (`Settings::addons`).
+    Addon(Addon),
 }
 
 /// Part of the app, or a separate download.
@@ -49,7 +53,7 @@ pub struct Module {
 }
 
 /// Every module, in rack order.
-pub const MODULES: [Module; 3] = [
+pub const MODULES: [Module; 7] = [
     Module {
         id: Id::Bluetooth,
         name: "Bluetooth devices",
@@ -75,6 +79,42 @@ pub const MODULES: [Module; 3] = [
         needs: Needs::Admin,
         blurb: "SATA drive health, network bytes per app and the busiest apps per drive.",
         reads: "SMART health of SATA drives, network bytes per app and the busiest apps per drive (Windows event tracing). Windows only shares these with apps running as administrator; everything else keeps working without it.",
+        exe: "ResourceMonitor.exe",
+    },
+    Module {
+        id: Id::Addon(Addon::Usb),
+        name: "USB",
+        kind: Kind::BuiltIn,
+        needs: Needs::Nothing,
+        blurb: "Spots devices stuck on a slow USB port.",
+        reads: "Every USB device and the speed its port runs at, from the hub ports Windows lists. Flags a fast drive or dock running on a slow port. Read on the add-ons thread: every 2 s while the Add-ons tab is open, every 20 s otherwise.",
+        exe: "ResourceMonitor.exe",
+    },
+    Module {
+        id: Id::Addon(Addon::Privacy),
+        name: "Mic and camera",
+        kind: Kind::BuiltIn,
+        needs: Needs::Nothing,
+        blurb: "Shows which app uses your mic or camera.",
+        reads: "The apps Windows lists as using the microphone or camera, now and recently, from its privacy records. Nothing is recorded or listened to.",
+        exe: "ResourceMonitor.exe",
+    },
+    Module {
+        id: Id::Addon(Addon::Thermal),
+        name: "Thermal zones",
+        kind: Kind::BuiltIn,
+        needs: Needs::Nothing,
+        blurb: "Shows when Windows slows the CPU for heat.",
+        reads: "The thermal zones the firmware reports: temperature, how far the CPU is held back, and why. Some PCs report one zone, some none.",
+        exe: "ResourceMonitor.exe",
+    },
+    Module {
+        id: Id::Addon(Addon::Reboot),
+        name: "Restart needed",
+        kind: Kind::BuiltIn,
+        needs: Needs::Nothing,
+        blurb: "Tells you when updates wait for a restart.",
+        reads: "Whether Windows Update or a component install waits for a restart, from the flags Windows sets in the registry.",
         exe: "ResourceMonitor.exe",
     },
 ];
@@ -145,6 +185,8 @@ pub struct Inputs {
     pub apple: bool,
     /// "Not now" on the admin prompt (this session).
     pub admin_later: bool,
+    /// `Settings::addons`, by `Addon::idx`.
+    pub addons: [bool; 4],
 }
 
 /// What a cartridge shows.
@@ -190,6 +232,13 @@ pub fn state(id: Id, i: &Inputs) -> State {
     match id {
         Id::Bluetooth => {
             if i.bt_on {
+                State::On
+            } else {
+                State::Off
+            }
+        }
+        Id::Addon(a) => {
+            if i.addons[a.idx()] {
                 State::On
             } else {
                 State::Off
@@ -357,12 +406,12 @@ mod tests {
     use super::*;
 
     fn base() -> Inputs {
-        Inputs { elevated: false, bt_on: true, extras_on: true, file: File::Missing, get: Get::Idle, running: false, apple: true, admin_later: false }
+        Inputs { elevated: false, bt_on: true, extras_on: true, file: File::Missing, get: Get::Idle, running: false, apple: true, admin_later: false, addons: [true; 4] }
     }
 
     #[test]
     fn registry_lists_only_real_modules() {
-        assert_eq!(MODULES.len(), 3);
+        assert_eq!(MODULES.len(), 7);
         assert_eq!(MODULES.iter().filter(|m| m.kind == Kind::AddOn).count(), 1);
         assert_eq!(module(Id::BtExtras).exe, "mod_bluetooth.exe");
         assert_eq!(module(Id::Admin).needs, Needs::Admin);
@@ -393,6 +442,21 @@ mod tests {
         let st = state(Id::Admin, &i);
         assert_eq!((st.led(), st.line().as_str()), (Led::Lit, "On, running as admin"));
         assert_eq!(control(Id::Admin, &st, true, None), Ctl::Chip("On"));
+    }
+
+    #[test]
+    fn add_on_panels_follow_their_switch() {
+        let mut i = base();
+        for a in crate::sensors::deep::addons::ALL {
+            let id = Id::Addon(a);
+            assert_eq!(module(id).name, a.name());
+            assert_eq!(module(id).blurb, a.reads());
+            assert_eq!(state(id, &i), State::On);
+            assert_eq!(control(id, &State::On, true, None), Ctl::Switch(true));
+        }
+        i.addons[1] = false;
+        assert_eq!(state(Id::Addon(Addon::Privacy), &i), State::Off);
+        assert_eq!(state(Id::Addon(Addon::Usb), &i), State::On);
     }
 
     #[test]

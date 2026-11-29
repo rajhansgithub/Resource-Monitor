@@ -43,6 +43,13 @@ pub struct UsbDev {
     pub runs_ssp: bool,
     /// UASP storage driver (fast mode) is in use.
     pub uas: bool,
+    /// USB_DEVICE_SPEED of the link: 0 low (1.5 Mb/s), 1 full (12), 2 high (480), 3 super.
+    pub speed: u8,
+}
+
+/// Every device on a USB port (hubs left out) with its link speed. Hub port queries, no admin.
+pub fn usb_devices() -> Vec<UsbDev> {
+    usb::devices()
 }
 
 /// An Ethernet or Wi-Fi adapter and the fastest link its driver lists (0 = unknown).
@@ -375,6 +382,7 @@ mod usb {
             can_ssp: flags & CAN_SSP != 0,
             runs_ssp: flags & OP_SSP != 0,
             uas,
+            speed: 2,
         }
     }
 
@@ -536,7 +544,10 @@ mod usb {
                         String::new()
                     };
                     let (name, sv, cl) = names.get(&key).cloned().unwrap_or_default();
-                    out.push(dev_from(name, flags, &sv, &cl));
+                    // USB_NODE_CONNECTION_INFORMATION_EX (packed): Speed at 23.
+                    let mut d = dev_from(name, flags, &sv, &cl);
+                    d.speed = ci[23];
+                    out.push(d);
                 }
                 // SAFETY: handle we opened.
                 unsafe { CloseHandle(h) };

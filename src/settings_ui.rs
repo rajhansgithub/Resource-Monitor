@@ -2090,7 +2090,7 @@ impl Ui {
                 }
                 Def::Modules => {
                     let (bt, ex) = (self.draft.mod_bluetooth, self.draft.mod_bt_extras);
-                    self.modp.prepare(app().map(|a| &*a), bt, ex);
+                    self.modp.prepare(app().map(|a| &*a), bt, ex, self.draft.addons);
                     y = self.modp.layout(&self.fonts, self.dpi, l, r, y);
                     mods_on = true;
                     for (i, (rect, _)) in self.modp.hits.iter().enumerate() {
@@ -2430,7 +2430,7 @@ impl Ui {
         }
         self.pressed = None;
         let (bt, ex) = (self.draft.mod_bluetooth, self.draft.mod_bt_extras);
-        self.modp.refresh(app().map(|a| &*a), bt, ex);
+        self.modp.refresh(app().map(|a| &*a), bt, ex, self.draft.addons);
         self.layout();
         self.refresh_hover();
         invalidate(self.hwnd);
@@ -4216,6 +4216,28 @@ fn activate(hwnd: HWND, id: i32) {
                 }
                 invalidate(hwnd);
             }
+            Some(MonHit::AddonOpen(i)) => {
+                u.mon.addon_click(i);
+                u.layout();
+                u.refresh_hover();
+                invalidate(hwnd);
+            }
+            Some(MonHit::AddonSwitch(i)) => {
+                if let Some(a) = app() {
+                    let i = i as usize;
+                    if i < a.m.s.addons.len() {
+                        a.m.s.addons[i] = !a.m.s.addons[i];
+                        u.draft.addons[i] = a.m.s.addons[i];
+                        u.mon.addons_on = a.m.s.addons_on();
+                        a.save_settings();
+                        // Read the add-on now instead of on the next tick.
+                        a.request_sample();
+                    }
+                }
+                u.layout();
+                u.refresh_hover();
+                invalidate(hwnd);
+            }
             Some(MonHit::BtLayout(k)) => {
                 u.mon.bt_layout = k;
                 u.layout();
@@ -4266,6 +4288,7 @@ fn activate(hwnd: HWND, id: i32) {
                     Id::Bluetooth => u.draft.mod_bluetooth = !u.draft.mod_bluetooth,
                     Id::BtExtras => u.draft.mod_bt_extras = !u.draft.mod_bt_extras,
                     Id::Admin => return,
+                    Id::Addon(a) => u.draft.addons[a.idx()] = !u.draft.addons[a.idx()],
                 }
                 u.modp.sel = m;
                 changed(hwnd);
@@ -4273,7 +4296,7 @@ fn activate(hwnd: HWND, id: i32) {
             Some(ModHit::Act(m, crate::modules::Act::Get)) => {
                 u.modp.start_get(m);
                 let (bt, ex) = (u.draft.mod_bluetooth, u.draft.mod_bt_extras);
-                u.modp.refresh(app().map(|a| &*a), bt, ex);
+                u.modp.refresh(app().map(|a| &*a), bt, ex, u.draft.addons);
                 u.layout();
                 u.refresh_hover();
                 invalidate(hwnd);
@@ -4416,7 +4439,7 @@ fn mods_beat(hwnd: HWND) {
     }
     if u.modp.downloading() {
         let (bt, ex) = (u.draft.mod_bluetooth, u.draft.mod_bt_extras);
-        if u.modp.refresh(app().map(|a| &*a), bt, ex) {
+        if u.modp.refresh(app().map(|a| &*a), bt, ex, u.draft.addons) {
             u.layout();
             u.refresh_hover();
             invalidate(hwnd);
@@ -5144,7 +5167,7 @@ pub fn insights_tick(a: &crate::app::App) {
     u.mon_hidden(a);
     if u.page == Page::Modules {
         let (bt, ex) = (u.draft.mod_bluetooth, u.draft.mod_bt_extras);
-        if u.modp.refresh(Some(a), bt, ex) {
+        if u.modp.refresh(Some(a), bt, ex, u.draft.addons) {
             u.layout();
             u.refresh_hover();
             invalidate(u.hwnd);

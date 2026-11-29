@@ -804,6 +804,7 @@ impl App {
             detail: crate::settings_ui::monitor_warm(),
             dev: crate::settings_ui::monitor_dev(),
             bt: self.m.s.mod_bluetooth,
+            addons: self.m.s.addons_on(),
         }
     }
 

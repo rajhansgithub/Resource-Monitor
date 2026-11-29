@@ -128,6 +128,8 @@ pub struct SampleOpts {
     pub dev: Option<deep::Dev>,
     /// The Bluetooth module is on: list paired devices while the Monitor page is on screen.
     pub bt: bool,
+    /// Add-ons that are on: read while the Monitor page is on screen.
+    pub addons: deep::addons::On,
 }
 
 /// Gap between the priming collection and the real one when counters were just attached:
@@ -242,6 +244,7 @@ impl Sensors {
             self.detail.sync(q, opts.detail);
             self.deep.sync(q, if opts.detail { opts.dev } else { None });
             self.deep.bt_on = opts.bt;
+            self.deep.addons_on = opts.addons;
             // Counters just attached (app start, Monitor or a device page opening) have no
             // previous value, and rate counters read nothing on their first collection: the
             // page would show 0% and "Collecting..." for a whole interval. Collect once now

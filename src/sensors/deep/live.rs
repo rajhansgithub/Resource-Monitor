@@ -6,7 +6,7 @@
 //! pinging (two tiny ICMP echoes a second, on its own thread) so the outage log covers the
 //! whole session, not only the minutes the page was on screen.
 
-use super::{battery, bluetooth, cpu, etw, etw_disk, gpu, net, reader::Reader, refresh::Meter, smooth::Smooth, AppNet, DeepLive, Dev};
+use super::{addons, battery, bluetooth, cpu, etw, etw_disk, gpu, net, reader::Reader, refresh::Meter, smooth::Smooth, AppNet, DeepLive, Dev};
 use std::sync::{Arc, Mutex};
 use crate::sensors::pdh::{Counter, Query};
 
@@ -19,6 +19,10 @@ const NET_SECS: f64 = 2.0;
 const BT_SECS: f64 = 30.0;
 /// ...and this often while the Bluetooth page is open.
 const BT_PAGE_SECS: f64 = 10.0;
+/// Add-ons are re-read this often on the overview (the tab's warning dot)...
+const ADDON_SECS: f64 = 20.0;
+/// ...and this often while the Add-ons page is open (mic in use, zone temperatures).
+const ADDON_PAGE_SECS: f64 = 2.0;
 
 #[derive(Default)]
 struct Counters {
@@ -151,6 +155,12 @@ pub struct LiveSensors {
     bt_reader: bluetooth::BtReader,
     /// Seconds since the last Bluetooth read was asked for (None = never, or the module was off).
     bt_age: Option<f64>,
+    /// Add-ons that are on (set before each sample).
+    pub addons_on: addons::On,
+    addons: Arc<addons::Addons>,
+    addon_reader: addons::AddonReader,
+    /// Seconds since the last add-on read was asked for (None = never, or all were off).
+    addon_age: Option<f64>,
 }
 
 fn utf16(s: &[u16]) -> String {
@@ -169,6 +179,9 @@ impl LiveSensors {
             self.leave(self.dev, dev);
             if dev == Some(Dev::Bluetooth) {
                 self.bt_now();
+            }
+            if dev == Some(Dev::Addons) && self.addon_age.is_some() {
+                self.addon_age = Some(f64::MAX / 2.0);
             }
         }
         self.dev = dev;
@@ -219,8 +232,9 @@ impl LiveSensors {
     /// Fill `out` after `Query::collect`. `disks` = PhysicalDrive numbers present now.
     pub fn sample(&mut self, elapsed: f64, disks: &[u32], out: &mut DeepLive) {
         self.bluetooth(elapsed);
+        self.addons(elapsed);
         let Some(dev) = self.dev else {
-            *out = DeepLive { st: self.reader.latest(), ping: self.pinger.as_ref().map(net::Pinger::snapshot), bt: self.bt.clone(), ..Default::default() };
+            *out = DeepLive { st: self.reader.latest(), ping: self.pinger.as_ref().map(net::Pinger::snapshot), bt: self.bt.clone(), addons: self.addons.clone(), ..Default::default() };
             return;
         };
 
@@ -239,6 +253,7 @@ impl LiveSensors {
         out.st = self.reader.latest();
         out.ping = self.pinger.as_ref().map(net::Pinger::snapshot);
         out.bt = self.bt.clone();
+        out.addons = self.addons.clone();
 
         match dev {
             Dev::Cpu => self.cpu(out),
@@ -281,8 +296,33 @@ impl LiveSensors {
                     None => Vec::new(),
                 };
             }
-            Dev::Mem | Dev::Bluetooth => {}
+            Dev::Mem | Dev::Bluetooth | Dev::Addons => {}
         }
+    }
+
+    /// Ask for a fresh add-on read when due and pick up the newest finished one (only while
+    /// the Monitor page is on screen). Reads run on the add-on thread.
+    fn addons(&mut self, elapsed: f64) {
+        if !self.addons_on.any() {
+            if self.addon_age.is_some() {
+                self.addon_age = None;
+                self.addon_reader.clear();
+                self.addons = Arc::default();
+            }
+            return;
+        }
+        let every = if self.dev == Some(Dev::Addons) { ADDON_PAGE_SECS } else { ADDON_SECS };
+        // An add-on was switched on or off: read again now.
+        let changed = self.addons.on != self.addons_on;
+        match &mut self.addon_age {
+            Some(a) if *a + elapsed < every && !changed => *a += elapsed,
+            Some(a) if changed && *a < 0.5 => *a += elapsed,
+            _ => {
+                self.addon_age = Some(0.0);
+                self.addon_reader.request(self.addons_on);
+            }
+        }
+        self.addons = self.addon_reader.latest();
     }
 
     /// Ask for a fresh paired-device list when due and pick up the newest finished one
