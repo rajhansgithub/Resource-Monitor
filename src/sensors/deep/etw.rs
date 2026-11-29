@@ -49,7 +49,7 @@ const OPEN_WAIT: Duration = Duration::from_secs(3);
 /// How long `Drop` waits for the processing thread before leaving it to finish alone.
 const JOIN_WAIT_MS: u32 = 1500;
 
-/// Why `NetEtw::start` failed.
+/// Why starting a trace session failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartError {
     /// `ERROR_ACCESS_DENIED`: the app is not elevated.
@@ -94,7 +94,7 @@ struct Shared {
     totals: Mutex<Totals>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     match m.lock() {
         Ok(g) => g,
         Err(p) => p.into_inner(),
@@ -104,30 +104,59 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// A running per-app network trace. Owned by the sensor thread; dropping it stops the session.
 pub struct NetEtw {
     shared: Arc<Shared>,
-    /// Session handle for `ControlTraceW`.
-    session: CONTROLTRACE_HANDLE,
-    thread: Option<JoinHandle<()>>,
+    _session: Session,
     /// Totals at the previous `take`, for rates.
     prev: Totals,
 }
 
-// SAFETY: the session handle is a plain integer id, and the shared state is behind a mutex.
-unsafe impl Send for NetEtw {}
-
 impl NetEtw {
     /// Starts the session and the "etw-net" processing thread. `NeedsAdmin` when not elevated.
     pub fn start() -> Result<NetEtw, StartError> {
-        let name = crate::util::wide(SESSION_NAME);
+        let shared = Arc::new(Shared { totals: Mutex::new(HashMap::with_capacity(64)) });
+        let session = Session::open(SESSION_NAME, "etw-net", &KERNEL_NETWORK, KEYWORDS, Arc::clone(&shared), on_event)?;
+        Ok(NetEtw { shared, _session: session, prev: HashMap::new() })
+    }
+
+    /// Per-pid rates since the previous call (`elapsed_secs` apart) plus totals since start,
+    /// busiest first (down + up); pids that never moved a byte are left out.
+    pub fn take(&mut self, elapsed_secs: f64) -> Vec<AppBytes> {
+        let g = lock(&self.shared.totals);
+        build_rows(g.iter().map(|(&p, &(r, s))| (p, r, s)), &mut self.prev, elapsed_secs)
+    }
+}
+
+/// A real-time trace session with one provider and its processing thread. Dropping it stops
+/// the session (which ends ProcessTrace) and waits briefly for the thread.
+pub(super) struct Session {
+    name: Vec<u16>,
+    /// Session handle for `ControlTraceW`.
+    session: CONTROLTRACE_HANDLE,
+    thread: Option<JoinHandle<()>>,
+}
+
+// SAFETY: the session handle is a plain integer id.
+unsafe impl Send for Session {}
+
+impl Session {
+    /// Starts session `name`, enables `provider`, and runs ProcessTrace on thread `thread`
+    /// with `cb`; the callback's `UserContext` is `Arc::as_ptr(&shared)`.
+    pub(super) fn open<T: Send + Sync + 'static>(
+        name: &str,
+        thread: &str,
+        provider: &GUID,
+        keywords: u64,
+        shared: Arc<T>,
+        cb: unsafe extern "system" fn(*mut EVENT_RECORD),
+    ) -> Result<Session, StartError> {
+        let name = crate::util::wide(name);
         let session = start_session(&name)?;
-        if let Err(e) = enable_provider(session) {
+        if let Err(e) = enable_provider(session, provider, keywords) {
             stop_session(session, &name);
             return Err(e);
         }
-        let shared = Arc::new(Shared { totals: Mutex::new(HashMap::with_capacity(64)) });
         let (tx, rx) = mpsc::channel::<Result<(), u32>>();
-        let ctx = Arc::clone(&shared);
         let tname = name.clone();
-        let spawned = std::thread::Builder::new().name("etw-net".into()).spawn(move || process(tname, ctx, tx));
+        let spawned = std::thread::Builder::new().name(thread.into()).spawn(move || process(tname, shared, cb, tx));
         let thread = match spawned {
             Ok(t) => t,
             Err(_) => {
@@ -136,7 +165,7 @@ impl NetEtw {
             }
         };
         match rx.recv_timeout(OPEN_WAIT) {
-            Ok(Ok(())) => Ok(NetEtw { shared, session, thread: Some(thread), prev: HashMap::new() }),
+            Ok(Ok(())) => Ok(Session { name, session, thread: Some(thread) }),
             other => {
                 // Stopping the session also ends a ProcessTrace that has already begun.
                 stop_session(session, &name);
@@ -148,19 +177,11 @@ impl NetEtw {
             }
         }
     }
-
-    /// Per-pid rates since the previous call (`elapsed_secs` apart) plus totals since start,
-    /// busiest first (down + up); pids that never moved a byte are left out.
-    pub fn take(&mut self, elapsed_secs: f64) -> Vec<AppBytes> {
-        let g = lock(&self.shared.totals);
-        build_rows(g.iter().map(|(&p, &(r, s))| (p, r, s)), &mut self.prev, elapsed_secs)
-    }
 }
 
-impl Drop for NetEtw {
+impl Drop for Session {
     fn drop(&mut self) {
-        let name = crate::util::wide(SESSION_NAME);
-        stop_session(self.session, &name);
+        stop_session(self.session, &self.name);
         if let Some(t) = self.thread.take() {
             // ProcessTrace returns once the session is gone; if it somehow does not, leave
             // the thread detached rather than hanging the sensor thread (it owns an `Arc` of
@@ -239,15 +260,15 @@ fn start_session(name: &[u16]) -> Result<CONTROLTRACE_HANDLE, StartError> {
     Err(StartError::Failed(ERROR_ALREADY_EXISTS))
 }
 
-fn enable_provider(session: CONTROLTRACE_HANDLE) -> Result<(), StartError> {
+fn enable_provider(session: CONTROLTRACE_HANDLE, provider: &GUID, keywords: u64) -> Result<(), StartError> {
     // SAFETY: valid session handle and GUID pointer; no enable parameters.
     let r = unsafe {
         EnableTraceEx2(
             session,
-            &KERNEL_NETWORK,
+            provider,
             EVENT_CONTROL_CODE_ENABLE_PROVIDER,
             TRACE_LEVEL_INFORMATION as u8,
-            KEYWORDS,
+            keywords,
             0,
             0,
             std::ptr::null(),
@@ -260,14 +281,14 @@ fn enable_provider(session: CONTROLTRACE_HANDLE) -> Result<(), StartError> {
     }
 }
 
-/// Body of the "etw-net" thread: OpenTrace, report, then block in ProcessTrace until the
+/// Body of a session's thread: OpenTrace, report, then block in ProcessTrace until the
 /// session is stopped.
-fn process(mut name: Vec<u16>, shared: Arc<Shared>, tx: mpsc::Sender<Result<(), u32>>) {
+fn process<T>(mut name: Vec<u16>, shared: Arc<T>, cb: unsafe extern "system" fn(*mut EVENT_RECORD), tx: mpsc::Sender<Result<(), u32>>) {
     // SAFETY: all-zero is a valid EVENT_TRACE_LOGFILEW (null pointers, no callbacks).
     let mut lf: EVENT_TRACE_LOGFILEW = unsafe { std::mem::zeroed() };
     lf.LoggerName = name.as_mut_ptr();
     lf.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
-    lf.Anonymous2.EventRecordCallback = Some(on_event);
+    lf.Anonymous2.EventRecordCallback = Some(cb);
     // `shared` outlives ProcessTrace: this function holds the Arc until it returns.
     lf.Context = Arc::as_ptr(&shared) as *mut c_void;
     // SAFETY: `lf` and the name it points to stay alive for the whole trace.
@@ -286,7 +307,10 @@ fn process(mut name: Vec<u16>, shared: Arc<Shared>, tx: mpsc::Sender<Result<(), 
 }
 
 fn is_kernel_network(g: &GUID) -> bool {
-    let k = &KERNEL_NETWORK;
+    same_guid(g, &KERNEL_NETWORK)
+}
+
+pub(super) fn same_guid(g: &GUID, k: &GUID) -> bool {
     g.data1 == k.data1 && g.data2 == k.data2 && g.data3 == k.data3 && g.data4 == k.data4
 }
 

@@ -65,6 +65,8 @@ pub(super) enum Card {
     Volumes,
     /// One volume's space and live activity (a volume page).
     VolFacts,
+    /// Busiest apps on one drive letter (ETW, admin); all disks with an unlock button otherwise.
+    VolApps,
     /// What fills the drive: biggest folders, on demand.
     Space,
     Signal,
@@ -495,7 +497,7 @@ impl Monitor {
             }
             Dev::Disk(_) | Dev::Vol(_) => {
                 let mut v = if matches!(d, Dev::Vol(_)) {
-                    vec![Card::VolFacts, Card::Apps(2), Card::Space, Card::Health, Card::DriveFacts]
+                    vec![Card::VolFacts, Card::VolApps, Card::Space, Card::Health, Card::DriveFacts]
                 } else {
                     vec![Card::Health, Card::DriveFacts, Card::Apps(2), Card::Volumes, Card::Space]
                 };
@@ -543,6 +545,7 @@ impl Monitor {
             Card::DriveFacts => kv_rows(self.drive_facts().len(), w),
             Card::Volumes => self.dev_vols().len().max(1) as i32 * s(28),
             Card::VolFacts => s(36) + kv_rows(self.vol_facts().len(), w),
+            Card::VolApps => APP_ROWS as i32 * s(30) + if self.live().vol_apps_state == AppNet::NeedsAdmin { s(44) } else { 0 },
             Card::Space => s(34) + SPACE_ROWS as i32 * s(30),
             Card::Signal => s(72),
             Card::Link => kv_rows(self.link_facts().len(), w),
@@ -746,6 +749,16 @@ impl Monitor {
                     }
                 }
             }
+            Card::VolApps => {
+                for (i, row) in self.vol_app_rows().iter().enumerate() {
+                    let t = r.t + s(46) + i as i32 * s(30);
+                    self.hits.push((Rect { l: r.l + s(8), t, r: r.r - s(8), b: t + s(30) }, Hit::Proc(row.0)));
+                }
+                if self.live().vol_apps_state == AppNet::NeedsAdmin {
+                    let b = Rect { l: r.l + s(16), t: r.b - s(16) - s(32), r: r.l + s(16) + s(200), b: r.b - s(16) };
+                    self.hits.push((b, Hit::RunAdmin(2)));
+                }
+            }
             Card::AppTraffic => {
                 if self.live().app_net_state == AppNet::NeedsAdmin {
                     let b = Rect { l: r.l + s(16), t: r.b - s(16) - s(32), r: r.l + s(16) + s(200), b: r.b - s(16) };
@@ -797,6 +810,30 @@ impl Monitor {
                     _ => fmt::rate(val),
                 };
                 (pid, name, t, (val / max) as f32)
+            })
+            .collect()
+    }
+
+    /// Apps reading or writing the open drive letter (ETW), grouped by app like `app_rows`;
+    /// all-disk totals while the per-drive counter is not running.
+    fn vol_app_rows(&self) -> Vec<(u32, String, String, f32)> {
+        let (Some(Dev::Vol(c)), AppNet::On) = (self.view, self.live().vol_apps_state) else { return self.app_rows(2) };
+        let mut by: HashMap<String, (u32, f64, u32)> = HashMap::new();
+        for a in self.live().vol_apps.iter().filter(|a| a.letter == c) {
+            let key = self.det.procs.iter().find(|p| p.pid == a.pid).map_or_else(|| if a.pid == 4 { "system".to_string() } else { format!("pid {}", a.pid) }, |p| p.name.to_lowercase());
+            let e = by.entry(key).or_insert((a.pid, 0.0, 0));
+            e.1 += a.read_bps + a.write_bps;
+            e.2 += 1;
+        }
+        let mut v: Vec<(String, (u32, f64, u32))> = by.into_iter().filter(|(_, x)| x.1 > 0.0).collect();
+        v.sort_by(|a, b| b.1 .1.total_cmp(&a.1 .1));
+        v.truncate(APP_ROWS);
+        let max = v.first().map_or(1.0, |x| x.1 .1).max(1.0);
+        v.into_iter()
+            .map(|(key, (pid, val, n))| {
+                let name = if self.det.procs.iter().any(|p| p.pid == pid) { self.names.get(&key).cloned().unwrap_or_else(|| appname::bare(&key).to_string()) } else { self.proc_title(pid) };
+                let name = if n > 1 { format!("{name} ({n})") } else { name };
+                (pid, name, fmt::rate(val), (val / max) as f32)
             })
             .collect()
     }
@@ -1436,7 +1473,7 @@ impl Monitor {
             return (Tone::Warn, format!("Almost full: {} left.", fmt::bytes(v.free)), "Scan below to see what fills it.".into());
         }
         if act >= 90.0 {
-            let top = self.app_rows(2).into_iter().next().map_or(String::new(), |r| format!(" {} is the busiest app at {}.", r.1, r.2));
+            let top = self.vol_app_rows().into_iter().next().map_or(String::new(), |r| format!(" {} is the busiest app at {}.", r.1, r.2));
             return (Tone::Warn, format!("Busy: {:.0}% of the time.", act), format!("{on}{top}"));
         }
         let health = match h {
@@ -1835,6 +1872,7 @@ impl Draw<'_> {
                 self.facts(cv, r, y, &m.power_facts());
             }
             Card::Apps(k) => self.apps_card(cv, r, k),
+            Card::VolApps => self.vol_apps_card(cv, r),
             Card::Clock => {
                 let y = self.card_head(cv, r, "Clock", "average and fastest core");
                 let a = m.dp.get("mhz");
@@ -2004,6 +2042,29 @@ impl Draw<'_> {
         let rows = self.m.app_rows(k);
         let c = [self.acc(Metric::Cpu), self.acc(Metric::Ram), self.acc(Metric::DiskRead), self.acc(Metric::Gpu)][k as usize % 4];
         self.bar_rows(cv, r, y, rows.iter().map(|x| (x.0, x.1.clone(), x.2.clone(), x.3, c)).collect());
+    }
+
+    fn vol_apps_card(&self, cv: &mut Canvas, r: Rect) {
+        let m = self.m;
+        let st = m.live().vol_apps_state;
+        let (title, sub) = match (st, m.view) {
+            (AppNet::On, Some(Dev::Vol(c))) => (format!("Busiest apps on {}:", c as char), "click for its menu"),
+            (AppNet::NeedsAdmin, _) => ("Busiest apps, all disks".to_string(), "per drive needs admin"),
+            (AppNet::Failed, _) => ("Busiest apps, all disks".to_string(), "per-drive counter unavailable"),
+            _ => ("Busiest apps, all disks".to_string(), "starting per-drive counter\u{2026}"),
+        };
+        let y = self.card_head(cv, r, &title, sub);
+        let rows = m.vol_app_rows();
+        let c = self.acc(Metric::DiskRead);
+        if rows.is_empty() && st == AppNet::On {
+            let l = r.l + self.s(16);
+            self.note_line(cv, "Nothing is reading or writing this drive right now", l, y + self.s(14), r.r - self.s(16));
+        } else {
+            self.bar_rows(cv, r, y, rows.into_iter().map(|x| (x.0, x.1, x.2, x.3, c)).collect());
+        }
+        if let Some(b) = self.hit_rect(Hit::RunAdmin(2)) {
+            self.admin_button(cv, b, Hit::RunAdmin(2));
+        }
     }
 
     /// Rows of name, bar, value; hover highlights (hit = Proc(pid)).

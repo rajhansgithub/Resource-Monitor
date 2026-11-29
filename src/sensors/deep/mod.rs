@@ -11,6 +11,7 @@ pub mod cpu;
 pub mod disk;
 pub mod display;
 pub mod etw;
+pub mod etw_disk;
 pub mod gpu;
 pub mod live;
 pub mod logi;
@@ -158,6 +159,10 @@ pub struct DeepLive {
     /// Bytes per app (ETW, admin only), busiest first.
     pub app_net: Vec<etw::AppBytes>,
     pub app_net_state: AppNet,
+    // ---- drive pages
+    /// Disk bytes per app and drive letter (ETW, admin only), busiest first.
+    pub vol_apps: Vec<etw_disk::VolApp>,
+    pub vol_apps_state: AppNet,
     // ---- battery
     pub batteries: Vec<battery::Battery>,
     // ---- Bluetooth (read while the Monitor page is on screen and the module is on)

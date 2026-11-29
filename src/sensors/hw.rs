@@ -567,6 +567,53 @@ fn drives() -> Vec<Drive> {
     out
 }
 
+/// One stretch of a drive letter on a physical drive: bytes `start..start + len` of
+/// PhysicalDrive `disk` belong to `letter` (b'C').
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extent {
+    pub letter: u8,
+    pub disk: u32,
+    pub start: u64,
+    pub len: u64,
+}
+
+/// Where every fixed or removable drive letter lives on its physical drive(s). No admin.
+pub fn vol_extents() -> Vec<Extent> {
+    let mut out = Vec::new();
+    // SAFETY: plain query.
+    let mask = unsafe { GetLogicalDrives() };
+    for i in 0..26u8 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let letter = b'A' + i;
+        let root = wide(&format!("{}:\\", letter as char));
+        // SAFETY: NUL-terminated root path. Only fixed and removable drives (2, 3).
+        if !matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3) {
+            continue;
+        }
+        if let Some(d) = open(&format!(r"\\.\{}:", letter as char)) {
+            let mut e = [0u8; 8 + 24 * 16];
+            if let Some(n) = ioctl(&d, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &[], &mut e) {
+                out.extend(parse_extents(&e[..n.min(e.len())], letter));
+            }
+        }
+    }
+    out
+}
+
+/// VOLUME_DISK_EXTENTS: count (u32, padded to 8), then 24-byte DISK_EXTENTs of
+/// disk number (u32, padded), starting offset (i64) and length (i64).
+pub fn parse_extents(b: &[u8], letter: u8) -> Vec<Extent> {
+    let i64_at = |o: usize| b.get(o..o + 8).map_or(0, |x| i64::from_le_bytes(x.try_into().unwrap_or([0; 8])).max(0) as u64);
+    let n = u32_at(b, 0) as usize;
+    (0..n)
+        .map(|k| 8 + k * 24)
+        .take_while(|o| o + 24 <= b.len())
+        .map(|o| Extent { letter, disk: u32_at(b, o), start: i64_at(o + 8), len: i64_at(o + 16) })
+        .collect()
+}
+
 fn vols() -> Vec<Vol> {
     let mut out = Vec::new();
     // SAFETY: plain query.
@@ -636,6 +683,23 @@ fn vols() -> Vec<Vol> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extents_parse() {
+        let mut b = vec![0u8; 8 + 48];
+        b[0] = 2;
+        b[8] = 1;
+        b[16..24].copy_from_slice(&1_048_576i64.to_le_bytes());
+        b[24..32].copy_from_slice(&500i64.to_le_bytes());
+        b[32] = 3;
+        b[40..48].copy_from_slice(&7i64.to_le_bytes());
+        b[48..56].copy_from_slice(&9i64.to_le_bytes());
+        let e = parse_extents(&b, b'D');
+        assert_eq!(e, vec![Extent { letter: b'D', disk: 1, start: 1_048_576, len: 500 }, Extent { letter: b'D', disk: 3, start: 7, len: 9 }]);
+        // Count larger than the bytes returned: only whole extents.
+        assert_eq!(parse_extents(&b[..40], b'D').len(), 1);
+        assert!(parse_extents(&[], b'D').is_empty());
+    }
 
     /// Build one SMBIOS structure: formatted bytes after the 4-byte header, then strings.
     fn st(ty: u8, body: &[u8], strs: &[&str]) -> Vec<u8> {
