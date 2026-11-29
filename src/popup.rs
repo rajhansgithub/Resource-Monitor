@@ -257,6 +257,8 @@ pub enum PopupHit {
     Monitor,
     /// A chart (hover tooltip only; clicks fall through to the card below).
     Chart,
+    /// Tiles as ring gauges (false) or lit part icons (true).
+    TileStyle(bool),
 }
 
 const RANGES: [(&str, usize); 3] = [("1m", 60), ("5m", 300), ("1h", 3600)];
@@ -312,7 +314,9 @@ fn size(a: &App) -> (i32, i32) {
 
 pub fn reposition(a: &mut App) {
     let (w, h) = size(a);
-    let Some((anchor, tb, _)) = a.anchor() else { return };
+    let Some((anchor, tb, _)) = a.anchor() else {
+        return;
+    };
     let g = sc(a, 10.0);
     // Taskbar side: a fixed 5 px at every DPI (the 100% look), so the popup
     // sits close to the strip it opened from.
@@ -433,7 +437,9 @@ fn reduce(h: &VecDeque<f32>, n: usize, cols: usize, peak: bool) -> Vec<f32> {
             let hi = ((k + 1) * n / m).max(lo + 1);
             let (mut sum, mut cnt, mut mx) = (0.0f32, 0u32, f32::MIN);
             for w in lo..hi {
-                let Some(i) = (len + w).checked_sub(n) else { continue };
+                let Some(i) = (len + w).checked_sub(n) else {
+                    continue;
+                };
                 let v = h[i];
                 sum += v;
                 cnt += 1;
@@ -639,6 +645,16 @@ pub(crate) fn dial(c: &mut Canvas, cx: f32, cy: f32, r: f32, thick: f32, frac: f
 }
 
 /// Network rate on a log scale, 1 KB/s (empty) to 1 GB/s (full).
+/// "28.4 / 63.6 GB": the unit once when both sides share it, so it fits a
+/// narrow gauge card.
+fn used_of(used: u64, total: u64) -> String {
+    let (u, t) = (fmt::bytes(used), fmt::bytes(total));
+    match (u.rsplit_once(' '), t.rsplit_once(' ')) {
+        (Some((un, uu)), Some((_, tu))) if uu == tu => format!("{un} / {t}"),
+        _ => format!("{u} / {t}"),
+    }
+}
+
 pub(crate) fn log_frac(bytes_per_s: f64) -> f32 {
     ((bytes_per_s.max(1024.0) / 1024.0).log10() / 6.0).clamp(0.0, 1.0) as f32
 }
@@ -728,6 +744,37 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         x = r.l - sc(6.0);
     }
     {
+        // Gauges | Icons: a ring and a chip, one segment each.
+        let segw = chip_h + sc(4.0);
+        let r = Rect { l: x - segw * 2 - sc(4.0), t: y, r: x, b: y + chip_h };
+        if r.l >= min_x {
+            c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+            for (i, on) in [false, true].into_iter().enumerate() {
+                let seg = Rect { l: r.l + sc(2.0) + i as i32 * segw, t: y + sc(2.0), r: r.l + sc(2.0) + (i as i32 + 1) * segw, b: y + chip_h - sc(2.0) };
+                let sel = a.s.tile_icons == on;
+                if sel {
+                    c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                }
+                let col = if sel || e.hot(seg) { pal.fg } else { pal.dim };
+                let (cx, cy) = ((seg.l + seg.r) as f32 / 2.0, (seg.t + seg.b) as f32 / 2.0);
+                if on {
+                    let h = 4.5 * scale;
+                    c.stroke_round(Rect { l: (cx - h) as i32, t: (cy - h) as i32, r: (cx + h) as i32, b: (cy + h) as i32 }, 1.5 * scale, col);
+                    let q = 1.6 * scale;
+                    for (dx, dy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0)] {
+                        let (qx, qy) = (cx + dx * 1.6 * scale, cy + dy * 1.6 * scale);
+                        c.fill_rect(Rect { l: (qx - q / 2.0) as i32, t: (qy - q / 2.0) as i32, r: (qx + q / 2.0).ceil() as i32, b: (qy + q / 2.0).ceil() as i32 }, col);
+                    }
+                } else {
+                    c.stroke_arc(cx, cy, 4.6 * scale, 1.6 * scale, 0.0, std::f32::consts::TAU, col.with_a(90));
+                    c.stroke_arc(cx, cy, 4.6 * scale, 1.6 * scale, -std::f32::consts::FRAC_PI_2, 0.6, col);
+                }
+                out.hits.push((seg, PopupHit::TileStyle(on)));
+            }
+            x = r.l - sc(6.0);
+        }
+    }
+    {
         // Uptime chip: clock icon + "2d 3h".
         let t = fmt::duration(s.uptime_secs);
         let (tw, th) = c.measure(f.small, &t);
@@ -779,7 +826,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         Gauge {
             label: "MEMORY",
             pct: s.ram_pct,
-            sub: format!("{} / {}", fmt::bytes(s.ram_used), fmt::bytes(s.ram_total)),
+            sub: used_of(s.ram_used, s.ram_total),
             sub_col: pal.dim,
             m: Metric::Ram,
             hit: PopupHit::TaskMgr,
@@ -805,6 +852,10 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             hit: PopupHit::ResMon,
         });
     }
+    let icons = a.s.tile_icons;
+    let pk = crate::liticon::resolve([a.s.icon_mem, a.s.icon_gpu, a.s.icon_disk, a.s.icon_eth, a.s.icon_wifi, a.s.icon_net], crate::liticon::detect(a.detail(), s));
+    let an = crate::liticon::Anim::default();
+    let live = crate::liticon::Live { warn: a.s.warn_pct, crit: a.s.crit_pct, ..Default::default() };
     let n = gauges.len() as i32;
     let gw = (right - pad - gap * (n - 1)) / n;
     let gh = sc(RINGS);
@@ -816,13 +867,27 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let acc = accent(g.m, a.dark);
         let col = a.heat(acc, g.pct);
         let (cx, cy) = ((x + gw / 2) as f32, (y + sc(44.0)) as f32);
-        let rr = 34.0 * scale;
-        let th = 6.5 * scale;
-        c.ring(cx, cy, rr, th, 1.0, pal.track);
-        c.ring(cx, cy, rr, th, g.pct / 100.0, col);
         let v = format!("{:.0}%", g.pct);
         let (_, vh) = c.measure(f.mid, &v);
-        c.numeral_center(f.mid, &v, cx as i32, cy as i32 - vh / 2, a.heat_text(pal.fg, g.pct));
+        if icons {
+            // The part's drawing, the number under it (never on it).
+            let glyph = match g.m {
+                Metric::Cpu => crate::liticon::Glyph::Cpu,
+                Metric::Ram => pk.mem,
+                Metric::Gpu => pk.gpu,
+                _ => pk.disk,
+            };
+            let size = (54.0 * scale).min((gw - sc(16.0)) as f32);
+            let lv = crate::liticon::Live { v: g.pct, cores: &a.detail().core_pct, ..live };
+            crate::liticon::draw(c, glyph, cx - size / 2.0, (y + sc(6.0)) as f32, size, &lv, &an, &tk);
+            c.numeral_center(f.mid, &v, cx as i32, y + sc(68.0) - vh / 2, a.heat_text(pal.fg, g.pct));
+        } else {
+            let rr = 34.0 * scale;
+            let th = 6.5 * scale;
+            c.ring(cx, cy, rr, th, 1.0, pal.track);
+            c.ring(cx, cy, rr, th, g.pct / 100.0, col);
+            c.numeral_center(f.mid, &v, cx as i32, cy as i32 - vh / 2, a.heat_text(pal.fg, g.pct));
+        }
         c.text_center(f.caps, g.label, cx as i32, y + sc(85.0), pal.dim);
         let sub = c.ellipsize(f.small, &g.sub, gw - sc(16.0));
         c.text_center(f.small, &sub, cx as i32, y + sc(99.0), g.sub_col);
@@ -845,7 +910,12 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     out.hits.push((r, PopupHit::NetSettings));
     let down_c = accent(Metric::Down, a.dark);
     let up_c = accent(Metric::Up, a.dark);
-    {
+    if icons {
+        let (cx, cy) = ((pad + sc(10.0)) as f32 + dial_d as f32 / 2.0, (y + nh / 2) as f32);
+        let size = (nh - sc(12.0)) as f32;
+        let lv = crate::liticon::Live { down: log_frac(s.net_down), up: log_frac(s.net_up), ..live };
+        crate::liticon::draw(c, pk.net, cx - size / 2.0, cy - size / 2.0, size, &lv, &an, &tk);
+    } else {
         let (cx, cy) = ((pad + sc(10.0)) as f32 + dial_d as f32 / 2.0, (y + nh / 2) as f32);
         dial(c, cx, cy, 32.0 * scale, 5.5 * scale, log_frac(s.net_down), down_c, pal.track);
         dial(c, cx, cy, 25.5 * scale, 4.0 * scale, log_frac(s.net_up), up_c, pal.track);
@@ -891,11 +961,18 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let (cx, cy) = ((pad + sc(10.0)) as f32 + dial_d as f32 / 2.0, (y + nh / 2) as f32);
         let act = s.disk_active.unwrap_or(0.0);
         let act_c = a.heat(accent(Metric::DiskActive, a.dark), act);
-        dial(c, cx, cy, 30.0 * scale, 6.0 * scale, act / 100.0, act_c, pal.track);
         let v = s.disk_active.map_or("\u{2013}".to_string(), |v| format!("{:.0}%", v));
         let (_, vh) = c.measure(f.bold, &v);
-        c.text_center(f.bold, &v, cx as i32, cy as i32 - vh / 2 - sc(2.0), a.heat_text(pal.fg, act));
-        c.text_center(f.caps, "DISK", cx as i32, cy as i32 + sc(20.0), pal.dim);
+        if icons {
+            let size = 52.0 * scale;
+            let lv = crate::liticon::Live { v: act, ..live };
+            crate::liticon::draw(c, pk.disk, cx - size / 2.0, cy - sc(38.0) as f32, size, &lv, &an, &tk);
+            c.text_center(f.bold, &v, cx as i32, cy as i32 + sc(20.0) - vh / 2, a.heat_text(pal.fg, act));
+        } else {
+            dial(c, cx, cy, 30.0 * scale, 6.0 * scale, act / 100.0, act_c, pal.track);
+            c.text_center(f.bold, &v, cx as i32, cy as i32 - vh / 2 - sc(2.0), a.heat_text(pal.fg, act));
+            c.text_center(f.caps, "DISK", cx as i32, cy as i32 + sc(20.0), pal.dim);
+        }
     }
     let vy = y + nh / 2 - sc(19.0);
     value_row(c, f, vals_x, vy, vals_w, "R", &fmt::rate(s.disk_read), true, ink(rd_c), pal.dim, scale);
@@ -1176,7 +1253,9 @@ fn on_mouse_leave(hwnd: HWND) {
 }
 
 fn on_set_cursor(hwnd: HWND) -> bool {
-    let Some(a) = crate::app::app() else { return false };
+    let Some(a) = crate::app::app() else {
+        return false;
+    };
     let mut pt = POINT { x: 0, y: 0 };
     unsafe {
         GetCursorPos(&mut pt);
@@ -1201,6 +1280,14 @@ fn on_click(hwnd: HWND, l: LPARAM) {
             a.popup_top = i;
             unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
         }
+        Some(PopupHit::TileStyle(on)) => {
+            if a.m.s.tile_icons != on {
+                a.m.s.tile_icons = on;
+                a.save_settings();
+                crate::settings_ui::tiles_changed(on);
+            }
+            unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+        }
         // CPU, memory, GPU, disk and network open the detailed Monitor page.
         Some(PopupHit::TaskMgr | PopupHit::ResMon | PopupHit::NetSettings | PopupHit::Monitor) => {
             hide(a);
@@ -1211,6 +1298,15 @@ fn on_click(hwnd: HWND, l: LPARAM) {
             crate::report::open(a);
         }
         _ => hide(a),
+    }
+}
+
+/// Repaint the panel if it is open (an icon setting changed elsewhere).
+pub fn refresh() {
+    if let Some(a) = crate::app::app() {
+        if a.popup_open() {
+            unsafe { InvalidateRect(a.popup, std::ptr::null(), 0) };
+        }
     }
 }
 
