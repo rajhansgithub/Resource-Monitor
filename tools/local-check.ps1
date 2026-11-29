@@ -108,7 +108,17 @@ if (-not $NoTest) {
     finally { $env:LOCALAPPDATA = $realLocal; $env:APPDATA = $realRoam }
   }
 }
-Step 'cargo build --release' { Native { cargo build --release } 'cargo build' }
+Step 'cargo build --release' {
+  # Like CI: the Bluetooth helper first, its SHA-256 baked into the app (when this ref has one).
+  $helper = Join-Path $repo 'target\release\mod_bluetooth.exe'
+  if (Select-String -Path Cargo.toml -Pattern 'name = "mod_bluetooth"' -Quiet) {
+    Native { cargo build --release --bin mod_bluetooth } 'cargo build mod_bluetooth'
+    $env:RESMON_MOD_BT_SHA256 = (Get-FileHash $helper -Algorithm SHA256).Hash.ToLower()
+    try { Native { cargo build --release --bin ResourceMonitor } 'cargo build' } finally { Remove-Item Env:RESMON_MOD_BT_SHA256 }
+  } else {
+    Native { cargo build --release } 'cargo build'
+  }
+}
 Write-Host ("exe  {0} ({1:N0} KB)" -f $exe, ((Get-Item $exe).Length / 1KB))
 $portable = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains('ResourceMonitor.Main.Portable')
 if (-not $portable) { Write-Host 'this ref has no portable mode: GUI steps use the sandbox fallback' -ForegroundColor Yellow }
@@ -255,6 +265,12 @@ if ($portable) {
       Write-Host 'the open portable copy keeps running; restart it to get this build' -ForegroundColor Yellow
     }
     Copy-Item $exe $script:pexe -Force
+    $helper = Join-Path $repo 'target\release\mod_bluetooth.exe'
+    if (Test-Path $helper) {
+      $md = Join-Path $PortableDir 'modules\bluetooth'
+      New-Item -ItemType Directory -Force $md | Out-Null
+      try { Copy-Item $helper $md -Force } catch { Write-Host "helper in use, not replaced: $_" -ForegroundColor Yellow }
+    }
     Set-Content (Join-Path $PortableDir 'build.txt') "v$ver  $head  built $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
   }
   Write-Host "portable $pexe"
