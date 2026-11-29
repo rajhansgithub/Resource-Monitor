@@ -75,7 +75,7 @@ if (-not $NoTest -and -not $NoBuild) {
 if ($NoBuild) {
   # Publish what the last run built; it must be this commit's build.
   $exeVer = (Get-Item "$rel\ResourceMonitor.exe").VersionInfo.ProductVersion
-  if (-not $exeVer -or -not $exeVer.StartsWith($ver)) { throw "built exe is $exeVer, not $ver: rebuild without -NoBuild" }
+  if (-not $exeVer -or -not $exeVer.StartsWith($ver)) { throw "built exe is $exeVer, not ${ver}: rebuild without -NoBuild" }
 } else {
 Step 'build (helper first, its hash baked into the app)' {
   Native { cargo build --release --bin mod_bluetooth } 'build mod_bluetooth'
