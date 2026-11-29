@@ -59,6 +59,11 @@ const SWID: u8 = 0x0E;
 const REPLY_MS: u64 = 160;
 /// A receiver slot that gave no answer is asked again only after this long.
 const SLOT_RETRY: Duration = Duration::from_secs(120);
+/// A device that answered within this long is asked on every read (a cable plugged in, a
+/// moment asleep), and its last level is kept meanwhile instead of vanishing.
+const KEEP: Duration = Duration::from_secs(180);
+/// USB device index of a device on a cable (not through a receiver slot).
+const WIRED: u8 = 0xFF;
 
 // HID++ 2.0 feature ids.
 const F_ROOT: u16 = 0x0000;
@@ -82,6 +87,8 @@ pub struct Logi {
     known: HashMap<String, Known>,
     /// Receiver slots that did not answer, and when.
     quiet: HashMap<String, Instant>,
+    /// The last answer of each device, and when.
+    last: HashMap<String, (LogiDev, Instant)>,
 }
 
 impl Logi {
@@ -89,10 +96,12 @@ impl Logi {
     pub fn read(&mut self) -> Vec<LogiDev> {
         let mut out = Vec::new();
         for ch in channels() {
-            let slots: Vec<u8> = if ch.receiver { (1..=6).collect() } else { vec![0xFF] };
+            // USB: receiver slots 1..=6, and 0xFF for a device on its own cable.
+            let slots: Vec<u8> = if ch.receiver { (1..=6).chain([WIRED]).collect() } else { vec![WIRED] };
             for idx in slots {
                 let key = format!("{}#{idx}", ch.group);
-                if ch.receiver {
+                let recent = self.last.get(&key).is_some_and(|x| x.1.elapsed() < KEEP);
+                if ch.receiver && !recent {
                     if let Some(t) = self.quiet.get(&key) {
                         if t.elapsed() < SLOT_RETRY {
                             continue;
@@ -102,15 +111,24 @@ impl Logi {
                 match self.read_one(&ch, idx, &key) {
                     Some(d) => {
                         self.quiet.remove(&key);
+                        self.last.insert(key, (d.clone(), Instant::now()));
                         out.push(d);
                     }
                     None => {
                         self.known.remove(&key);
-                        if ch.receiver {
+                        if ch.receiver && !recent {
                             self.quiet.insert(key, Instant::now());
                         }
                     }
                 }
+            }
+        }
+        // A device that just stopped answering (cable plugged in, receiver re-linking, a short
+        // sleep) keeps its last level for a while, unless it answers elsewhere already.
+        self.last.retain(|_, x| x.1.elapsed() < KEEP);
+        for (key, (d, _)) in &self.last {
+            if !out.iter().any(|o| o.key == *key || o.name == d.name) {
+                out.push(d.clone());
             }
         }
         out
