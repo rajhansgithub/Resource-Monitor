@@ -1097,6 +1097,39 @@ fn addr_from_instance(id: &str) -> Option<u64> {
 // ---------------------------------------------------------------------------------------------
 
 /// Writes [`debug_report`] to `%LOCALAPPDATA%\ResourceMonitor\bluetooth-debug.txt`.
+/// `--bt-watch`: runs the page's own reader (cache, Logitech hold, Sony channel, AirPods
+/// module) for 40 s and writes what the page would show every 5 s to bluetooth-watch.txt.
+pub fn write_watch() -> Option<std::path::PathBuf> {
+    use std::fmt::Write;
+    let mut r = BtReader::default();
+    let mut o = String::new();
+    let t = std::time::Instant::now();
+    let first = r.latest();
+    let _ = writeln!(o, "at start (saved list): {} device(s)", first.len());
+    for d in first.iter() {
+        let _ = writeln!(o, "    {}", watch_line(d));
+    }
+    while t.elapsed() < std::time::Duration::from_secs(40) {
+        r.request();
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        let list = r.latest();
+        let _ = writeln!(o, "after {} s:", t.elapsed().as_secs());
+        for d in list.iter() {
+            let _ = writeln!(o, "    {}", watch_line(d));
+        }
+    }
+    let path = crate::util::data_dir().join("bluetooth-watch.txt");
+    std::fs::write(&path, o.replace('\n', "\r\n")).ok()?;
+    Some(path)
+}
+
+fn watch_line(d: &BtDevice) -> String {
+    format!(
+        "{} | connected {} | battery {:?} | left {:?} | right {:?} | case {:?} | charging {:?} | receiver {}",
+        d.name, d.connected, d.battery, d.left, d.right, d.case, d.charging, d.receiver
+    )
+}
+
 pub fn write_debug_report() -> Option<std::path::PathBuf> {
     let path = crate::util::data_dir().join("bluetooth-debug.txt");
     std::fs::write(&path, debug_report().replace('\n', "\r\n")).ok()?;
@@ -1809,6 +1842,30 @@ const SLOW_READ_MS: f32 = 500.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A receiver device's HID container is the receiver's, not the paired entry's: the
+    /// name still puts the level on the paired MX Master 4 (Rajhans's PC).
+    #[test]
+    fn logi_level_lands_by_name() {
+        let mut list = vec![
+            BtDevice { id: "{a93671a9-81a6-56dc-bc44-c4a734def258}".into(), name: "MX Master 3".into(), kind: Kind::Mouse, le: true, ..Default::default() },
+            BtDevice { id: "{dfce2314-8510-5755-bac4-74723b42e6ae}".into(), name: "MX Master 4".into(), kind: Kind::Mouse, le: true, ..Default::default() },
+        ];
+        let l = super::super::logi::LogiDev {
+            key: "k".into(),
+            name: "MX Master 4".into(),
+            kind: Kind::Mouse,
+            battery: Some(80),
+            charging: Some(false),
+            container: Some(0xc945480a_113c_11f1_b8f6_acf23c355028),
+            receiver: true,
+            raw: String::new(),
+        };
+        merge_logi(&mut list, vec![l]);
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[1].battery, list[1].connected, list[1].receiver), (Some(80), true, true));
+        assert_eq!(list[0].battery, None);
+    }
 
     /// The cache brings back every field the page and the fix button use.
     #[test]
