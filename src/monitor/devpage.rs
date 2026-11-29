@@ -2527,6 +2527,9 @@ mod tests {
         assert_eq!(slot_labels(&["ChannelA-DIMM0", "ChannelB-DIMM0"]), ["A", "B"]);
         assert_eq!(slot_labels(&["DIMM 0", "DIMM 1"]), ["0", "1"]);
         assert_eq!(slot_labels(&["DIMM_A1"]), ["A1"]);
+        // Soldered LPDDR: every device locator "DIMM 0", told apart by bank or number (hw::unique_slots).
+        assert_eq!(slot_labels(&["P0 CHANNEL A DIMM 0", "P0 CHANNEL B DIMM 0", "P0 CHANNEL C DIMM 0"]), ["A", "B", "C"]);
+        assert_eq!(slot_labels(&["DIMM 0 #1", "DIMM 0 #2", "DIMM 0 #3"]), ["1", "2", "3"]);
         assert_eq!(size_short("12.0 GB"), ("12 GB".to_string(), "12G".to_string()));
         assert_eq!(size_short("1.00 TB"), ("1 TB".to_string(), "1T".to_string()));
     }
