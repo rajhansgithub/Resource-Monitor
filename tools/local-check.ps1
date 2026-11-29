@@ -14,7 +14,7 @@
   Portable copy: an exe whose name contains "portable" keeps its data in "<name>-data" beside it,
   runs next to the installed app (own single-instance lock), never changes the autostart entry or
   shortcuts and never updates itself. First start copies your settings and history (read only).
-  Default location: <repo parent>\ResourceMonitor-Portable\ResourceMonitor-Portable.exe.
+  Default location: .local\portable\ResourceMonitor-Portable.exe (.local is git-ignored).
 
   Older refs without portable mode: the GUI steps fall back to running the build with
   LOCALAPPDATA/APPDATA pointed at target\sandbox, which needs the installed app closed for a minute
@@ -32,7 +32,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
-if (-not $PortableDir) { $PortableDir = Join-Path (Split-Path -Parent $repo) 'ResourceMonitor-Portable' }
+if (-not $PortableDir) { $PortableDir = Join-Path $repo '.local\portable' }
 $exe = Join-Path $repo 'target\release\ResourceMonitor.exe'
 $realLocal = $env:LOCALAPPDATA
 $realRoam = $env:APPDATA

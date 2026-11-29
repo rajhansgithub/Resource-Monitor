@@ -15,7 +15,8 @@
   The updater downloads ResourceMonitor.exe from the latest release and checks it against the
   SHA-256 digest GitHub computes on upload, so uploading here is enough.
 
-  Builds in a separate checkout (<repo parent>\rm-release) so this working tree is never touched.
+  Builds in a separate checkout (.local\release, git-ignored) so this working tree is never touched.
+  Release notes: .local\notes\vX.Y.Z-notes.md is used automatically when it exists.
   Tests run with LOCALAPPDATA/APPDATA in a sandbox. No app window is opened.
   If the release already exists, its three files are replaced (--clobber).
 #>
@@ -31,7 +32,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-if (-not $BuildDir) { $BuildDir = Join-Path (Split-Path -Parent $repo) 'rm-release' }
+if (-not $BuildDir) { $BuildDir = Join-Path $repo '.local\release' }
 $times = [ordered]@{}
 $total = [Diagnostics.Stopwatch]::StartNew()
 function Step($name, [scriptblock]$body) {
@@ -118,6 +119,7 @@ if ($Publish) {
     if ($exists) {
       Native { gh release upload $Tag @files --clobber --repo rajhansgithub/Windows_Resource_Monitoring_Tool } 'gh release upload'
     } else {
+      if (-not $NotesFile) { $auto = Join-Path $repo ".local\notes\$Tag-notes.md"; if (Test-Path $auto) { $NotesFile = $auto } }
       $notes = if ($NotesFile) { @('--notes-file', (Resolve-Path $NotesFile).Path) } else { @('--generate-notes') }
       Native { gh release create $Tag @files --target $sha --title "Resource Monitor $Tag" @notes --repo rajhansgithub/Windows_Resource_Monitoring_Tool } 'gh release create'
     }
