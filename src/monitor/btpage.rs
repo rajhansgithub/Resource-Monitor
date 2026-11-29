@@ -2,8 +2,8 @@
 //! three layouts the user switches between on the page.
 //!
 //! - List: one row per device, a segmented level bar and the percent. Fits the most.
-//! - Rack: a card per device with a level readout and a meter; earbuds that report each
-//!   bud get a double-width card with left, right and case.
+//! - Rack: a card per device, the device drawn as its own shape and filled with its
+//!   charge (Liquid); earbuds that report each bud show left, case and right.
 //! - Hero: the device in use large on top with rings, the rest as small tiles.
 //!
 //! The levels are what Windows itself shows in Settings (`sensors::deep::bluetooth`), read
@@ -12,6 +12,7 @@
 //! strokes so they need no icon font and scale with the DPI.
 
 use super::*;
+use crate::liquid::{Dev, St};
 use crate::sensors::deep::bluetooth::{BtDevice, Kind};
 
 /// Layout segments on the page's top row (`Hit::BtLayout`).
@@ -20,8 +21,10 @@ pub(super) const BT_LAYOUTS: [&str; 3] = ["List", "Rack", "Hero"];
 const LOW_PCT: u8 = 20;
 /// Rows on the overview card.
 const CARD_ROWS: usize = 4;
-/// Segments in a rack card's meter.
-const VU_SEGS: i32 = 16;
+/// Height of a device card (Rack) and of the small cards under the hero, unscaled.
+const TILE_H: i32 = 190;
+/// Padding on every side of a device card, unscaled: icon, numbers and name all keep it.
+const BOXPAD: i32 = 18;
 
 /// Laid-out pieces of the Bluetooth page: (index into the device list, rect).
 #[derive(Clone, Default)]
@@ -362,7 +365,7 @@ impl Monitor {
                 let spans: i32 = self.bt().iter().map(|d| if per_bud(d) { 2 } else { 1 }).sum();
                 let cols = ((w + gap) / (self.sc(230) + gap)).clamp(1, 6).min(spans.max(1));
                 let colw = (w - gap * (cols - 1)) as f32 / cols as f32;
-                let h = self.sc(150);
+                let h = self.sc(TILE_H);
                 let (mut c, mut t) = (0, y);
                 let mut row: Vec<(usize, i32, i32)> = Vec::new();
                 let flush = |row: &mut Vec<(usize, i32, i32)>, t: i32, lay: &mut BtLayout| {
@@ -404,7 +407,7 @@ impl Monitor {
                 let rest: Vec<usize> = (0..n).filter(|i| Some(*i) != hero).collect();
                 if !rest.is_empty() {
                     let cols = ((w + gap) / (self.sc(160) + gap)).clamp(1, 8).min(rest.len() as i32);
-                    let h = self.sc(150);
+                    let h = self.sc(TILE_H);
                     // Balanced rows (9 in room for 8: 5 + 4), and a short last row spans the page too.
                     let cols = rest.len().div_ceil(rest.len().div_ceil(cols as usize)) as i32;
                     let tw = (w - gap * (cols - 1)) as f32 / cols as f32;
@@ -435,6 +438,52 @@ impl Monitor {
         let rows = self.bt().len().clamp(1, CARD_ROWS) as i32;
         let more = if self.bt().len() > CARD_ROWS { self.sc(22) } else { 0 };
         self.sc(14 + 20 + 12) + rows * self.sc(34) + more + self.sc(12)
+    }
+}
+
+/// The Liquid drawing for a device: earbuds with "pods" in the name are the stem kind.
+fn liq_dev(d: &BtDevice) -> Dev {
+    match d.kind {
+        Kind::Earbuds if d.name.to_ascii_lowercase().contains("pods") => Dev::Pods,
+        Kind::Earbuds => Dev::Earbuds,
+        Kind::Headphones | Kind::Headset => Dev::Headphones,
+        Kind::Speaker => Dev::Speaker,
+        Kind::Mouse => Dev::Mouse,
+        Kind::Keyboard => Dev::Keyboard,
+        Kind::Gamepad => Dev::Gamepad,
+        Kind::Pen => Dev::Pen,
+        _ => Dev::Battery,
+    }
+}
+
+/// Levels (left, case, right for earbuds) and what the device is doing.
+fn liq_vals(d: &BtDevice) -> ([f32; 3], St) {
+    let f = |v: Option<u8>| v.map_or(0.0, f32::from);
+    let vals = if liq_dev(d).three() { [f(d.left), f(d.case), f(d.right)] } else { [f(level(d)); 3] };
+    let st = if !d.connected {
+        St::Normal
+    } else if d.charging == Some(true) {
+        St::Charging
+    } else if is_low(d) {
+        St::Low
+    } else {
+        St::Normal
+    };
+    (vals, st)
+}
+
+impl Monitor {
+    /// A device card on the Bluetooth page moves (charging, low).
+    pub(super) fn bt_moving(&self) -> bool {
+        self.view == Some(crate::sensors::deep::Dev::Bluetooth) && self.bt_layout != 0 && self.bt().iter().any(|d| liq_vals(d).1.moves())
+    }
+
+    /// The band of device cards on the Bluetooth page (content coordinates).
+    pub(super) fn bt_band(&self) -> Option<Rect> {
+        let tiles = &self.dp.bt.tiles;
+        let t = tiles.iter().map(|x| x.1.t).min()?;
+        let b = tiles.iter().map(|x| x.1.b).max()?;
+        Some(Rect { l: self.l, t, r: self.r, b })
     }
 }
 
@@ -476,11 +525,7 @@ impl Draw<'_> {
         for (i, r) in &lay.tiles {
             let (Some(d), true) = (m.bt().get(*i), vis(*r)) else { continue };
             let r = sh(*r);
-            if m.bt_layout == 1 {
-                self.bt_rack(cv, d, r);
-            } else {
-                self.bt_tile(cv, d, r);
-            }
+            self.bt_icon_tile(cv, d, r);
         }
     }
 
@@ -547,71 +592,6 @@ impl Draw<'_> {
         }
     }
 
-    // ---- Rack
-
-    fn bt_rack(&self, cv: &mut Canvas, d: &BtDevice, r: Rect) {
-        let m = self.m;
-        self.card(cv, r);
-        let (l, rr) = (r.l + self.s(12), r.r - self.s(12));
-        // Top row: status lamp, name, icon.
-        let cy = r.t + self.s(22);
-        let lamp = if d.connected { self.bt_col(d) } else { self.col.off };
-        if d.connected {
-            cv.fill_disc((l + self.s(4)) as f32, cy as f32, self.sf(7.0), lamp.with_a(50));
-        }
-        cv.fill_disc((l + self.s(4)) as f32, cy as f32, self.sf(3.5), lamp);
-        let icon_x = rr - self.s(10);
-        bt_icon(cv, d.kind, icon_x as f32, cy as f32, self.sf(18.0), self.col.dim);
-        let nm = cv.ellipsize(self.f.cap, &d.name, icon_x - self.s(14) - (l + self.s(14)));
-        text_mid(cv, self.f.cap, &nm, l + self.s(14), cy, if d.connected { self.col.fg } else { self.col.dim });
-        // Readout well.
-        let well = Rect { l, t: r.t + self.s(42), r: rr, b: r.t + self.s(108) };
-        cv.fill_round(well, self.sf(6.0), self.sub);
-        let num_c = if d.connected { self.col.fg } else { self.col.dim };
-        let cols: Vec<(&str, Option<u8>)> = if per_bud(d) { vec![("L", d.left), ("R", d.right), ("CASE", d.case)] } else { vec![("BATT %", level(d))] };
-        let mut x = well.l + self.s(10);
-        let step = if per_bud(d) { ((well.w() - self.s(110)) / 3).max(self.s(54)) } else { 0 };
-        for (lab, v) in &cols {
-            self.cap(cv, lab, x, well.t + self.s(8));
-            let c = if v.is_some_and(|v| v <= LOW_PCT) && d.connected { self.col.crit } else { num_c };
-            cv.numeral(m.num_font, &pct_text(*v), x, well.t + self.s(22), c);
-            x += step;
-        }
-        // State on the right of the well.
-        let st = note(d).to_uppercase();
-        let kd = kind_label(d.kind);
-        let sx = well.r - self.s(10);
-        let st = cv.ellipsize(self.f.tiny, &st, self.s(110));
-        let (sw, _) = cv.measure(self.f.tiny, &st);
-        cv.text(self.f.tiny, &st, sx - sw, well.b - self.s(34), if d.connected { self.bt_col(d) } else { self.col.dim });
-        let (kw, _) = cv.measure(self.f.tiny, kd);
-        cv.text(self.f.tiny, kd, sx - kw, well.b - self.s(19), self.col.dim);
-        // Meter: 16 segments; the top quarter in the accent.
-        let mt = Rect { l, t: r.t + self.s(120), r: rr, b: r.t + self.s(134) };
-        cv.fill_round(mt, self.sf(4.0), self.sub);
-        let g = self.s(2).max(1);
-        let inner = Rect { l: mt.l + g, t: mt.t + g, r: mt.r - g, b: mt.b - g };
-        let segw = (inner.w() - g * (VU_SEGS - 1)) as f32 / VU_SEGS as f32;
-        let lit = level(d).map_or(0, |v| (f32::from(v) / 100.0 * VU_SEGS as f32).round() as i32);
-        let off = self.col.fg.with_a(if self.dark() { 18 } else { 22 });
-        for i in 0..VU_SEGS {
-            let x0 = inner.l + (i as f32 * (segw + g as f32)).round() as i32;
-            let x1 = inner.l + (i as f32 * (segw + g as f32) + segw).round() as i32;
-            let c = if i >= lit {
-                off
-            } else if !d.connected {
-                self.col.dim.with_a(120)
-            } else if is_low(d) {
-                self.col.crit
-            } else if i >= VU_SEGS - 4 {
-                self.col.accent
-            } else {
-                self.col.fg.with_a(if self.dark() { 200 } else { 220 })
-            };
-            cv.fill_round(Rect { l: x0, t: inner.t, r: x1, b: inner.b }, self.sf(1.5), c);
-        }
-    }
-
     // ---- Hero
 
     fn bt_hero(&self, cv: &mut Canvas, d: &BtDevice, r: Rect) {
@@ -662,30 +642,100 @@ impl Draw<'_> {
         }
     }
 
-    fn bt_tile(&self, cv: &mut Canvas, d: &BtDevice, r: Rect) {
+    /// A device card: the device drawn as its own shape, filled with its charge (Liquid);
+    /// the numbers on one row at the same height in every card, below the drawing; the
+    /// name at the foot. Tall shapes (speaker, mouse) stand full height on the left with
+    /// their number on the right. One padding on every side.
+    fn bt_icon_tile(&self, cv: &mut Canvas, d: &BtDevice, r: Rect) {
         let m = self.m;
         self.card(cv, r);
-        let (l, rr) = (r.l + self.s(14), r.r - self.s(14));
-        let ic = if d.connected { self.col.fg } else { self.col.dim };
-        bt_icon(cv, d.kind, (l + self.s(11)) as f32, (r.t + self.s(24)) as f32, self.sf(22.0), ic);
-        let dot = if d.connected { self.col.good } else { self.col.off };
-        cv.fill_disc((rr - self.s(4)) as f32, (r.t + self.s(24)) as f32, self.sf(4.0), dot);
-        let c = self.bt_col(d);
-        let t = pct_text(level(d));
-        let tw = cv.numeral(m.num_font, &t, l, r.t + self.s(50), if level(d).is_some() && d.connected { if is_low(d) { self.col.crit } else { self.col.fg } } else { self.col.dim });
-        let tw = tw.max(cv.measure(m.num_font, &t).0);
-        cv.text(self.f.small, "%", l + tw + self.s(3), r.t + self.s(68), self.col.dim);
-        let bar = Rect { l, t: r.t + self.s(94), r: rr, b: r.t + self.s(100) };
-        match level(d) {
-            Some(v) => self.hbar(cv, bar, f32::from(v) / 100.0, c),
-            None => cv.meter(bar, 0.0, self.track, self.track),
+        let tk = crate::look::tokens(self.dark());
+        let dev = liq_dev(d);
+        let (vals, st) = liq_vals(d);
+        let p = self.s(BOXPAD);
+        let ny = r.b - self.s(58);
+        let sy = ny + self.s(19);
+        let f = dev.frame();
+        let (cw, ch) = (f[2] - f[0], f[3] - f[1]);
+        let max = self.sf(match dev {
+            Dev::Speaker | Dev::Mouse => 240.0,
+            Dev::Headphones | Dev::Earbuds | Dev::Pods => 200.0,
+            _ => 170.0,
+        });
+        // Fit the drawing in (x0, y0)-(x1, y1); `left` aligns it to x0 instead of centring.
+        let fit = |x0: i32, y0: i32, x1: i32, y1: i32, left: bool| -> (f32, f32, f32) {
+            let (x0, y0, x1, y1) = (x0 as f32, y0 as f32, x1 as f32, y1 as f32);
+            let w = ((x1 - x0) / cw).min((y1 - y0) / ch).min(max / 100.0).max(0.05) * 100.0;
+            let k = w / 100.0;
+            let ix = if left { x0 } else { (x0 + x1 - cw * k) / 2.0 } - f[0] * k;
+            let iy = (y0 + y1 - ch * k) / 2.0 - f[1] * k;
+            (ix, iy, k)
+        };
+        let on = d.connected;
+        let numc = |v: Option<u8>| match v {
+            None => self.col.dim,
+            Some(_) if !on => self.col.dim,
+            Some(v) if v <= LOW_PCT => self.col.crit,
+            Some(_) => self.col.fg,
+        };
+        let th = self.sf(1.7);
+        let font = m.num_sm_font;
+        let mid = |cv: &mut Canvas, t: &str, x: i32, y: i32, c: Rgba, centre: bool| {
+            let (w, h) = cv.measure(font, t);
+            cv.numeral(font, t, if centre { x - w / 2 } else { x }, y - h / 2, c);
+            w
+        };
+        let pct_sign = |cv: &mut Canvas, x: i32, y: i32| {
+            let (_, h) = cv.measure(self.f.tiny, "%");
+            cv.text(self.f.tiny, "%", x + self.s(3), y - h / 2 + self.s(3), self.col.dim);
+        };
+        let sub = note(d);
+        if dev.tall() {
+            let num_w = cv.measure(font, "100").0 + cv.measure(self.f.tiny, "%").0 + self.s(3);
+            let col_w = num_w.max(cv.measure(self.f.small, &sub).0.min(r.w() / 2 - p));
+            let tx = r.r - p - col_w;
+            let (ix, iy, k) = fit(r.l + p, r.t + p, tx - self.s(12), r.b - self.s(34), true);
+            crate::liquid::draw(cv, dev, ix, iy, k, vals, st, m.ianim.t, &tk, th);
+            let t = pct_text(level(d));
+            let w = mid(cv, &t, tx, ny, numc(level(d)), false);
+            if level(d).is_some() {
+                pct_sign(cv, tx + w, ny);
+            }
+            let st = cv.ellipsize(self.f.small, &sub, r.r - p - tx);
+            text_mid(cv, self.f.small, &st, tx, sy, if on { self.bt_col(d) } else { self.col.dim });
+        } else {
+            let (ix, iy, k) = fit(r.l + p, r.t + p, r.r - p, ny - self.s(22), false);
+            crate::liquid::draw(cv, dev, ix, iy, k, vals, st, m.ianim.t, &tk, th);
+            if dev.three() {
+                let xs = dev.cols();
+                for (i, (lab, v)) in [("L", d.left), ("CASE", d.case), ("R", d.right)].iter().enumerate() {
+                    let x = (ix + xs[i] * k) as i32;
+                    mid(cv, &pct_text(*v), x, ny, numc(*v), true);
+                    let (lw, lh) = cv.measure(self.f.tiny, lab);
+                    cv.text(self.f.tiny, lab, x - lw / 2, sy - self.s(2) - lh / 2, self.col.dim);
+                }
+            } else {
+                let t = pct_text(level(d));
+                let has = level(d).is_some();
+                let sw = if has { cv.measure(self.f.tiny, "%").0 + self.s(3) } else { 0 };
+                let cx = (r.l + r.r) / 2;
+                let w = cv.measure(font, &t).0;
+                let x = cx - (w + sw) / 2;
+                mid(cv, &t, x, ny, numc(level(d)), false);
+                if has {
+                    pct_sign(cv, x + w, ny);
+                }
+                let st = cv.ellipsize(self.f.small, &sub, r.w() - 2 * p);
+                let (sw, _) = cv.measure(self.f.small, &st);
+                text_mid(cv, self.f.small, &st, cx - sw / 2, sy, if on { self.bt_col(d) } else { self.col.dim });
+            }
         }
-        let nm = cv.ellipsize(self.f.small, &d.name, rr - l);
-        cv.text(self.f.small, &nm, l, r.t + self.s(106), if d.connected { self.col.fg } else { self.col.dim });
-        // Why there is no level (or the state): a card never shows a bare "--".
-        let why = cv.ellipsize(self.f.tiny, &note(d), rr - l);
-        let wc = if level(d).is_none() && d.connected { self.col.warn } else { self.col.dim };
-        cv.text(self.f.tiny, &why, l, r.t + self.s(126), wc);
+        // Name at the foot, with the connection lamp.
+        let fy = r.b - self.s(16);
+        let lamp = if on { self.bt_col(d) } else { self.col.off };
+        cv.fill_disc((r.l + p + self.s(3)) as f32, fy as f32, self.sf(3.5), lamp);
+        let nm = cv.ellipsize(self.f.cap, &d.name, r.w() - 2 * p - self.s(12));
+        text_mid(cv, self.f.cap, &nm, r.l + p + self.s(12), fy, if on { self.col.fg } else { self.col.dim });
     }
 
     // ---- Overview card

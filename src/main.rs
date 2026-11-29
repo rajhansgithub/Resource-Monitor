@@ -10,6 +10,7 @@ mod fonts;
 mod grid;
 mod icons;
 mod insights;
+mod liquid;
 mod liticon;
 mod logo;
 mod look;

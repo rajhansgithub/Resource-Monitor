@@ -20,6 +20,14 @@ const TOPS: usize = HIST;
 const CHART_H: i32 = 250;
 /// Tallest the chart grows on a wide window, unscaled.
 const CHART_MAX_H: i32 = 380;
+/// Narrowest page that puts the part card beside the chart (else above it), unscaled.
+const PART_SIDE_MIN: i32 = 700;
+/// Part card height when it sits above the chart, unscaled.
+const PART_STACK_H: i32 = 170;
+/// Widest the part card grows, unscaled.
+const PART_MAX_W: i32 = 560;
+/// Facts shown in the part card.
+const PART_FACTS: usize = 4;
 /// Folder rows in the space card.
 const SPACE_ROWS: usize = 8;
 /// Rows in an apps card.
@@ -86,6 +94,8 @@ pub(super) struct DevPage {
     /// Bluetooth page pieces.
     pub(super) bt: btpage::BtLayout,
     verdict: Rect,
+    /// The part itself (icon, number, name, key facts), left of the chart.
+    pub(super) part: Rect,
     chart: Rect,
     cards: Vec<(Card, Rect)>,
     /// "What fills this drive" scan of the open disk (runs on its own thread).
@@ -569,7 +579,22 @@ impl Monitor {
         // Chart.
         // The chart grows taller on a wide window (11 % of the width, to 380 DIP).
         let ch = if w < self.sc(560) { self.sc(200) } else { self.sc(CHART_H).max((w * 11 / 100).min(self.sc(CHART_MAX_H))) };
-        self.dp.chart = Rect { l, t: y, r, b: y + ch };
+        // The part itself left of the chart, as wide as its content (it differs per page);
+        // the chart takes the rest. A narrow window puts it above the chart.
+        self.dp.part = Rect::default();
+        let mut chart_l = l;
+        if self.part_info().is_some() {
+            if w >= self.sc(PART_SIDE_MIN) {
+                let pw = self.part_w(ch).min(w / 2);
+                self.dp.part = Rect { l, t: y, r: l + pw, b: y + ch };
+                chart_l = l + pw + gap;
+            } else {
+                let ph = self.sc(PART_STACK_H);
+                self.dp.part = Rect { l, t: y, r, b: y + ph };
+                y += ph + gap;
+            }
+        }
+        self.dp.chart = Rect { l: chart_l, t: y, r, b: y + ch };
         self.hits.push((self.dp.chart, Hit::Spike));
         y += ch + gap;
         // Cards: masonry into 1-4 columns, 6 on a wide window (each card goes to the shortest column).
@@ -1396,6 +1421,9 @@ impl Monitor {
         if self.view == Some(Dev::Bluetooth) {
             d.draw_bt(cv, &vis);
             return;
+        }
+        if vis(self.dp.part) && !self.dp.part.is_empty() {
+            d.part_card(cv, sh(self.dp.part));
         }
         if vis(self.dp.chart) {
             d.hero_chart(cv, sh(self.dp.chart));
@@ -2431,6 +2459,318 @@ fn clock_time(unix: u64) -> String {
     format!("{:02}:{:02}", t / 3600, t / 60 % 60)
 }
 
+// ------------------------------------------------------------------ the part card
+
+/// Text of the part card: what the part is and how it is doing.
+pub(super) struct PartInfo {
+    title: &'static str,
+    /// The live number and its unit ("28.4", "GB").
+    num: String,
+    unit: String,
+    /// Colour cue for the number: a percentage that can run hot.
+    heat: Option<f32>,
+    name: String,
+    sub: String,
+    facts: Vec<(&'static str, String)>,
+    /// Small extra icons beside the main one (GPU: video memory, temperature).
+    extra: usize,
+}
+
+/// "28.4 GB" -> ("28.4", "GB").
+fn split_unit(t: &str) -> (String, String) {
+    match t.split_once(' ') {
+        Some((a, b)) => (a.to_string(), b.to_string()),
+        None => (t.to_string(), String::new()),
+    }
+}
+
+/// The same text with every digit an 8: the widest the number gets at this many digits.
+fn widest(t: &str) -> String {
+    t.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect()
+}
+
+impl Monitor {
+    /// What the part card of the open page shows; None where there is none (Bluetooth).
+    pub(super) fn part_info(&self) -> Option<PartInfo> {
+        let s = &self.snap;
+        let d = &self.det;
+        let without = |v: Vec<(&'static str, String)>, skip: &[&str]| -> Vec<(&'static str, String)> {
+            v.into_iter().filter(|x| !skip.contains(&x.0)).take(PART_FACTS).collect()
+        };
+        let pct = |v: f32| format!("{:.0}", v);
+        Some(match self.view? {
+            Dev::Cpu => PartInfo {
+                title: "Processor",
+                num: pct(s.cpu),
+                unit: "%".into(),
+                heat: Some(s.cpu),
+                name: d.cpu_name.clone(),
+                sub: if d.base_mhz > 0.0 { format!("{} now \u{00B7} {} cores / {} threads", ghz(cur_mhz(s, d)), d.cores, d.logical) } else { format!("{} cores / {} threads", d.cores, d.logical) },
+                facts: without(self.chip_facts(), &["CORES / THREADS"]),
+                extra: 0,
+            },
+            Dev::Mem => {
+                let (num, unit) = split_unit(&fmt::bytes(s.ram_used));
+                let hw = &d.hw;
+                let sticks: Vec<_> = hw.dimms.iter().filter(|x| x.size > 0).collect();
+                let installed: u64 = sticks.iter().map(|x| x.size).sum();
+                let mut facts: Vec<(&'static str, String)> = Vec::new();
+                if !hw.mem_type.is_empty() {
+                    facts.push(("TYPE", hw.mem_type.clone()));
+                }
+                if let Some(sp) = sticks.iter().map(|x| x.speed).max().filter(|v| *v > 0) {
+                    facts.push(("SPEED", format!("{sp} MT/s")));
+                }
+                let form = liticon::MEM_CHOICES.iter().zip([Glyph::Dimm, Glyph::Dimm, Glyph::SoDimm, Glyph::Camm, Glyph::Soldered, Glyph::OnPackage]).skip(1).find(|x| x.1 == self.picks().mem).map(|x| x.0 .1);
+                if let Some(f) = form {
+                    facts.push(("FORM", f.split(" (").next().unwrap_or(f).to_string()));
+                }
+                if !sticks.is_empty() {
+                    facts.push(("MODULES", format!("{} \u{00D7} {}", sticks.len(), fmt::bytes(sticks[0].size))));
+                }
+                let total = if installed > 0 { installed } else { s.ram_total };
+                PartInfo {
+                    title: "Memory",
+                    num,
+                    unit,
+                    heat: Some(s.ram_pct),
+                    name: format!("{} {}", fmt::bytes(total), hw.mem_type).trim().to_string(),
+                    sub: format!("{:.0}% in use \u{00B7} {} free", s.ram_pct, fmt::bytes(s.ram_total.saturating_sub(s.ram_used))),
+                    facts: facts.into_iter().take(PART_FACTS).collect(),
+                    extra: 0,
+                }
+            }
+            Dev::Gpu => {
+                let g = s.gpu.unwrap_or(0.0);
+                let kind = if self.picks().gpu == Glyph::GpuBuiltIn { "built-in GPU" } else { "graphics" };
+                PartInfo {
+                    title: "Graphics",
+                    num: pct(g),
+                    unit: "%".into(),
+                    heat: Some(g),
+                    name: d.gpu_name.clone(),
+                    sub: match s.gpu_temp {
+                        Some(t) => format!("{kind} \u{00B7} {:.0} \u{00B0}C", t),
+                        None => kind.to_string(),
+                    },
+                    facts: without(self.gpu_facts(), &["TEMPERATURE"]),
+                    extra: if s.gpu_temp.is_some() { 2 } else { 1 },
+                }
+            }
+            Dev::Disk(n) => {
+                let act = self.det.disks.iter().find(|x| x.num == Some(n)).map_or(0.0, |x| x.active);
+                let dr = d.hw.drive(n);
+                PartInfo {
+                    title: "Drive",
+                    num: pct(act),
+                    unit: "% busy".into(),
+                    heat: Some(act),
+                    name: dr.map_or_else(|| format!("Disk {n}"), |x| x.model.clone()),
+                    sub: dr.map_or(String::new(), |x| format!("{} \u{00B7} {}", x.bus, fmt::bytes(x.size))),
+                    facts: without(self.drive_facts(), &["MODEL", "SIZE", "SERIAL"]),
+                    extra: 0,
+                }
+            }
+            Dev::Display(i) => {
+                let (name, w, h, hz, link) = match (self.screen(), d.hw.displays.get(i as usize)) {
+                    (Some(sc), hw) => (sc.name.clone(), sc.w, sc.h, sc.hz, hw.map_or(String::new(), |x| x.link.clone())),
+                    (None, Some(x)) => (x.name.clone(), x.w, x.h, x.hz, x.link.clone()),
+                    (None, None) => return None,
+                };
+                PartInfo {
+                    title: "Display",
+                    num: format!("{:.0}", hz),
+                    unit: "Hz".into(),
+                    heat: None,
+                    name,
+                    sub: if link.is_empty() { format!("{w} \u{00D7} {h}") } else { format!("{w} \u{00D7} {h} \u{00B7} {link}") },
+                    facts: without(self.link_facts(), &["RESOLUTION", "REFRESH, SET", "REFRESH"]),
+                    extra: 0,
+                }
+            }
+            Dev::Net => {
+                let (num, unit) = split_unit(&fmt::rate(s.net_down));
+                let nf = self.net_facts();
+                let get = |k: &str| nf.iter().find(|x| x.0 == k).map(|x| x.1.clone());
+                PartInfo {
+                    title: "Connection",
+                    num: format!("\u{2193} {num}"),
+                    unit,
+                    heat: None,
+                    name: get("ADAPTER").unwrap_or_else(|| "Network".into()),
+                    sub: format!("\u{2191} {} \u{00B7} {}", fmt::rate(s.net_up), get("KIND").unwrap_or_default()).trim_end_matches(" \u{00B7} ").to_string(),
+                    facts: without(nf, &["ADAPTER", "KIND"]),
+                    extra: 0,
+                }
+            }
+            Dev::Battery => {
+                let b = s.battery.as_ref()?;
+                let bf = self.bat_facts();
+                PartInfo {
+                    title: "Battery",
+                    num: format!("{}", b.percent),
+                    unit: "%".into(),
+                    heat: None,
+                    name: bf.iter().find(|x| x.0 == "MODEL").map_or_else(|| "Battery".into(), |x| x.1.clone()),
+                    sub: match (b.charging, b.on_ac, b.secs_left) {
+                        (true, _, _) => "charging".to_string(),
+                        (false, true, _) => "plugged in".to_string(),
+                        (false, false, Some(t)) => format!("{} left", fmt::duration(t as u64)),
+                        _ => "on battery".to_string(),
+                    },
+                    facts: without(bf, &["MODEL"]),
+                    extra: 0,
+                }
+            }
+            Dev::Bluetooth => return None,
+        })
+    }
+
+    /// Icon size of the part card for a card `h` tall.
+    fn part_icon(&self, h: i32) -> i32 {
+        (h - self.sc(14 + 20 + 12) - self.sc(16)).clamp(self.sc(56), self.sc(150))
+    }
+
+    /// Width the part card needs: icon, its extras, and the longest line of text.
+    fn part_w(&self, h: i32) -> i32 {
+        let Some(p) = self.part_info() else { return 0 };
+        let m = |f: HFONT, t: &str| crate::render::measure_text(f, t).0;
+        let isz = self.part_icon(h);
+        let extra = if p.extra > 0 { (isz as f32 * 0.42) as i32 + self.sc(10) } else { 0 };
+        // The number at its widest for this many digits, so the card does not twitch as it changes.
+        let num = m(self.num_font, &widest(&p.num)).max(m(self.num_font, "888")) + self.sc(6) + m(self.tab_font, &p.unit);
+        let name = m(self.semi_font, &p.name).min(self.sc(280));
+        let sub = m(self.tab_font, &p.sub).min(self.sc(300));
+        let kw = p.facts.iter().map(|f| m(self.tab_font, f.0)).max().unwrap_or(0);
+        let vw = p.facts.iter().map(|f| m(self.tab_font, &f.1)).max().unwrap_or(0).min(self.sc(220));
+        let facts = if p.facts.is_empty() { 0 } else { kw * 85 / 100 + self.sc(14) + vw };
+        let text = num.max(name).max(sub).max(facts);
+        (self.sc(16) + isz + extra + self.sc(18) + text + self.sc(16)).min(self.sc(PART_MAX_W))
+    }
+
+    /// The open page's part icon moves (charging, packets, fans): the host repaints just the card.
+    pub(super) fn part_moving(&self) -> bool {
+        let s = &self.snap;
+        let pk = self.picks();
+        let lv = |v: f32| Live { v, ..Live::default() };
+        match self.view {
+            Some(Dev::Gpu) => pk.gpu.moves(&lv(s.gpu.unwrap_or(0.0))) || Glyph::Temp.moves(&lv(s.gpu_temp.unwrap_or(0.0))),
+            Some(Dev::Disk(n)) => self.disk_glyph(n).moves(&lv(self.det.disks.iter().find(|x| x.num == Some(n)).map_or(0.0, |x| x.active))),
+            Some(Dev::Net) => pk.net.moves(&Live { down: log_frac(s.net_down), up: log_frac(s.net_up), ..Live::default() }),
+            Some(Dev::Battery) => s.battery.as_ref().is_some_and(|b| Glyph::Battery.moves(&Live { v: b.percent as f32, charging: b.charging, on_ac: b.on_ac, ..Live::default() })),
+            _ => false,
+        }
+    }
+
+    /// Drive icon of disk `n`: the user's pick, else this drive's own bus.
+    fn disk_glyph(&self, n: u32) -> Glyph {
+        if self.icon_picks[2] > 0 {
+            return self.picks().disk;
+        }
+        self.det.hw.drive(n).map_or(self.picks().disk, |d| liticon::disk_glyph(liticon::disk_kind(d)))
+    }
+}
+
+impl Draw<'_> {
+    /// The part card: the live icon on the left, the number, name, a sub line and the key facts beside it.
+    fn part_card(&self, cv: &mut Canvas, r: Rect) {
+        let m = self.m;
+        let Some(p) = m.part_info() else { return };
+        self.card(cv, r);
+        let y = self.card_head(cv, r, p.title, "");
+        let isz = m.part_icon(r.h()).min(r.w() / 3);
+        let ix = r.l + self.s(16);
+        let iy = y + ((r.b - self.s(16) - y) - isz) / 2;
+        self.part_glyph(cv, ix as f32, iy.max(y) as f32, isz as f32);
+        let mut tx = ix + isz + self.s(18);
+        if p.extra > 0 {
+            let es = (isz as f32 * 0.42) as i32;
+            let tk = crate::look::tokens(self.dark());
+            let s = &m.snap;
+            let d = &m.det;
+            let pk = m.picks();
+            let base = Live { warn: m.warn, crit: m.crit, ..Live::default() };
+            let vram = if pk.vram == Glyph::VramShared {
+                d.vram_shared.map_or(0.0, |u| u as f32 / d.shared_total.max(1) as f32 * 100.0)
+            } else {
+                s.vram_used.map_or(0.0, |u| u as f32 / d.vram_total.max(1) as f32 * 100.0)
+            };
+            let ex = ix + isz + self.s(10);
+            let cy = (iy.max(y) + isz / 2) as f32;
+            let top = if p.extra > 1 { cy - es as f32 - self.sf(2.0) } else { cy - es as f32 / 2.0 };
+            liticon::draw(cv, pk.vram, ex as f32, top, es as f32, &Live { v: vram, v2: s.ram_pct, ..base }, &m.ianim, &tk);
+            if p.extra > 1 {
+                liticon::draw(cv, Glyph::Temp, ex as f32, top + es as f32 + self.sf(4.0), es as f32, &Live { v: s.gpu_temp.unwrap_or(0.0), ..base }, &m.ianim, &tk);
+            }
+            tx = ex + es + self.s(18);
+        }
+        let rr = r.r - self.s(16);
+        let tw = rr - tx;
+        if tw < self.s(40) {
+            return;
+        }
+        // Number and unit.
+        let numc = p.heat.map_or(self.col.fg, |h| self.heat_text(h));
+        let (_, nh) = cv.measure(m.num_font, &p.num);
+        let nw = cv.numeral(m.num_font, &p.num, tx, y, numc).max(cv.measure(m.num_font, &p.num).0);
+        let (_, uh) = cv.measure(self.f.small, &p.unit);
+        cv.text(self.f.small, &p.unit, tx + nw + self.s(5), y + nh - uh - self.s(6), self.col.dim);
+        let mut ty = y + nh + self.s(6);
+        let name = cv.ellipsize(self.f.semi, &p.name, tw);
+        cv.text(self.f.semi, &name, tx, ty, self.col.fg);
+        ty += self.s(20);
+        let sub = cv.ellipsize(self.f.small, &p.sub, tw);
+        cv.text(self.f.small, &sub, tx, ty, self.col.dim);
+        ty += self.s(26);
+        // Facts: key and value columns, as many as fit.
+        let kw = p.facts.iter().map(|f| cv.measure(self.f.tiny, f.0).0).max().unwrap_or(0);
+        let vx = tx + kw + self.s(14);
+        for (k, v) in &p.facts {
+            if ty + self.s(16) > r.b - self.s(12) {
+                break;
+            }
+            let (_, kh) = cv.measure(self.f.tiny, k);
+            let (_, vh) = cv.measure(self.f.small, v);
+            cv.text(self.f.tiny, k, tx, ty + (vh - kh) / 2, self.col.dim);
+            let v = cv.ellipsize(self.f.small, v, rr - vx);
+            cv.text(self.f.small, &v, vx, ty, self.col.fg);
+            ty += self.s(18);
+        }
+    }
+
+    /// The open page's part, live, in the square of side `size` at (x, y).
+    fn part_glyph(&self, cv: &mut Canvas, x: f32, y: f32, size: f32) {
+        let m = self.m;
+        let s = &m.snap;
+        let d = &m.det;
+        let tk = crate::look::tokens(self.dark());
+        let pk = m.picks();
+        let base = Live { warn: m.warn, crit: m.crit, ..Live::default() };
+        let (g, lv) = match m.view {
+            Some(Dev::Cpu) => (Glyph::Cpu, Live { v: s.cpu, cores: &d.core_pct, ..base }),
+            Some(Dev::Mem) => (pk.mem, Live { v: s.ram_pct, ..base }),
+            Some(Dev::Gpu) => {
+                let vram = s.vram_used.map_or(0.0, |u| u as f32 / d.vram_total.max(1) as f32 * 100.0);
+                (pk.gpu, Live { v: s.gpu.unwrap_or(0.0), v2: vram, ..base })
+            }
+            Some(Dev::Disk(n)) => (m.disk_glyph(n), Live { v: m.det.disks.iter().find(|x| x.num == Some(n)).map_or(0.0, |x| x.active), ..base }),
+            Some(Dev::Display(_)) => {
+                let set = m.screen().map_or(0.0, |sc| sc.hz);
+                let got = m.live().measured_hz;
+                let v = if set > 0.0 && got > 0.0 { (got / set * 100.0).min(100.0) } else { 100.0 };
+                (Glyph::Display, Live { v, ..base })
+            }
+            Some(Dev::Net) => (pk.net, Live { down: log_frac(s.net_down), up: log_frac(s.net_up), ..base }),
+            Some(Dev::Battery) => {
+                let Some(b) = &s.battery else { return };
+                (Glyph::Battery, Live { v: b.percent as f32, charging: b.charging, on_ac: b.on_ac, ..base })
+            }
+            _ => return,
+        };
+        liticon::draw(cv, g, x, y, size, &lv, &m.ianim, &tk);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2792,7 +3132,19 @@ mod tests {
                     m.view = Some(d);
                     m.layout(dpi, 0, w, 0);
                     let c = m.dp.chart;
-                    assert_eq!((c.l, c.r), (0, w), "{}", ctx(&format!("{d:?} chart")));
+                    let pc = m.dp.part;
+                    assert_eq!(pc.is_empty(), m.part_info().is_none(), "{}", ctx(&format!("{d:?} part card")));
+                    if pc.is_empty() {
+                        assert_eq!((c.l, c.r), (0, w), "{}", ctx(&format!("{d:?} chart")));
+                    } else if pc.t == c.t {
+                        // Beside the chart: together they span the row, the part as wide as its content.
+                        assert_eq!((pc.l, pc.b, c.r), (0, c.b, w), "{}", ctx(&format!("{d:?} part card and chart")));
+                        assert_eq!(c.l, pc.r + s(12), "{}", ctx(&format!("{d:?} chart right of the part card")));
+                        assert!(pc.w() >= s(120) && pc.w() <= s(PART_MAX_W), "{}", ctx(&format!("{d:?} part card width {}", pc.w())));
+                    } else {
+                        assert_eq!((pc.l, pc.r, c.l, c.r), (0, w, 0, w), "{}", ctx(&format!("{d:?} part card above the chart")));
+                        assert!(pc.b <= c.t, "{}", ctx(&format!("{d:?} part card above the chart")));
+                    }
                     let cards: Vec<Rect> = m.dp.cards.iter().map(|c| c.1).collect();
                     assert_fills(&ctx(&format!("{d:?} cards")), &cards, w, false);
                     assert!(cards.iter().all(|r| r.t >= c.b), "{}", ctx(&format!("{d:?} cards under the chart")));

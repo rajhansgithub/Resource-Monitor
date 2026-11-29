@@ -820,6 +820,27 @@ impl Canvas {
         }
     }
 
+    /// Blend a colour per pixel over `r` (inside the clip): `f(x, y)` gives the colour and
+    /// its coverage 0..1 for the pixel at column `x`, row `y`, or None to leave it.
+    pub fn shade(&mut self, r: Rect, mut f: impl FnMut(i32, i32) -> Option<(Rgba, f32)>) {
+        let w = self.w;
+        let (l, t, rr, b) = self.bounds(r.l, r.t, r.r, r.b);
+        if l >= rr || t >= b {
+            return;
+        }
+        let buf = self.buf();
+        for y in t..b {
+            for x in l..rr {
+                if let Some((c, cov)) = f(x, y) {
+                    let cv = (cov.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+                    if cv > 0 {
+                        Self::blend_px(&mut buf[(y * w + x) as usize], c, cv);
+                    }
+                }
+            }
+        }
+    }
+
     /// Anti-aliased filled circle; the fully covered middle of each row is one span.
     pub fn fill_disc(&mut self, cx: f32, cy: f32, r: f32, c: Rgba) {
         let w = self.w;
