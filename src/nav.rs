@@ -27,6 +27,8 @@ pub enum Page {
     /// Pick the look (Lime / Tactile / Bento) and light or dark.
     Appearance,
     General,
+    /// Built-in modules and add-ons, drawn as a cartridge rack.
+    Modules,
     Metrics,
     Colours,
     Alerts,
@@ -43,7 +45,7 @@ pub enum Entry {
 }
 
 /// The scrolling part of the pane (the footer is `FOOTER`).
-pub const MENU: [Entry; 18] = [
+pub const MENU: [Entry; 19] = [
     Entry::Item(Page::Overview),
     Entry::Item(Page::Monitor),
     Entry::Item(Page::FullSpeed),
@@ -58,6 +60,7 @@ pub const MENU: [Entry; 18] = [
     Entry::Header("SETTINGS"),
     Entry::Item(Page::Appearance),
     Entry::Item(Page::General),
+    Entry::Item(Page::Modules),
     Entry::Item(Page::Metrics),
     Entry::Item(Page::Colours),
     Entry::Item(Page::Alerts),
@@ -69,7 +72,7 @@ pub const FOOTER: [Page; 1] = [Page::About];
 
 impl Page {
     /// Every page in navigation order (menu, then footer). Ctrl+Tab walks this.
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
         Page::Overview,
         Page::Monitor,
         Page::FullSpeed,
@@ -81,6 +84,7 @@ impl Page {
         Page::Ghost,
         Page::Appearance,
         Page::General,
+        Page::Modules,
         Page::Metrics,
         Page::Colours,
         Page::Alerts,
@@ -105,6 +109,7 @@ impl Page {
             Page::Ghost => "Ghost Memory",
             Page::Appearance => "Appearance",
             Page::General => "General",
+            Page::Modules => "Modules",
             Page::Metrics => "Metrics",
             Page::Colours => "Colours",
             Page::Alerts => "Alerts",
@@ -127,6 +132,7 @@ impl Page {
             Page::Ghost => '\u{E950}',        // chip
             Page::Appearance => '\u{E771}',   // personalize
             Page::General => '\u{E713}',      // gear
+            Page::Modules => '\u{EA86}',      // puzzle piece
             Page::Metrics => '\u{E9D9}',      // chart
             Page::Colours => '\u{E790}',      // palette
             Page::Alerts => '\u{EA8F}',       // bell
@@ -149,6 +155,7 @@ impl Page {
             Page::Ghost => "ghost",
             Page::Appearance => "appearance",
             Page::General => "general",
+            Page::Modules => "modules",
             Page::Metrics => "metrics",
             Page::Colours => "colours",
             Page::Alerts => "alerts",
@@ -163,6 +170,7 @@ impl Page {
             Page::Overview => "draw_overview",
             Page::Monitor | Page::FullSpeed => "draw_monitor",
             Page::Achievements => "draw_achievements",
+            Page::Modules => "draw_modules",
             Page::Incidents | Page::Sleep | Page::HeldBack | Page::Baseline | Page::Ghost => "draw_insights",
             _ => "draw_settings",
         }
@@ -199,9 +207,9 @@ impl Page {
         self == Page::Overview || self.panel().is_some()
     }
 
-    /// A settings page (General .. Data).
+    /// A settings page (Appearance .. Data).
     pub fn is_settings(self) -> bool {
-        matches!(self, Page::Appearance | Page::General | Page::Metrics | Page::Colours | Page::Alerts | Page::Data)
+        matches!(self, Page::Appearance | Page::General | Page::Modules | Page::Metrics | Page::Colours | Page::Alerts | Page::Data)
     }
 
     /// The next (`dir` > 0) or previous page in navigation order, wrapping.
@@ -347,6 +355,8 @@ mod tests {
         assert_eq!(MENU[sep + 1], Entry::Header("SETTINGS"));
         assert_eq!(MENU[sep + 2], Entry::Item(Page::Appearance));
         assert_eq!(MENU[sep + 3], Entry::Item(Page::General));
+        assert_eq!(MENU[sep + 4], Entry::Item(Page::Modules), "Modules right after General");
+        assert_eq!(MENU[sep + 5], Entry::Item(Page::Metrics));
         assert_eq!(FOOTER, [Page::About]);
         // Every page appears exactly once.
         for p in Page::ALL {
@@ -380,6 +390,9 @@ mod tests {
         assert!(!Page::General.shows_insights());
         assert!(!Page::Achievements.shows_insights());
         assert!(Page::Alerts.is_settings() && !Page::About.is_settings() && !Page::Overview.is_settings());
+        assert!(Page::Modules.is_settings() && !Page::Modules.shows_insights() && Page::Modules.panel().is_none());
+        assert_eq!(Page::from_key("modules"), Some(Page::Modules));
+        assert_eq!(Page::Modules.perf_key(), "draw_modules");
     }
 
     #[test]
@@ -392,6 +405,9 @@ mod tests {
         assert_eq!(Page::Ghost.step(1), Page::Appearance);
         assert_eq!(Page::Appearance.step(1), Page::General);
         assert_eq!(Page::General.step(-1), Page::Appearance);
+        assert_eq!(Page::General.step(1), Page::Modules);
+        assert_eq!(Page::Modules.step(1), Page::Metrics);
+        assert_eq!(Page::Modules.step(-1), Page::General);
     }
 
     #[test]

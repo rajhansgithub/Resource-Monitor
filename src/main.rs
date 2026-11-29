@@ -14,6 +14,7 @@ mod insights;
 mod liquid;
 mod liticon;
 mod logo;
+mod modules;
 mod look;
 mod monitor;
 mod nav;
@@ -83,6 +84,7 @@ fn main() {
         let insights = std::env::args().any(|a| a.eq_ignore_ascii_case("--insights"));
         let monitor = std::env::args().any(|a| a.eq_ignore_ascii_case("--monitor"));
         let full_speed = std::env::args().any(|a| a.eq_ignore_ascii_case("--full-speed"));
+        let modules = std::env::args().any(|a| a.eq_ignore_ascii_case("--modules"));
         // Restarted as administrator from a device page: the old instance is closing.
         let elevated = std::env::args().any(|a| a.eq_ignore_ascii_case("--elevated"));
         // A portable copy runs next to the installed app: its own lock and main window class.
@@ -102,7 +104,7 @@ fn main() {
             if !h.is_null() {
                 // Let the running instance bring its windows to the front.
                 AllowSetForegroundWindow(ASFW_ANY);
-                let w = if monitor { 4 } else if insights { 3 } else if achievements { 2 } else { report as usize };
+                let w = if modules { 5 } else if monitor { 4 } else if insights { 3 } else if achievements { 2 } else { report as usize };
                 PostMessageW(h, app::WM_APP_ACTIVATE, w, 0);
             }
             return;
@@ -136,6 +138,11 @@ fn main() {
         if monitor {
             if let Some(a) = app::app() {
                 settings_ui::open(a, nav::Page::Monitor);
+            }
+        }
+        if modules {
+            if let Some(a) = app::app() {
+                settings_ui::open(a, nav::Page::Modules);
             }
         }
         if full_speed {
