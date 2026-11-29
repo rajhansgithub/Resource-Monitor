@@ -2494,7 +2494,7 @@ impl Draw<'_> {
         if let Some(b) = self.hit_rect(Hit::Scan).filter(|_| !busy) {
             let hot = self.is_hot(Hit::Scan);
             cv.fill_round(b, self.sf(5.0), if hot { self.col.fg.with_a(40) } else { self.sub });
-            let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], if dp.scan_tree.is_some() { "Scan again" } else { "Scan" }, b.w() - self.s(12));
+            let (f, t) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], if dp.scan_tree.is_some() { "Scan again" } else { "Scan" }, b.w() - self.s(12));
             self.text_c(cv, f, &t, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.fg);
         }
         let note = |cv: &mut Canvas, t: &str| {
@@ -2566,7 +2566,7 @@ impl Draw<'_> {
             let w = hw - hw * k / (bot - mid).max(1);
             cv.fill_rect(Rect { l: sx - w, t: mid + k, r: sx + w, b: mid + k + 1 }, ink);
         }
-        let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], "Run as administrator", b.r - self.s(4) - (b.l + self.s(26)));
+        let (f, t) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], "Run as administrator", b.r - self.s(4) - (b.l + self.s(26)));
         text_mid(cv, f, &t, b.l + self.s(26), cy, ink);
     }
 
@@ -2595,7 +2595,7 @@ impl Draw<'_> {
                     let hot = self.is_hot(Hit::Elevate);
                     let fill = if hot { self.col.accent_fill.mix(self.col.fg, 0.15) } else { self.col.accent_fill };
                     cv.fill_round(b, self.sf(5.0), fill);
-                    let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], "Restart as administrator", b.w() - self.s(12));
+                    let (f, t) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], "Restart as administrator", b.w() - self.s(12));
             self.text_c(cv, f, &t, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.on(fill));
                 }
             }
@@ -2630,7 +2630,7 @@ impl Draw<'_> {
             let hot = self.is_hot(Hit::Elevate);
             let fill = if hot { self.col.accent_fill.mix(self.col.fg, 0.15) } else { self.col.accent_fill };
             cv.fill_round(b, self.sf(5.0), fill);
-            let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], "Restart as administrator", b.w() - self.s(12));
+            let (f, t) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], "Restart as administrator", b.w() - self.s(12));
             self.text_c(cv, f, &t, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.on(fill));
         }
     }
