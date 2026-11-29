@@ -1953,26 +1953,26 @@ impl Draw<'_> {
         self.text_c(cv, self.f.small, &sub, (r.l + r.r) / 2, r.t + self.s(112), self.col.dim);
     }
 
-    /// Tall, narrow drawing (duplex cable) at full height on the left and the
-    /// two lines on its right, centred as one group.
+    /// Tall, narrow drawing (duplex cable): big on the left, its plug above the
+    /// numbers, which sit on the same rows as the other tiles' numbers, tucked
+    /// right of the cable. Placed from a fixed typical number width, so nothing
+    /// shifts as the values change.
     #[allow(clippy::too_many_arguments)]
     fn icon_tall(&self, cv: &mut Canvas, r: Rect, g: Glyph, lv: &Live, tk: &crate::look::Tokens, a: &str, b: &str) {
-        let tw = cv.measure(self.f.semi, a).0.max(cv.measure(self.f.small, b).0);
-        let gap = self.s(10);
-        let avail_h = (r.h() - self.s(22 + 36)) as f32;
-        // The drawing fills 30..70 of its box across.
-        let size = avail_h.min((r.w() - tw - gap - self.s(16)) as f32 / 0.4).max(0.0);
-        let group = (size * 0.4) as i32 + gap + tw;
+        let tw = cv.measure(self.f.semi, "\u{2193} 188.8 KB/s").0;
+        let gap = self.s(8);
+        // The plug spans 30..70 of the drawing's box, the cable (with its packets) up to 58.
+        let size = ((r.h() - self.s(20 + 34)) as f32).min((r.w() - self.s(16) - gap - tw) as f32 / 0.28).max(self.sf(40.0));
+        let group = ((size * 0.28) as i32 + gap + tw).max((size * 0.4) as i32);
         let left = r.l + ((r.w() - group) / 2).max(self.s(6));
-        let top = r.t + self.s(20);
-        liticon::draw(cv, g, left as f32 - size * 0.3, top as f32, size, lv, &self.m.ianim, tk);
-        let tx = left + (size * 0.4) as i32 + gap;
-        let cy = top + size as i32 / 2;
-        let a = cv.ellipsize(self.f.semi, a, r.r - tx - self.s(6));
-        let b = cv.ellipsize(self.f.small, b, r.r - tx - self.s(6));
-        let ah = cv.measure(self.f.semi, &a).1;
-        cv.text(self.f.semi, &a, tx, cy - ah - self.s(1), self.col.fg);
-        cv.text(self.f.small, &b, tx, cy + self.s(3), self.col.dim);
+        liticon::draw(cv, g, left as f32 - size * 0.3, (r.t + self.s(20)) as f32, size, lv, &self.m.ianim, tk);
+        let tx = left + (size * 0.28) as i32 + gap;
+        let a = cv.ellipsize(self.f.semi, a, r.r - tx - self.s(4));
+        let b = cv.ellipsize(self.f.small, b, r.r - tx - self.s(4));
+        let (_, ah) = cv.measure(self.f.semi, &a);
+        let (_, bh) = cv.measure(self.f.small, &b);
+        cv.text(self.f.semi, &a, tx, r.t + self.s(95) - ah / 2, self.col.fg);
+        cv.text(self.f.small, &b, tx, r.t + self.s(112) - bh / 2, self.col.dim);
     }
 
     // ---- CPU
