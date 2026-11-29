@@ -53,6 +53,11 @@ pub enum Glyph {
     Battery,
     /// A monitor: the screen lights with how close the measured refresh is to the set one.
     Display,
+    /// A laptop's built-in panel, a TV, an ultrawide and a portrait (rotated) monitor: lit like `Display`.
+    Laptop,
+    Tv,
+    Ultrawide,
+    Portrait,
 }
 
 impl Glyph {
@@ -354,6 +359,10 @@ pub fn draw(cv: &mut Canvas, g: Glyph, x: f32, y: f32, size: f32, v: &Live, an: 
             crate::liquid::draw(p.cv, crate::liquid::Dev::Battery, x, y, size / 100.0, [v.v; 3], st, an.t, tk, th);
         }
         Glyph::Display => p.display(v.v),
+        Glyph::Laptop => p.laptop(v.v),
+        Glyph::Tv => p.tv(v.v),
+        Glyph::Ultrawide => p.ultrawide(v.v),
+        Glyph::Portrait => p.portrait(v.v),
     }
 }
 
@@ -1091,6 +1100,46 @@ impl Pen<'_, '_> {
         self.outline(8.0, 14.0, 84.0, 54.0, 6.0, ink);
         self.stroke(&[(50.0, 68.0), (50.0, 79.0)], ink);
         self.outline(33.0, 79.0, 34.0, 6.0, 3.0, ink);
+    }
+
+    fn laptop(&mut self, pct: f32) {
+        let rows: Vec<[f32; 4]> = grid(21.0, 23.0, 79.0, 59.0, 1, 5, 2.2);
+        let col = self.tk.accent_fill;
+        self.seq(&rows, pct.clamp(0.0, 100.0) / 100.0, col, false);
+        let ink = self.ink();
+        self.outline(14.0, 16.0, 72.0, 50.0, 5.0, ink);
+        self.stroke(&[(6.0, 72.0), (94.0, 72.0), (88.0, 81.0), (12.0, 81.0), (6.0, 72.0)], ink);
+        self.stroke(&[(42.0, 76.5), (58.0, 76.5)], ink);
+    }
+
+    fn tv(&mut self, pct: f32) {
+        let rows: Vec<[f32; 4]> = grid(10.0, 21.0, 90.0, 67.0, 1, 7, 2.2);
+        let col = self.tk.accent_fill;
+        self.seq(&rows, pct.clamp(0.0, 100.0) / 100.0, col, false);
+        let ink = self.ink();
+        self.outline(4.0, 15.0, 92.0, 58.0, 2.0, ink);
+        self.stroke(&[(22.0, 73.0), (15.0, 86.0)], ink);
+        self.stroke(&[(78.0, 73.0), (85.0, 86.0)], ink);
+    }
+
+    fn ultrawide(&mut self, pct: f32) {
+        let rows: Vec<[f32; 4]> = grid(9.0, 29.0, 91.0, 59.0, 1, 4, 2.2);
+        let col = self.tk.accent_fill;
+        self.seq(&rows, pct.clamp(0.0, 100.0) / 100.0, col, false);
+        let ink = self.ink();
+        self.outline(3.0, 23.0, 94.0, 42.0, 5.0, ink);
+        self.stroke(&[(50.0, 65.0), (50.0, 77.0)], ink);
+        self.outline(35.0, 77.0, 30.0, 6.0, 3.0, ink);
+    }
+
+    fn portrait(&mut self, pct: f32) {
+        let rows: Vec<[f32; 4]> = grid(35.0, 11.0, 65.0, 69.0, 1, 9, 2.0);
+        let col = self.tk.accent_fill;
+        self.seq(&rows, pct.clamp(0.0, 100.0) / 100.0, col, false);
+        let ink = self.ink();
+        self.outline(29.0, 5.0, 42.0, 70.0, 5.0, ink);
+        self.stroke(&[(50.0, 75.0), (50.0, 84.0)], ink);
+        self.outline(36.0, 84.0, 28.0, 6.0, 3.0, ink);
     }
 }
 
