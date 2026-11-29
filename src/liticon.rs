@@ -945,7 +945,9 @@ impl Pen<'_, '_> {
         // of its tile, numbers right of the cable.
         let fill = self.tk.accent_fill;
         let fg = self.tk.fg;
-        self.seq(&grid(33.0, 18.0, 67.0, 37.0, 1, 5, 1.6), v.down, fill, false);
+        // Plug body: download column (accent) beside upload column (ink), as in A and B.
+        self.seq(&grid(33.0, 18.0, 49.0, 37.0, 1, 5, 1.6), v.down, fill, false);
+        self.seq(&grid(51.0, 18.0, 67.0, 37.0, 1, 5, 1.6), v.up, fg, false);
         let ink = self.ink();
         self.outline(30.0, 6.0, 40.0, 34.0, 4.0, ink);
         self.outline(43.0, 2.0, 14.0, 4.0, 1.0, ink);
@@ -953,14 +955,14 @@ impl Pen<'_, '_> {
             let x = 34.9 + i as f32 * 4.3;
             self.line(&[(x, 7.0), (x, 15.0)], 2.0, ink);
         }
-        self.stroke(&[(36.0, 40.0), (64.0, 40.0), (59.0, 53.0), (41.0, 53.0), (36.0, 40.0)], ink);
+        self.stroke(&[(36.0, 40.0), (64.0, 40.0), (57.2, 53.0), (42.8, 53.0), (36.0, 40.0)], ink);
         // A cut length of cable: straight sides, square ends, solid.
         let tr = self.track();
-        self.fill(41.0, 53.0, 18.0, 25.0, 0.0, tr);
-        self.stroke(&[(41.0, 53.0), (41.0, 78.0), (59.0, 78.0), (59.0, 53.0)], ink);
+        self.fill(42.8, 53.0, 14.4, 25.0, 0.0, tr);
+        self.stroke(&[(42.8, 53.0), (42.8, 78.0), (57.2, 78.0), (57.2, 53.0)], ink);
         // Packets run the whole length and are cut off by its ends (no fading).
         let old = self.cv.clip();
-        let cr = self.rect(41.0, 53.0, 18.0, 25.0);
+        let cr = self.rect(42.8, 53.0, 14.4, 25.0);
         let cr = old.map_or(cr, |o| Rect { l: cr.l.max(o.l), t: cr.t.max(o.t), r: cr.r.min(o.r), b: cr.b.min(o.b) });
         self.cv.set_clip(Some(cr));
         let mut pts = |lv: f32, ph: f32, off: f32, col: Rgba, inward: bool| {
@@ -973,8 +975,8 @@ impl Pen<'_, '_> {
                 self.disc(50.0 + off, 50.5 + t * 30.0, 2.1, col);
             }
         };
-        pts(v.down, an.pd, -4.5, fill, true);
-        pts(v.up, an.pu, 4.5, fg, false);
+        pts(v.down, an.pd, -3.6, fill, true);
+        pts(v.up, an.pu, 3.6, fg, false);
         self.cv.set_clip(old);
     }
 
