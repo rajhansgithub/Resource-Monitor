@@ -630,20 +630,23 @@ impl Monitor {
             self.hits.push((btn, Hit::SpDriver));
             y = b.b + gap;
         }
+        // Part cards: as many columns as fit (cards of at least 214 DIP, up to 8),
+        // in balanced rows; every row, the last one too, spans the page.
         let min_w = s(214);
-        let cols = ((w + gap) / (min_w + gap)).clamp(1, 6);
-        let cw = (w - gap * (cols - 1)) / cols;
+        let n = sp.checks.len();
+        let cols = ((w + gap) / (min_w + gap)).clamp(1, 8) as usize;
         let ch = s(118);
         sp.cards.clear();
-        for i in 0..sp.checks.len() {
-            let (cx, cy) = ((i as i32) % cols, (i as i32) / cols);
-            let rc = Rect { l: l + cx * (cw + gap), t: y + cy * (ch + gap), r: l + cx * (cw + gap) + cw, b: y + cy * (ch + gap) + ch };
-            sp.cards.push(rc);
-            self.hits.push((rc, Hit::SpPick(i as u8)));
-        }
-        if !sp.checks.is_empty() {
-            let rows = (sp.checks.len() as i32 + cols - 1) / cols;
-            y += rows * (ch + gap);
+        if n > 0 {
+            // balanced rows: 7 parts in room for 6 go 4 + 3, not 6 + 1
+            let cols = n.div_ceil(n.div_ceil(cols));
+            let (cells, bottom) = crate::grid::place(l, r, cols, gap, y, &vec![ch; n]);
+            for (i, c) in cells.into_iter().enumerate() {
+                let rc = Rect { l: c.0, t: c.1, r: c.2, b: c.3 };
+                sp.cards.push(rc);
+                self.hits.push((rc, Hit::SpPick(i as u8)));
+            }
+            y = bottom + gap;
         }
         sp.det = None;
         sp.act_btn = None;
@@ -1076,5 +1079,43 @@ mod tests {
         // On battery the saver is the point.
         f.on_ac = Some(false);
         assert_eq!(find(&checks(&f), "PWR").tone, Tone::Good);
+    }
+
+    /// Full speed page on any window to 3600 DIP (100 / 150 / 200 %): the part
+    /// cards fill every row to the right edge (balanced rows, none past the
+    /// parts there are), the header and the detail span the page, nothing overlaps.
+    #[test]
+    fn part_cards_fill_wide_windows() {
+        for dpi in [96u32, 144, 192] {
+            let s = |v: i32| (v * dpi as i32 + 48) / 96;
+            for n in [1usize, 3, 4, 7, 9, 12] {
+                let mut m = Monitor::new();
+                m.speed = true;
+                m.sp.checks = (0..n).map(|_| Check::new("GPU", "Graphics")).collect();
+                m.sp.sel = 0;
+                for dip in (624..=3600).step_by(4).chain([3112]) {
+                    let w = s(dip);
+                    m.layout(dpi, 0, w, 0);
+                    let ctx = format!("{n} parts, {dip} DIP at {dpi} dpi");
+                    let cards = &m.sp.cards;
+                    assert_eq!(cards.len(), n, "{ctx}");
+                    assert_eq!(cards.iter().map(|c| c.l).min(), Some(0), "{ctx}: left");
+                    for c in cards {
+                        let right = cards.iter().filter(|o| o.t == c.t).map(|o| o.r).max();
+                        assert_eq!(right, Some(w), "{ctx}: row at {} stops short", c.t);
+                        assert!(c.w() >= s(214) - 1 || c.w() * 2 > w, "{ctx}: card {} px", c.w());
+                    }
+                    for (i, a) in cards.iter().enumerate() {
+                        for b in &cards[i + 1..] {
+                            assert!(a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t, "{ctx}: {a:?} overlaps {b:?}");
+                        }
+                    }
+                    assert_eq!((m.sp.hdr.l, m.sp.hdr.r), (0, w), "{ctx}: header");
+                    let d = m.sp.det.expect("detail");
+                    assert_eq!((d.l, d.r), (0, w), "{ctx}: detail");
+                    assert!(d.t >= cards.iter().map(|c| c.b).max().unwrap(), "{ctx}: detail under the cards");
+                }
+            }
+        }
     }
 }

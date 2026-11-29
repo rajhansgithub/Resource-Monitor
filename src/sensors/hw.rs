@@ -256,6 +256,10 @@ fn junk(s: &str) -> bool {
 pub(crate) fn parse_smbios(data: &[u8], h: &mut Hw) {
     let mut p = 0usize;
     let (mut maker, mut model) = (String::new(), String::new());
+    // Bank locator of each memory device, to tell apart slots whose device
+    // locators repeat (soldered LPDDR often reports "DIMM 0" for every one).
+    let first_dimm = h.dimms.len();
+    let mut banks: Vec<String> = Vec::new();
     while p + 4 <= data.len() {
         let (ty, flen) = (data[p], data[p + 1] as usize);
         if flen < 4 || p + flen > data.len() {
@@ -304,6 +308,7 @@ pub(crate) fn parse_smbios(data: &[u8], h: &mut Hw) {
                     h.mem_type = mem_type(f.get(0x12).copied().unwrap_or(0)).to_string();
                 }
                 let slot = [s(0x10)].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| s(0x11));
+                banks.push(s(0x11));
                 let clean = |x: String| if junk(&x) { String::new() } else { x };
                 // Offset 0x15 is the stick's rated speed (MHz in old tables, MT/s since 3.x).
                 let rated = if flen > 0x16 { w(0x15) } else { 0 };
@@ -316,6 +321,29 @@ pub(crate) fn parse_smbios(data: &[u8], h: &mut Hw) {
     }
     let dev: Vec<String> = [maker, model].into_iter().filter(|x| !junk(x)).collect();
     h.device = dev.join(" ");
+    unique_slots(&mut h.dimms[first_dimm..], &banks);
+}
+
+/// Make every slot name unique: where device locators repeat, put the bank
+/// locator in front ("P0 CHANNEL A DIMM 0"); if names still repeat (or the bank
+/// is blank), number them ("DIMM 0 #1", "DIMM 0 #2", ...).
+fn unique_slots(dimms: &mut [Dimm], banks: &[String]) {
+    let dup = |d: &[Dimm], i: usize| d.iter().enumerate().any(|(j, o)| j != i && o.slot == d[i].slot);
+    let repeats: Vec<bool> = (0..dimms.len()).map(|i| dup(dimms, i)).collect();
+    for (i, d) in dimms.iter_mut().enumerate() {
+        let bank = banks.get(i).map(|b| b.trim()).unwrap_or("");
+        if repeats[i] && !bank.is_empty() && !junk(bank) && bank != d.slot {
+            d.slot = if d.slot.is_empty() { bank.to_string() } else { format!("{bank} {}", d.slot) };
+        }
+    }
+    let repeats: Vec<bool> = (0..dimms.len()).map(|i| dup(dimms, i)).collect();
+    let mut n = 0;
+    for (i, d) in dimms.iter_mut().enumerate() {
+        if repeats[i] || d.slot.is_empty() {
+            n += 1;
+            d.slot = if d.slot.is_empty() { format!("Slot {n}") } else { format!("{} #{n}", d.slot) };
+        }
+    }
 }
 
 fn mem_type(t: u8) -> &'static str {
@@ -623,6 +651,28 @@ mod tests {
             v.push(0);
         }
         v
+    }
+
+    #[test]
+    fn repeated_slot_names_become_unique() {
+        let d = |s: &str| Dimm { slot: s.into(), size: 12 << 30, ..Default::default() };
+        // Banks differ: bank goes in front.
+        let mut v: Vec<Dimm> = (0..8).map(|_| d("DIMM 0")).collect();
+        let banks: Vec<String> = "ABCDEFGH".chars().map(|c| format!("P0 CHANNEL {c}")).collect();
+        unique_slots(&mut v, &banks);
+        assert_eq!(v[0].slot, "P0 CHANNEL A DIMM 0");
+        assert_eq!(v[7].slot, "P0 CHANNEL H DIMM 0");
+        // Banks blank or the same: numbered.
+        let mut v: Vec<Dimm> = (0..3).map(|_| d("DIMM 0")).collect();
+        unique_slots(&mut v, &["".into(), "".into(), "".into()]);
+        assert_eq!(v.iter().map(|x| x.slot.as_str()).collect::<Vec<_>>(), ["DIMM 0 #1", "DIMM 0 #2", "DIMM 0 #3"]);
+        let mut v: Vec<Dimm> = (0..2).map(|_| d("DIMM 0")).collect();
+        unique_slots(&mut v, &["BANK 0".into(), "BANK 0".into()]);
+        assert_eq!(v.iter().map(|x| x.slot.as_str()).collect::<Vec<_>>(), ["BANK 0 DIMM 0 #1", "BANK 0 DIMM 0 #2"]);
+        // Already unique: untouched.
+        let mut v = vec![d("DIMM_A1"), d("DIMM_B1")];
+        unique_slots(&mut v, &["BANK 0".into(), "BANK 1".into()]);
+        assert_eq!(v[0].slot, "DIMM_A1");
     }
 
     #[test]

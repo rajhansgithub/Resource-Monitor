@@ -1803,9 +1803,9 @@ impl Ui {
     fn class(&self) -> grid::Class {
         match self.page {
             Page::Overview => grid::Class::Overview,
-            // the Server Room fills the window
+            // their own layouts (the Monitor pages, the Server Room), the whole width
             Page::Achievements | Page::Monitor | Page::FullSpeed => grid::Class::Fill,
-            // an ordered list: one column, never gridded
+            // an ordered list: columns filled top to bottom
             Page::Metrics => grid::Class::List,
             p if p.panel().is_some() => grid::Class::Insights,
             _ => grid::Class::Settings,
@@ -1818,16 +1818,12 @@ impl Ui {
         (self.cw - self.sc(PAGE_PAD) - l).max(self.sc(240))
     }
 
-    /// Left and right edges of the cards: 24 DIP margins; the old column below
-    /// ~1100 DIP, up to 2400 DIP wide above (`grid::content_w`). A capped block
-    /// is centred in the room there is; the Server Room fills it.
+    /// Left and right edges of the cards: 24 DIP margins, and every page fills
+    /// the room between them at every width (`grid::content_w`); wide windows
+    /// get more columns instead of a centred strip.
     fn col(&self) -> (i32, i32) {
-        let l0 = self.content_x() + self.sc(PAGE_PAD);
-        let class = self.class();
-        let avail = self.avail_w();
-        let w = grid::content_w(class, avail, self.dpi);
-        let l = if class == grid::Class::Fill { l0 } else { grid::centred(l0, avail, w) };
-        (l, l + w)
+        let l = self.content_x() + self.sc(PAGE_PAD);
+        (l, l + grid::content_w(self.class(), self.avail_w(), self.dpi))
     }
 
     fn view(&self) -> (i32, i32) {
@@ -1941,7 +1937,7 @@ impl Ui {
 
         // Page.
         let class = self.class();
-        let cols_n = if class == grid::Class::List { grid::list_cols(self.avail_w(), self.dpi) } else { grid::card_cols(class, r - l, self.dpi) };
+        let cols_n = grid::card_cols(class, r - l, self.dpi);
         let defs = self.page_defs(self.page);
         // Insights: headline, visual and chart left; items (and Bag Guard) right.
         let has_panel = defs.iter().any(|d| matches!(d, Def::Panel(i) if self.panels.get(*i).is_some()));
@@ -2160,8 +2156,9 @@ impl Ui {
     /// equal columns from content y `y`, row by row, left to right, every row as
     /// tall as its tallest card. Controls are added in that same order, so Tab
     /// follows the reading order. Returns the y for what comes next.
-    /// On the Metrics page (`list`) the cards of the ordered list stay one column
-    /// and any other card goes in the grid.
+    /// On the Metrics page (`list`) the cards of the ordered list fill the
+    /// columns top to bottom (`grid::place_down`), so up and down still mean up
+    /// and down; any other card goes in the grid.
     #[allow(clippy::too_many_arguments)]
     fn flow(&self, run: &mut Vec<Def>, l: i32, r: i32, mut y: i32, n: usize, list: bool, controls: &mut Vec<Control>, blocks: &mut Vec<Block>) -> i32 {
         let is_list = |d: &Def| list && matches!(d, Def::Card { cells, .. } if cells.iter().any(|c| matches!(c, Cell::Ctl { id, .. } if (ID_MTOG..ID_MDN + 20).contains(id))));
@@ -2169,15 +2166,19 @@ impl Ui {
             let first = is_list(&run[0]);
             let len = run.iter().take_while(|d| is_list(d) == first).count();
             let mut seg: Vec<Def> = run.drain(..len).collect();
-            y = self.flow_seg(&mut seg, l, r, y, if first { 1 } else { n }, controls, blocks);
+            y = self.flow_seg(&mut seg, l, r, y, n, first, controls, blocks);
         }
         y
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn flow_seg(&self, run: &mut Vec<Def>, l: i32, r: i32, y: i32, n: usize, controls: &mut Vec<Control>, blocks: &mut Vec<Block>) -> i32 {
-        let heights: Vec<i32> = run.iter().map(|d| if matches!(d, Def::Summary(_)) { self.sc(SUMMARY_H) } else { self.sc(ROW_H) }).collect();
-        let (cells, bottom) = grid::place(l, r, n, grid::gap(n, self.dpi), y, &heights);
+    fn flow_seg(&self, run: &mut Vec<Def>, l: i32, r: i32, y: i32, n: usize, down: bool, controls: &mut Vec<Control>, blocks: &mut Vec<Block>) -> i32 {
+        let (cells, bottom) = if down {
+            grid::place_down(l, r, n, grid::gap(n, self.dpi), y, run.len(), self.sc(ROW_H))
+        } else {
+            let heights: Vec<i32> = run.iter().map(|d| if matches!(d, Def::Summary(_)) { self.sc(SUMMARY_H) } else { self.sc(ROW_H) }).collect();
+            grid::place(l, r, n, grid::gap(n, self.dpi), y, &heights)
+        };
         for (d, c) in run.drain(..).zip(cells) {
             let rect = Rect { l: c.0, t: c.1, r: c.2, b: c.3 };
             match d {

@@ -988,16 +988,9 @@ impl Monitor {
         y += vk.len().div_ceil(per) as i32 * (th + gap);
         }
 
-        // Sections.
-        let cols: i32 = if w < self.sc(720) {
-            1
-        } else if w < self.sc(1240) {
-            2
-        } else if w < self.sc(1720) {
-            3
-        } else {
-            4
-        };
+        // Sections: 1 to 4 columns, 6 on a wide or ultrawide window (CPU, memory,
+        // GPU, disks and network side by side in one row; Bluetooth beside This PC).
+        let cols = sec_cols(w, self.dpi);
         let mut items: Vec<(Sec, i32)> = vec![(Sec::Cpu, cols.min(2)), (Sec::Mem, 1)];
         if self.has_gpu() {
             items.push((Sec::Gpu, 1));
@@ -1006,9 +999,10 @@ impl Monitor {
         items.push((Sec::Disk, wide));
         items.push((Sec::Net, wide));
         if self.has_bt() {
-            items.push((Sec::Bt, 1));
+            items.push((Sec::Bt, if cols >= 6 { 2 } else { 1 }));
         }
-        items.push((Sec::Sys, cols));
+        let sys = if cols >= 6 && self.has_bt() { cols - 2 } else { cols };
+        items.push((Sec::Sys, sys));
         items.push((Sec::Procs, cols));
         // Pack into rows; the last card of a short row takes the rest of it.
         let mut rows: Vec<Vec<(Sec, i32)>> = Vec::new();
@@ -1456,6 +1450,20 @@ impl Monitor {
 impl Default for Monitor {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Columns of the Monitor page's section grid for a content width `w` px: 1
+/// below 720 DIP, 2 below 1240, 3 below 1720, 4 below 2600, then 6, so a column
+/// is never narrower than at the 3-column break.
+pub(crate) fn sec_cols(w: i32, dpi: u32) -> i32 {
+    let s = |v: i32| (v * dpi as i32 + 48) / 96;
+    match w {
+        w if w < s(720) => 1,
+        w if w < s(1240) => 2,
+        w if w < s(1720) => 3,
+        w if w < s(2600) => 4,
+        _ => 6,
     }
 }
 
