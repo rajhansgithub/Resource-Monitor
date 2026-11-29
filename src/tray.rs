@@ -25,6 +25,15 @@ fn taskbar_light() -> bool {
         != 0
 }
 
+/// Tooltip text; a portable copy says so, to tell its icon from the installed app's.
+fn tip_text(s: &str) -> String {
+    if crate::util::is_portable() {
+        format!("[Portable] {s}")
+    } else {
+        s.to_string()
+    }
+}
+
 /// DPI-correct small icon: the eggshell tile on a light taskbar, else the dark one.
 fn load(light: bool) -> HICON {
     let mut icon = crate::logo::icon(!light, false);
@@ -82,7 +91,7 @@ impl Tray {
         d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         d.uCallbackMessage = WM_TRAY;
         d.hIcon = self.icon;
-        copy(&mut d.szTip, if self.last_tip.is_empty() { "Resource Monitor" } else { &self.last_tip });
+        copy(&mut d.szTip, &tip_text(if self.last_tip.is_empty() { "Resource Monitor" } else { &self.last_tip }));
         unsafe {
             Shell_NotifyIconW(NIM_DELETE, &d);
             self.added = Shell_NotifyIconW(NIM_ADD, &d) != 0;
@@ -98,7 +107,7 @@ impl Tray {
         self.last_tip = s.to_string();
         let mut d = self.base();
         d.uFlags = NIF_TIP | NIF_SHOWTIP;
-        copy(&mut d.szTip, s);
+        copy(&mut d.szTip, &tip_text(s));
         unsafe {
             if Shell_NotifyIconW(NIM_MODIFY, &d) == 0 {
                 self.add();

@@ -22,6 +22,10 @@ const MARK: &str = "shell-icons.txt";
 
 /// Run the refresh once for this version (background thread, a few seconds after start).
 pub fn refresh_once() {
+    // Shortcuts point at the installed app; a portable copy must not repoint them to itself.
+    if crate::util::is_portable() {
+        return;
+    }
     let mark = data_dir().join(MARK);
     let ver = env!("CARGO_PKG_VERSION");
     if std::fs::read_to_string(&mark).is_ok_and(|s| s.trim() == ver) {

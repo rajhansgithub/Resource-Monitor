@@ -31,6 +31,10 @@ fn value(k: HKEY, name: &str) -> Option<String> {
 }
 
 pub fn enabled() -> bool {
+    // The Run entry belongs to the installed app; a portable copy never reads or writes it.
+    if crate::util::is_portable() {
+        return false;
+    }
     open()
         .map(|k| {
             let v = value(k, NAME);
@@ -41,6 +45,9 @@ pub fn enabled() -> bool {
 }
 
 pub fn set(on: bool) {
+    if crate::util::is_portable() {
+        return;
+    }
     let Some(k) = open() else { return };
     let name = wide(NAME);
     unsafe {
@@ -58,6 +65,9 @@ pub fn set(on: bool) {
 
 /// If the exe moved since autostart was enabled, point the entry at the new path.
 pub fn refresh_path() {
+    if crate::util::is_portable() {
+        return;
+    }
     let Some(k) = open() else { return };
     let cur = value(k, NAME);
     unsafe { RegCloseKey(k) };

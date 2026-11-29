@@ -28,6 +28,16 @@ use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const MAIN_CLASS: &str = "ResourceMonitor.Main";
+/// Main class of a portable copy (`util::is_portable`), so a second launch finds its own copy.
+pub const PORTABLE_MAIN_CLASS: &str = "ResourceMonitor.Main.Portable";
+
+pub fn main_class() -> &'static str {
+    if crate::util::is_portable() {
+        PORTABLE_MAIN_CLASS
+    } else {
+        MAIN_CLASS
+    }
+}
 pub const WM_APP_ACTIVATE: u32 = WM_APP + 2;
 /// History length in samples (1 hour at the default 1 s interval).
 pub const HIST: usize = 3600;
@@ -437,7 +447,7 @@ fn guid_eq(a: &windows_sys::core::GUID, b: &windows_sys::core::GUID) -> bool {
 
 pub fn create(hinst: HINSTANCE, after_update: bool) -> Option<()> {
     unsafe {
-        let cls = wide(MAIN_CLASS);
+        let cls = wide(main_class());
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(main_proc),
@@ -488,7 +498,11 @@ pub fn create(hinst: HINSTANCE, after_update: bool) -> Option<()> {
                 ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, std::ptr::null_mut());
             }
         }
-        let s = Settings::load();
+        let mut s = Settings::load();
+        if crate::util::is_portable() && !crate::util::find_window(MAIN_CLASS).is_null() {
+            // The installed app already has its widget beside the tray; two would sit on top of each other.
+            s.visible = false;
+        }
         let first_run = s.first_run;
         let pick_look = s.look.is_none();
         crate::look::set(s.look.unwrap_or(crate::look::Look::Lime));
@@ -573,7 +587,7 @@ pub fn create(hinst: HINSTANCE, after_update: bool) -> Option<()> {
                 a.ach_unlocked(pending);
             }
         }
-        if a.m.s.auto_update && !after_update {
+        if a.m.s.auto_update && !after_update && !crate::util::is_portable() {
             // Once per start, in the background. No repeated checks.
             crate::update::check(hwnd as isize, false);
         }

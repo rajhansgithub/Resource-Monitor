@@ -2,8 +2,10 @@ name: build
 
 on:
   push:
+    # No v* tag trigger: releases are built and published on a dev PC (tools/release-local.ps1),
+    # which creates the tag; a tag build here would replace those files 25 min later.
+    # A CI-built release is still possible by hand: workflow_dispatch with a tag.
     branches: ["**"]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
     inputs:
