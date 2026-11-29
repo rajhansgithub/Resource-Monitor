@@ -334,18 +334,28 @@ fn paired_addrs() -> Vec<(u64, bool)> {
     out
 }
 
+/// Endpoint id of each paired device: (id, remote address, Classic).
+fn aep_ids() -> Vec<(String, u64, bool)> {
+    let Some(local) = local_radio() else { return Vec::new() };
+    paired_addrs()
+        .into_iter()
+        .map(|(remote, classic)| {
+            let id = if classic {
+                format!("Bluetooth#Bluetooth{}-{}", colon_addr(local), colon_addr(remote))
+            } else {
+                format!("BluetoothLE#BluetoothLE{}-{}", colon_addr(local), colon_addr(remote))
+            };
+            (id, remote, classic)
+        })
+        .collect()
+}
+
 /// The paired endpoints fetched one by one (empty when the radio or the nodes can't be read).
 fn direct_aeps() -> Vec<Aep> {
     use windows_sys::Win32::Devices::DeviceQuery::{DevFreeObjectProperties, DevGetObjectProperties};
-    let Some(local) = local_radio() else { return Vec::new() };
     let req: Vec<DEVPROPCOMPKEY> = REQUESTED.iter().map(|k| compkey(*k)).collect();
     let mut out = Vec::new();
-    for (remote, classic) in paired_addrs() {
-        let id = if classic {
-            format!("Bluetooth#Bluetooth{}-{}", colon_addr(local), colon_addr(remote))
-        } else {
-            format!("BluetoothLE#BluetoothLE{}-{}", colon_addr(local), colon_addr(remote))
-        };
+    for (id, remote, classic) in aep_ids() {
         let w = wide(&id);
         let mut n: u32 = 0;
         let mut props: *mut DEVPROPERTY = null_mut();
@@ -1129,6 +1139,26 @@ pub fn debug_report() -> String {
         );
     }
 
+    // The page also gets Sony's own levels (the reader thread's workers): the same here.
+    let wanted: Vec<(u64, u128)> = shown.iter().filter(|d| d.connected && d.battery.is_none()).filter_map(|d| Some((d.addr?, d.sony?))).collect();
+    if !wanted.is_empty() {
+        let mut sony = super::sony::Sony::default();
+        sony.tick(&wanted);
+        let t = std::time::Instant::now();
+        while sony.levels().len() < wanted.len() && t.elapsed() < std::time::Duration::from_secs(8) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let mut page = shown.clone();
+        apply_sony(&mut page, &sony.levels());
+        let _ = writeln!(o, "With Sony's channel (after {} ms):", t.elapsed().as_millis());
+        for d in page.iter().filter(|d| d.sony.is_some()) {
+            let _ = writeln!(o, "{} | battery {:?} | left {:?} | right {:?} | case {:?} | charging {:?}", d.name, d.battery, d.left, d.right, d.case, d.charging);
+        }
+        // Workers close their channels before section 8 opens its own.
+        drop(sony);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+    }
+
     let _ = writeln!(o, "\n== 2. Device nodes with a battery level ==");
     let filter = DEVPROP_FILTER_EXPRESSION {
         Operator: DEVPROP_OPERATOR_EXISTS,
@@ -1162,35 +1192,25 @@ pub fn debug_report() -> String {
     let _ = writeln!(o, "\n== 3. Bluetooth endpoints, all properties ==");
     let mut containers: Vec<u128> = Vec::new();
     let mut addrs: Vec<u64> = Vec::new();
-    // Only the two Bluetooth protocols: unfiltered, Device Query waits on network discovery.
-    let mut classic = GUID::from_u128(PROTO_CLASSIC);
-    let mut le = GUID::from_u128(PROTO_LE);
-    let term = |op, ty, size: usize, buf: *mut c_void| DEVPROP_FILTER_EXPRESSION {
-        Operator: op,
-        Property: DEVPROPERTY { CompKey: compkey(K_PROTOCOL), Type: ty, BufferSize: size as u32, Buffer: buf },
-    };
-    let gsize = std::mem::size_of::<GUID>();
-    let proto = [
-        term(DEVPROP_OPERATOR_OR_OPEN, DEVPROP_TYPE_EMPTY, 0, null_mut()),
-        term(DEVPROP_OPERATOR_EQUALS, DEVPROP_TYPE_GUID, gsize, &mut classic as *mut GUID as *mut c_void),
-        term(DEVPROP_OPERATOR_EQUALS, DEVPROP_TYPE_GUID, gsize, &mut le as *mut GUID as *mut c_void),
-        term(DEVPROP_OPERATOR_OR_CLOSE, DEVPROP_TYPE_EMPTY, 0, null_mut()),
-    ];
-    match Objects::get_hr(DevObjectTypeAEP, DevQueryFlagAllProperties as u32, &[], &proto) {
-        Err(hr) => {
-            let _ = writeln!(o, "Device Query failed: hr 0x{:08x}", hr as u32);
+    // One by one by id: an endpoint query can wait 30 s on network discovery.
+    for (id, remote, _) in aep_ids() {
+        use windows_sys::Win32::Devices::DeviceQuery::{DevFreeObjectProperties, DevGetObjectProperties};
+        let w = wide(&id);
+        let mut n: u32 = 0;
+        let mut props: *mut DEVPROPERTY = null_mut();
+        // SAFETY: NUL-terminated id; no keys asked (all properties); valid out pointers.
+        let hr = unsafe { DevGetObjectProperties(DevObjectTypeAEP, w.as_ptr(), DevQueryFlagAllProperties as u32, 0, null(), &mut n, &mut props) };
+        if hr < 0 || props.is_null() {
+            let _ = writeln!(o, "{id}: not found (hr 0x{:08x})", hr as u32);
+            continue;
         }
-        Ok(objs) => {
-            for (id, props) in objs.iter() {
-                let a = parse_aep(props);
-                if (a.protocol != PROTO_CLASSIC && a.protocol != PROTO_LE) || a.paired != Some(true) {
-                    continue;
-                }
-                containers.extend(a.container);
-                addrs.extend(addr_from_aep_id(&id));
-                dump_props(&mut o, &id, props);
-            }
-        }
+        // SAFETY: `props` holds `n` entries until DevFreeObjectProperties.
+        let list = unsafe { std::slice::from_raw_parts(props, n as usize) };
+        containers.extend(parse_aep(list).container);
+        addrs.push(remote);
+        dump_props(&mut o, &id, list);
+        // SAFETY: frees what DevGetObjectProperties returned; `list` is not used after.
+        unsafe { DevFreeObjectProperties(n, props) };
     }
     containers.sort_unstable();
     containers.dedup();
