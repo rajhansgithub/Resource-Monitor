@@ -468,6 +468,7 @@ pub fn app_name(id: &str, packaged: bool) -> String {
             "firefox" => "Firefox".into(),
             "ms-teams" | "teams" => "Teams".into(),
             "obs64" | "obs32" => "OBS Studio".into(),
+            "rundll32" => "Windows".into(),
             _ => stem.to_string(),
         };
     }
@@ -479,6 +480,8 @@ pub fn app_name(id: &str, packaged: bool) -> String {
         "MSTeams" => "Teams".into(),
         "SkypeApp" => "Skype".into(),
         "549981C3F5F10" => "Cortana".into(),
+        "immersivecontrolpanel" => "Settings".into(),
+        "CBS" => "Windows".into(),
         _ => split_camel(last),
     }
 }
@@ -603,6 +606,8 @@ mod tests {
         assert_eq!(app_name("Microsoft.WindowsCamera_8wekyb3d8bbwe", true), "Camera");
         assert_eq!(app_name("Microsoft.YourPhone_8wekyb3d8bbwe", true), "Your Phone");
         assert_eq!(app_name("MSTeams_8wekyb3d8bbwe", true), "Teams");
+        assert_eq!(app_name("windows.immersivecontrolpanel_cw5n1h2txyewy", true), "Settings");
+        assert_eq!(app_name("MicrosoftWindows.Client.CBS_cw5n1h2txyewy", true), "Windows");
     }
 
     #[test]
