@@ -949,8 +949,16 @@ impl Pen<'_, '_> {
             let x = 34.9 + i as f32 * 4.3;
             self.line(&[(x, 7.0), (x, 15.0)], 2.0, ink);
         }
-        self.stroke(&[(36.0, 40.0), (64.0, 40.0), (57.0, 53.0), (43.0, 53.0), (36.0, 40.0)], ink);
-        self.line(&[(50.0, 53.0), (50.0, 78.0)], 18.0, fg.with_a(40));
+        self.stroke(&[(36.0, 40.0), (64.0, 40.0), (59.0, 53.0), (41.0, 53.0), (36.0, 40.0)], ink);
+        // A cut length of cable: straight sides, square ends, solid.
+        let tr = self.track();
+        self.fill(41.0, 53.0, 18.0, 25.0, 0.0, tr);
+        self.stroke(&[(41.0, 53.0), (41.0, 78.0), (59.0, 78.0), (59.0, 53.0)], ink);
+        // Packets run the whole length and are cut off by its ends (no fading).
+        let old = self.cv.clip();
+        let cr = self.rect(41.0, 53.0, 18.0, 25.0);
+        let cr = old.map_or(cr, |o| Rect { l: cr.l.max(o.l), t: cr.t.max(o.t), r: cr.r.min(o.r), b: cr.b.min(o.b) });
+        self.cv.set_clip(Some(cr));
         let mut pts = |lv: f32, ph: f32, off: f32, col: Rgba, inward: bool| {
             let n = (2.0 + lv * 4.0).round() as usize;
             for i in 0..n {
@@ -958,12 +966,12 @@ impl Pen<'_, '_> {
                 if inward {
                     t = 1.0 - t;
                 }
-                let a = ((t * PI).sin() * 255.0) as u8;
-                self.disc(50.0 + off, 53.0 + t * 25.0, 2.1, col.with_a(a));
+                self.disc(50.0 + off, 50.5 + t * 30.0, 2.1, col);
             }
         };
         pts(v.down, an.pd, -4.5, fill, true);
         pts(v.up, an.pu, 4.5, fg, false);
+        self.cv.set_clip(old);
     }
 
     // Wi-Fi: a 108° fan of three bands over a dot at (50, 80).
