@@ -94,6 +94,8 @@ pub struct BtDevice {
     /// Hands-Free is on but never connected (its endpoints are all unplugged): no level
     /// until Windows sets the link up again.
     pub hands_free_idle: bool,
+    /// Sony's own channel (its RFCOMM service id), for left / right / case levels.
+    pub sony: Option<u128>,
 }
 
 // ---- property keys (from the Windows SDK headers: devpkey.h, devpropdef.h, BluetoothAEP) ----
@@ -332,18 +334,28 @@ fn paired_addrs() -> Vec<(u64, bool)> {
     out
 }
 
+/// Endpoint id of each paired device: (id, remote address, Classic).
+fn aep_ids() -> Vec<(String, u64, bool)> {
+    let Some(local) = local_radio() else { return Vec::new() };
+    paired_addrs()
+        .into_iter()
+        .map(|(remote, classic)| {
+            let id = if classic {
+                format!("Bluetooth#Bluetooth{}-{}", colon_addr(local), colon_addr(remote))
+            } else {
+                format!("BluetoothLE#BluetoothLE{}-{}", colon_addr(local), colon_addr(remote))
+            };
+            (id, remote, classic)
+        })
+        .collect()
+}
+
 /// The paired endpoints fetched one by one (empty when the radio or the nodes can't be read).
 fn direct_aeps() -> Vec<Aep> {
     use windows_sys::Win32::Devices::DeviceQuery::{DevFreeObjectProperties, DevGetObjectProperties};
-    let Some(local) = local_radio() else { return Vec::new() };
     let req: Vec<DEVPROPCOMPKEY> = REQUESTED.iter().map(|k| compkey(*k)).collect();
     let mut out = Vec::new();
-    for (remote, classic) in paired_addrs() {
-        let id = if classic {
-            format!("Bluetooth#Bluetooth{}-{}", colon_addr(local), colon_addr(remote))
-        } else {
-            format!("BluetoothLE#BluetoothLE{}-{}", colon_addr(local), colon_addr(remote))
-        };
+    for (id, remote, classic) in aep_ids() {
         let w = wide(&id);
         let mut n: u32 = 0;
         let mut props: *mut DEVPROPERTY = null_mut();
@@ -626,12 +638,34 @@ fn merge(aeps: Vec<Aep>, bat: &Batteries, services: &HashMap<u64, Classic>) -> V
         }
         acc.dev.kind = kind_from(acc.major, acc.minor, acc.appearance, &acc.dev.name);
         let audio = matches!(acc.dev.kind, Kind::Earbuds | Kind::Headphones | Kind::Headset);
+        acc.dev.sony = acc
+            .addrs
+            .iter()
+            .filter_map(|x| services.get(x))
+            .find_map(|c| [super::sony::SVC_V2, super::sony::SVC_V1].into_iter().find(|s| c.services.contains(s)));
         acc.dev.hands_free_off = audio
             && acc.dev.battery.is_none()
             && acc.addrs.iter().filter_map(|x| services.get(x)).any(|c| !c.services.is_empty() && !c.has(SVC_HANDS_FREE));
         out.push(acc.dev);
     }
     out
+}
+
+/// Fills levels from Sony's own channel: left, right and case, or one battery.
+fn apply_sony(list: &mut [BtDevice], levels: &HashMap<u64, super::sony::Level>) {
+    for d in list.iter_mut() {
+        let Some(l) = d.addr.and_then(|a| levels.get(&a)) else { continue };
+        if l.left.is_some() || l.right.is_some() {
+            d.left = l.left;
+            d.right = l.right;
+            d.case = l.case;
+        } else if d.battery.is_none() {
+            d.battery = l.single;
+        }
+        if d.charging.is_none() {
+            d.charging = l.charging;
+        }
+    }
 }
 
 /// Adds what Logitech devices report over HID++: the level (and charging) for a paired
@@ -1063,6 +1097,39 @@ fn addr_from_instance(id: &str) -> Option<u64> {
 // ---------------------------------------------------------------------------------------------
 
 /// Writes [`debug_report`] to `%LOCALAPPDATA%\ResourceMonitor\bluetooth-debug.txt`.
+/// `--bt-watch`: runs the page's own reader (cache, Logitech hold, Sony channel, AirPods
+/// module) for 40 s and writes what the page would show every 5 s to bluetooth-watch.txt.
+pub fn write_watch() -> Option<std::path::PathBuf> {
+    use std::fmt::Write;
+    let mut r = BtReader::default();
+    let mut o = String::new();
+    let t = std::time::Instant::now();
+    let first = r.latest();
+    let _ = writeln!(o, "at start (saved list): {} device(s)", first.len());
+    for d in first.iter() {
+        let _ = writeln!(o, "    {}", watch_line(d));
+    }
+    while t.elapsed() < std::time::Duration::from_secs(40) {
+        r.request();
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        let list = r.latest();
+        let _ = writeln!(o, "after {} s:", t.elapsed().as_secs());
+        for d in list.iter() {
+            let _ = writeln!(o, "    {}", watch_line(d));
+        }
+    }
+    let path = crate::util::data_dir().join("bluetooth-watch.txt");
+    std::fs::write(&path, o.replace('\n', "\r\n")).ok()?;
+    Some(path)
+}
+
+fn watch_line(d: &BtDevice) -> String {
+    format!(
+        "{} | connected {} | battery {:?} | left {:?} | right {:?} | case {:?} | charging {:?} | receiver {}",
+        d.name, d.connected, d.battery, d.left, d.right, d.case, d.charging, d.receiver
+    )
+}
+
 pub fn write_debug_report() -> Option<std::path::PathBuf> {
     let path = crate::util::data_dir().join("bluetooth-debug.txt");
     std::fs::write(&path, debug_report().replace('\n', "\r\n")).ok()?;
@@ -1089,19 +1156,40 @@ pub fn debug_report() -> String {
     let _ = writeln!(o, "paired device nodes: {}", time(&|| format!("{} address(es)", paired_addrs().len())));
     let _ = writeln!(o, "endpoints one by one: {}", time(&|| format!("{} found", direct_aeps().len())));
     let _ = writeln!(o, "endpoint query, paired + protocol: {}", time(&|| format!("{:?} found", query_aeps(Filter::PairedBluetooth).map(|v| v.len()))));
-    let _ = writeln!(o, "endpoint query, protocol only: {}", time(&|| format!("{:?} found", query_aeps(Filter::Bluetooth).map(|v| v.len()))));
+    // "Protocol only" is left out: on some PCs it waits 30 s for network discovery.
     let _ = writeln!(o, "battery nodes: {}", time(&|| format!("{} found", battery_nodes().len())));
     let _ = writeln!(o, "classic services: {}", time(&|| format!("{} device(s)", classic_services().len())));
     let _ = writeln!(o, "audio endpoints: {}", time(&|| format!("{} endpoint(s)", super::btaudio::endpoints().len())));
     let _ = writeln!(o, "logitech hid++: {}", time(&|| format!("{} answered", super::logi::Logi::default().read().len())));
 
     let _ = writeln!(o, "\n== 1. What the Bluetooth page shows ==");
-    for d in read() {
+    let shown = read();
+    for d in &shown {
         let _ = writeln!(
             o,
-            "{} | kind {:?} | connected {} | battery {:?} | classic {} le {} | hands-free off {} | hands-free idle {} | mic off {} | receiver {} | container {}",
-            d.name, d.kind, d.connected, d.battery, d.classic, d.le, d.hands_free_off, d.hands_free_idle, d.mic_off, d.receiver, d.id
+            "{} | kind {:?} | connected {} | battery {:?} | classic {} le {} | hands-free off {} | hands-free idle {} | mic off {} | receiver {} | sony {} | container {}",
+            d.name, d.kind, d.connected, d.battery, d.classic, d.le, d.hands_free_off, d.hands_free_idle, d.mic_off, d.receiver, d.sony.is_some(), d.id
         );
+    }
+
+    // The page also gets Sony's own levels (the reader thread's workers): the same here.
+    let wanted: Vec<(u64, u128)> = shown.iter().filter(|d| d.connected && d.battery.is_none()).filter_map(|d| Some((d.addr?, d.sony?))).collect();
+    if !wanted.is_empty() {
+        let mut sony = super::sony::Sony::default();
+        sony.tick(&wanted);
+        let t = std::time::Instant::now();
+        while sony.levels().len() < wanted.len() && t.elapsed() < std::time::Duration::from_secs(8) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let mut page = shown.clone();
+        apply_sony(&mut page, &sony.levels());
+        let _ = writeln!(o, "With Sony's channel (after {} ms):", t.elapsed().as_millis());
+        for d in page.iter().filter(|d| d.sony.is_some()) {
+            let _ = writeln!(o, "{} | battery {:?} | left {:?} | right {:?} | case {:?} | charging {:?}", d.name, d.battery, d.left, d.right, d.case, d.charging);
+        }
+        // Workers close their channels before section 8 opens its own.
+        drop(sony);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
     }
 
     let _ = writeln!(o, "\n== 2. Device nodes with a battery level ==");
@@ -1137,35 +1225,25 @@ pub fn debug_report() -> String {
     let _ = writeln!(o, "\n== 3. Bluetooth endpoints, all properties ==");
     let mut containers: Vec<u128> = Vec::new();
     let mut addrs: Vec<u64> = Vec::new();
-    // Only the two Bluetooth protocols: unfiltered, Device Query waits on network discovery.
-    let mut classic = GUID::from_u128(PROTO_CLASSIC);
-    let mut le = GUID::from_u128(PROTO_LE);
-    let term = |op, ty, size: usize, buf: *mut c_void| DEVPROP_FILTER_EXPRESSION {
-        Operator: op,
-        Property: DEVPROPERTY { CompKey: compkey(K_PROTOCOL), Type: ty, BufferSize: size as u32, Buffer: buf },
-    };
-    let gsize = std::mem::size_of::<GUID>();
-    let proto = [
-        term(DEVPROP_OPERATOR_OR_OPEN, DEVPROP_TYPE_EMPTY, 0, null_mut()),
-        term(DEVPROP_OPERATOR_EQUALS, DEVPROP_TYPE_GUID, gsize, &mut classic as *mut GUID as *mut c_void),
-        term(DEVPROP_OPERATOR_EQUALS, DEVPROP_TYPE_GUID, gsize, &mut le as *mut GUID as *mut c_void),
-        term(DEVPROP_OPERATOR_OR_CLOSE, DEVPROP_TYPE_EMPTY, 0, null_mut()),
-    ];
-    match Objects::get_hr(DevObjectTypeAEP, DevQueryFlagAllProperties as u32, &[], &proto) {
-        Err(hr) => {
-            let _ = writeln!(o, "Device Query failed: hr 0x{:08x}", hr as u32);
+    // One by one by id: an endpoint query can wait 30 s on network discovery.
+    for (id, remote, _) in aep_ids() {
+        use windows_sys::Win32::Devices::DeviceQuery::{DevFreeObjectProperties, DevGetObjectProperties};
+        let w = wide(&id);
+        let mut n: u32 = 0;
+        let mut props: *mut DEVPROPERTY = null_mut();
+        // SAFETY: NUL-terminated id; no keys asked (all properties); valid out pointers.
+        let hr = unsafe { DevGetObjectProperties(DevObjectTypeAEP, w.as_ptr(), DevQueryFlagAllProperties as u32, 0, null(), &mut n, &mut props) };
+        if hr < 0 || props.is_null() {
+            let _ = writeln!(o, "{id}: not found (hr 0x{:08x})", hr as u32);
+            continue;
         }
-        Ok(objs) => {
-            for (id, props) in objs.iter() {
-                let a = parse_aep(props);
-                if (a.protocol != PROTO_CLASSIC && a.protocol != PROTO_LE) || a.paired != Some(true) {
-                    continue;
-                }
-                containers.extend(a.container);
-                addrs.extend(addr_from_aep_id(&id));
-                dump_props(&mut o, &id, props);
-            }
-        }
+        // SAFETY: `props` holds `n` entries until DevFreeObjectProperties.
+        let list = unsafe { std::slice::from_raw_parts(props, n as usize) };
+        containers.extend(parse_aep(list).container);
+        addrs.push(remote);
+        dump_props(&mut o, &id, list);
+        // SAFETY: frees what DevGetObjectProperties returned; `list` is not used after.
+        unsafe { DevFreeObjectProperties(n, props) };
     }
     containers.sort_unstable();
     containers.dedup();
@@ -1208,8 +1286,31 @@ pub fn debug_report() -> String {
 
     let _ = writeln!(o, "\n== 7. Logitech HID collections (HID++ battery) ==");
     super::logi::report(&mut o);
-    for d in super::logi::Logi::default().read() {
-        let _ = writeln!(o, "HID++ answer: {} | {:?} | battery {:?} | charging {:?} | receiver {} | container {}", d.name, d.kind, d.battery, d.charging, d.receiver, d.container.map(guid_string).unwrap_or_default());
+    // A sleeping mouse answers nothing: keep asking for up to 20 s (move it meanwhile).
+    let mut lg = super::logi::Logi::default();
+    let t = std::time::Instant::now();
+    let mut answers = lg.read();
+    while answers.is_empty() && t.elapsed() < std::time::Duration::from_secs(20) {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        answers = super::logi::Logi::default().read();
+    }
+    let _ = writeln!(o, "HID++: {} answer(s) after {} ms", answers.len(), t.elapsed().as_millis());
+    for d in answers {
+        let _ = writeln!(o, "HID++ answer: {} | {:?} | battery {:?} | charging {:?} | receiver {} | container {} | {}", d.name, d.kind, d.battery, d.charging, d.receiver, d.container.map(guid_string).unwrap_or_default(), d.raw);
+    }
+    let _ = writeln!(o, "\n== 8. Sony channel (left / right / case) ==");
+    let sonys: Vec<&BtDevice> = shown.iter().filter(|d| d.sony.is_some()).collect();
+    if sonys.is_empty() {
+        let _ = writeln!(o, "No paired device lists Sony's service.");
+    }
+    for d in sonys {
+        let (Some(addr), Some(svc)) = (d.addr, d.sony) else { continue };
+        if !d.connected {
+            let _ = writeln!(o, "{} | not connected, not asked", d.name);
+            continue;
+        }
+        let _ = writeln!(o, "{} | {addr:012x} | service {}", d.name, guid_string(svc));
+        o.push_str(&super::sony::probe(addr, svc));
     }
     o
 }
@@ -1467,6 +1568,117 @@ pub fn kind_from(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Last known list, so the page and the overview card have the devices from the first frame
+// ---------------------------------------------------------------------------------------------
+
+/// Kinds in a fixed order, for the cache file.
+const KINDS: [Kind; 12] = [
+    Kind::Earbuds,
+    Kind::Headphones,
+    Kind::Headset,
+    Kind::Speaker,
+    Kind::Mouse,
+    Kind::Keyboard,
+    Kind::Gamepad,
+    Kind::Pen,
+    Kind::Phone,
+    Kind::Watch,
+    Kind::Computer,
+    Kind::Other,
+];
+
+/// Cache file format version (first line).
+const CACHE_HEAD: &str = "resmon-bt-cache 1";
+
+fn cache_path() -> std::path::PathBuf {
+    crate::util::data_dir().join("bluetooth-devices.txt")
+}
+
+/// One device as a tab-separated line (names never hold tabs or newlines; they are
+/// replaced to be safe).
+fn to_line(d: &BtDevice) -> String {
+    let o = |v: Option<u8>| v.map_or(String::new(), |v| v.to_string());
+    let b = |v: bool| if v { "1" } else { "0" };
+    let k = KINDS.iter().position(|k| *k == d.kind).unwrap_or(KINDS.len() - 1);
+    [
+        d.id.replace(['\t', '\n', '\r'], " "),
+        d.name.replace(['\t', '\n', '\r'], " "),
+        k.to_string(),
+        b(d.connected).into(),
+        o(d.battery),
+        o(d.left),
+        o(d.right),
+        o(d.case),
+        d.charging.map_or(String::new(), |c| b(c).into()),
+        b(d.le).into(),
+        b(d.classic).into(),
+        d.last_seen.map_or(String::new(), |v| v.to_string()),
+        b(d.hands_free_off).into(),
+        b(d.receiver).into(),
+        d.addr.map_or(String::new(), |v| format!("{v:x}")),
+        b(d.mic_off).into(),
+        b(d.hands_free_idle).into(),
+        d.sony.map_or(String::new(), |v| format!("{v:032x}")),
+    ]
+    .join("\t")
+}
+
+fn from_line(l: &str) -> Option<BtDevice> {
+    let f: Vec<&str> = l.split('\t').collect();
+    if f.len() < 17 || f[1].is_empty() {
+        return None;
+    }
+    let pct = |s: &str| s.parse::<u8>().ok().filter(|v| *v <= MAX_PCT);
+    let b = |s: &str| s == "1";
+    Some(BtDevice {
+        id: f[0].into(),
+        name: f[1].into(),
+        kind: f[2].parse::<usize>().ok().and_then(|k| KINDS.get(k).copied()).unwrap_or_default(),
+        connected: b(f[3]),
+        battery: pct(f[4]),
+        left: pct(f[5]),
+        right: pct(f[6]),
+        case: pct(f[7]),
+        charging: if f[8].is_empty() { None } else { Some(b(f[8])) },
+        le: b(f[9]),
+        classic: b(f[10]),
+        last_seen: f[11].parse().ok(),
+        hands_free_off: b(f[12]),
+        receiver: b(f[13]),
+        addr: u64::from_str_radix(f[14], 16).ok(),
+        mic_off: b(f[15]),
+        hands_free_idle: b(f[16]),
+        sony: f.get(17).and_then(|v| u128::from_str_radix(v, 16).ok()),
+    })
+}
+
+fn cache_text(list: &[BtDevice]) -> String {
+    let mut t = String::from(CACHE_HEAD);
+    for d in list {
+        t.push('\n');
+        t.push_str(&to_line(d));
+    }
+    t
+}
+
+fn parse_cache(t: &str) -> Vec<BtDevice> {
+    let mut lines = t.lines();
+    if lines.next() != Some(CACHE_HEAD) {
+        return Vec::new();
+    }
+    lines.filter_map(from_line).collect()
+}
+
+/// The list the last run saw (empty when there is none).
+pub fn load_cache() -> Vec<BtDevice> {
+    std::fs::read_to_string(cache_path()).map(|t| parse_cache(&t)).unwrap_or_default()
+}
+
+fn save_cache(list: &[BtDevice]) {
+    let _ = std::fs::write(cache_path(), cache_text(list));
+}
+
+// ---------------------------------------------------------------------------------------------
 // Background reader
 // ---------------------------------------------------------------------------------------------
 
@@ -1485,6 +1697,8 @@ type Shared = Arc<(Mutex<ReaderState>, Condvar)>;
 pub struct BtReader {
     s: Option<Shared>,
     latest: Arc<Vec<BtDevice>>,
+    /// The cache was looked at.
+    primed: bool,
 }
 
 impl BtReader {
@@ -1496,8 +1710,15 @@ impl BtReader {
         cv.notify_one();
     }
 
-    /// The newest finished read (empty until the first one lands).
+    /// The newest finished read; until the first one lands, the list the last run saw
+    /// (so Bluetooth is on screen from the app's first frame).
     pub fn latest(&mut self) -> Arc<Vec<BtDevice>> {
+        if !self.primed {
+            self.primed = true;
+            if self.latest.is_empty() && std::env::var_os("RESMON_BT_DEMO").is_none() {
+                self.latest = Arc::new(load_cache());
+            }
+        }
         if let Some(s) = &self.s {
             if let Some(d) = s.0.lock().unwrap_or_else(|e| e.into_inner()).done.take() {
                 self.latest = d;
@@ -1512,6 +1733,7 @@ impl BtReader {
             s.0.lock().unwrap_or_else(|e| e.into_inner()).done = None;
         }
         self.latest = Arc::default();
+        self.primed = true;
     }
 }
 
@@ -1522,21 +1744,56 @@ fn spawn() -> Shared {
         let (m, cv) = &*t;
         let mut logi = super::logi::Logi::default();
         let mut helper = super::btmod::Helper::default();
+        let mut sony = super::sony::Sony::default();
+        // Receiver devices' levels from the last run, if it was recent.
+        let recent = std::fs::metadata(cache_path()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() < 6 * 3600);
+        if recent {
+            logi.seed(
+                load_cache()
+                    .into_iter()
+                    .filter(|d| d.receiver && d.battery.is_some())
+                    .map(|d| super::logi::LogiDev { key: String::new(), name: d.name, kind: d.kind, battery: d.battery, charging: d.charging, container: None, receiver: true, raw: String::new() })
+                    .collect(),
+            );
+        }
         let demo_env = std::env::var_os("RESMON_BT_DEMO").is_some();
+        // The last read before the helper's levels went in, and what was published from it:
+        // new AirPods levels go out within seconds instead of waiting for the next read.
+        let mut base: Vec<BtDevice> = Vec::new();
+        let mut shown: Vec<BtDevice> = Vec::new();
+        // What the saved list holds (levels that arrive between reads go in on the next read).
+        let mut saved: Vec<BtDevice> = Vec::new();
+        let mut asked = std::time::Instant::now();
         loop {
             {
                 let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
                 while !st.job {
-                    let (g, to) = cv.wait_timeout(st, IDLE_STOP).unwrap_or_else(|e| e.into_inner());
+                    let live = helper.running() || sony.running();
+                    let wait = if live { HELPER_POLL } else { IDLE_STOP };
+                    let (g, _) = cv.wait_timeout(st, wait).unwrap_or_else(|e| e.into_inner());
                     st = g;
-                    // Nobody looked for a while (Monitor closed): stop the helper's BLE scan.
-                    if to.timed_out() && !st.job && helper.running() {
-                        drop(st);
-                        helper.tick(false);
-                        st = m.lock().unwrap_or_else(|e| e.into_inner());
+                    if st.job || !live {
+                        continue;
                     }
+                    drop(st);
+                    if asked.elapsed() >= IDLE_STOP {
+                        // Nobody looked for a while (Monitor closed): stop the helper's BLE scan
+                        // and close Sony's channels.
+                        helper.tick(false);
+                        sony.tick(&[]);
+                    } else {
+                        let mut list = base.clone();
+                        super::btmod::apply(&mut list, &helper.readings());
+                        apply_sony(&mut list, &sony.levels());
+                        if list != shown {
+                            shown = list.clone();
+                            m.lock().unwrap_or_else(|e| e.into_inner()).done = Some(Arc::new(list));
+                        }
+                    }
+                    st = m.lock().unwrap_or_else(|e| e.into_inner());
                 }
                 st.job = false;
+                asked = std::time::Instant::now();
             }
             let t0 = std::time::Instant::now();
             // CI: RESMON_BT_SLOW_MS makes each read take that long, like a PC whose Device
@@ -1551,7 +1808,18 @@ fn spawn() -> Shared {
             } else {
                 let mut list = read_with(&mut logi);
                 helper.tick(list.iter().any(super::btmod::is_apple));
+                let wanted: Vec<(u64, u128)> =
+                    list.iter().filter(|d| d.connected && d.battery.is_none()).filter_map(|d| Some((d.addr?, d.sony?))).collect();
+                sony.tick(&wanted);
+                base = list.clone();
                 super::btmod::apply(&mut list, &helper.readings());
+                apply_sony(&mut list, &sony.levels());
+                // An empty read can be the radio still starting: keep the last list then.
+                if !list.is_empty() && list != saved {
+                    save_cache(&list);
+                    saved = list.clone();
+                }
+                shown = list.clone();
                 list
             };
             let ms = t0.elapsed().as_secs_f32() * 1000.0;
@@ -1568,12 +1836,65 @@ fn spawn() -> Shared {
 /// The helper module stops when no read was asked for this long.
 const IDLE_STOP: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// While the helper runs, its new levels are published this often between reads.
+const HELPER_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// A Bluetooth read slower than this is logged to diagnostics.log.
 const SLOW_READ_MS: f32 = 500.0;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A receiver device's HID container is the receiver's, not the paired entry's: the
+    /// name still puts the level on the paired MX Master 4 (Rajhans's PC).
+    #[test]
+    fn logi_level_lands_by_name() {
+        let mut list = vec![
+            BtDevice { id: "{a93671a9-81a6-56dc-bc44-c4a734def258}".into(), name: "MX Master 3".into(), kind: Kind::Mouse, le: true, ..Default::default() },
+            BtDevice { id: "{dfce2314-8510-5755-bac4-74723b42e6ae}".into(), name: "MX Master 4".into(), kind: Kind::Mouse, le: true, ..Default::default() },
+        ];
+        let l = super::super::logi::LogiDev {
+            key: "k".into(),
+            name: "MX Master 4".into(),
+            kind: Kind::Mouse,
+            battery: Some(80),
+            charging: Some(false),
+            container: Some(0xc945480a_113c_11f1_b8f6_acf23c355028),
+            receiver: true,
+            raw: String::new(),
+        };
+        merge_logi(&mut list, vec![l]);
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[1].battery, list[1].connected, list[1].receiver), (Some(80), true, true));
+        assert_eq!(list[0].battery, None);
+    }
+
+    /// The cache brings back every field the page and the fix button use.
+    #[test]
+    fn cache_round_trip() {
+        let a = BtDevice {
+            id: "{0802715a-5c74-565c-ba3d-24cc7f9b3eee}".into(),
+            name: "WF-C510".into(),
+            kind: Kind::Earbuds,
+            connected: true,
+            battery: Some(70),
+            classic: true,
+            last_seen: Some(1_795_906_829),
+            addr: Some(0x00a4_1c91_1b47),
+            hands_free_idle: true,
+            ..Default::default()
+        };
+        let b = BtDevice { name: "Rajhans\u{2019}s AirPods\tPro".into(), kind: Kind::Earbuds, left: Some(85), right: Some(95), case: Some(100), charging: Some(false), ..Default::default() };
+        let m = BtDevice { name: "MX Master 4".into(), kind: Kind::Mouse, le: true, receiver: true, ..Default::default() };
+        let back = parse_cache(&cache_text(&[a.clone(), b.clone(), m.clone()]));
+        assert_eq!(back.len(), 3);
+        assert_eq!(back[0], a);
+        assert_eq!(back[1].name, "Rajhans\u{2019}s AirPods Pro");
+        assert_eq!((back[1].left, back[1].right, back[1].case, back[1].charging), (Some(85), Some(95), Some(100), Some(false)));
+        assert_eq!(back[2], m);
+        assert!(parse_cache("something else\nx").is_empty());
+    }
 
     /// Startup guard: the Bluetooth query is narrowed to the two Bluetooth protocols, so it
     /// must not wait on network discovery. Prints which filter Windows took (CI log).

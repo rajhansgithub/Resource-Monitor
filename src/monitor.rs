@@ -10,6 +10,7 @@
 use crate::app::{accent, heat, heat_text, App, HIST};
 use crate::fmt;
 use crate::insights::view::{Colors, Fonts};
+use crate::liticon::{self, Glyph, Live};
 use crate::popup::{avatar_col, dial, log_frac};
 use crate::render::{Canvas, Rgba};
 use crate::sensors::appname;
@@ -101,6 +102,10 @@ pub enum Hit {
     SpPick(u8),
     /// Full speed page: the detail card's fix button.
     SpAct,
+    /// Tiles as ring gauges (false) or lit part icons (true).
+    TileStyle(bool),
+    /// Icon tile's style menu: 0 memory, 1 GPU, 2 disk, 3 network.
+    IconPick(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,10 +125,13 @@ enum Sec {
 enum Vit {
     Cpu,
     Mem,
+    /// In the icon view: the GPU group (load, VRAM, temperature in one card).
     Gpu,
     Vram,
     Disk,
     Net,
+    /// Icon view only, on machines with a battery.
+    Bat,
 }
 
 /// A card on the page (for the reflow animation).
@@ -364,6 +372,12 @@ pub struct Monitor {
     sp: speedpage::SpeedState,
     /// Laid out and drawn as the Full speed page instead of the Monitor page.
     pub speed: bool,
+    /// Tiles drawn as lit part icons (from the settings each tick).
+    pub icons: bool,
+    /// Icon picks from the settings: memory, GPU, disk, Ethernet style, Wi-Fi style.
+    pub icon_picks: [u8; 6],
+    /// Moving parts of the icons, stepped by the host each frame.
+    pub ianim: liticon::Anim,
 }
 
 impl Monitor {
@@ -427,6 +441,9 @@ impl Monitor {
             bt_get: Default::default(),
             sp: speedpage::SpeedState::default(),
             speed: false,
+            icons: false,
+            icon_picks: [0; 6],
+            ianim: liticon::Anim::default(),
         }
     }
 
@@ -502,6 +519,10 @@ impl Monitor {
         self.ms = a.m.s.interval_ms.max(100) as usize;
         self.bt_on = a.m.s.mod_bluetooth;
         self.bt_layout = a.m.s.bt_layout_now();
+        // RESMON_TILES=icons: the CI frame-time benchmark of the icon tiles.
+        static FORCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        self.icons = a.m.s.tile_icons || *FORCE.get_or_init(|| std::env::var("RESMON_TILES").is_ok_and(|v| v == "icons"));
+        self.icon_picks = [a.m.s.icon_mem, a.m.s.icon_gpu, a.m.s.icon_disk, a.m.s.icon_eth, a.m.s.icon_wifi, a.m.s.icon_net];
         if !self.bt_on && self.view == Some(Dev::Bluetooth) {
             self.close_dev();
         }
@@ -750,7 +771,7 @@ impl Monitor {
     }
 
     /// What decides the layout besides the width.
-    fn shape(&self) -> [usize; 12] {
+    fn shape(&self) -> [usize; 14] {
         let hw = &self.det.hw;
         [
             self.det.core_pct.len(),
@@ -765,6 +786,8 @@ impl Monitor {
             self.rows(),
             self.det.adapters.iter().filter(|a| a.connected).count(),
             if self.bt_on { self.bt().len() } else { 0 },
+            usize::from(self.icons),
+            usize::from(self.snap.battery.is_some()),
         ]
     }
 
@@ -910,14 +933,26 @@ impl Monitor {
         let sh = self.sc(28);
         let segw = self.sc(40);
         let mut x = r - segw * RANGES.len() as i32 - self.sc(4);
+        let range_l = x;
         for (_, secs) in RANGES {
             let seg = Rect { l: x, t: y + self.sc(2), r: x + segw, b: y + sh - self.sc(2) };
             self.hits.push((seg, Hit::Range(secs)));
             x += segw;
         }
+        // Gauges | Icons, left of the range control.
+        let tw = self.sc(58);
+        let mut x = range_l - self.sc(12) - tw * 2;
+        for on in [false, true] {
+            let seg = Rect { l: x, t: y + self.sc(2), r: x + tw, b: y + sh - self.sc(2) };
+            self.hits.push((seg, Hit::TileStyle(on)));
+            x += tw;
+        }
         y += sh + gap;
 
         // Vitals.
+        if self.icons {
+            y = self.layout_icon_tiles(l, r, y, gap);
+        } else {
         let mut vk = vec![Vit::Cpu, Vit::Mem];
         if self.has_gpu() {
             vk.push(Vit::Gpu);
@@ -951,17 +986,11 @@ impl Monitor {
             }
         }
         y += vk.len().div_ceil(per) as i32 * (th + gap);
+        }
 
-        // Sections.
-        let cols: i32 = if w < self.sc(720) {
-            1
-        } else if w < self.sc(1240) {
-            2
-        } else if w < self.sc(1720) {
-            3
-        } else {
-            4
-        };
+        // Sections: 1 to 4 columns, 6 on a wide or ultrawide window (CPU, memory,
+        // GPU, disks and network side by side in one row; Bluetooth beside This PC).
+        let cols = sec_cols(w, self.dpi);
         let mut items: Vec<(Sec, i32)> = vec![(Sec::Cpu, cols.min(2)), (Sec::Mem, 1)];
         if self.has_gpu() {
             items.push((Sec::Gpu, 1));
@@ -970,9 +999,10 @@ impl Monitor {
         items.push((Sec::Disk, wide));
         items.push((Sec::Net, wide));
         if self.has_bt() {
-            items.push((Sec::Bt, 1));
+            items.push((Sec::Bt, if cols >= 6 { 2 } else { 1 }));
         }
-        items.push((Sec::Sys, cols));
+        let sys = if cols >= 6 && self.has_bt() { cols - 2 } else { cols };
+        items.push((Sec::Sys, sys));
         items.push((Sec::Procs, cols));
         // Pack into rows; the last card of a short row takes the rest of it.
         let mut rows: Vec<Vec<(Sec, i32)>> = Vec::new();
@@ -1092,6 +1122,165 @@ impl Monitor {
     }
 
     /// The device page a vital tile opens.
+    /// Icon view tiles: CPU, memory, the GPU group (one to three parts wide),
+    /// disk, network and battery, packed into rows of about equal weight that
+    /// fill the width. Returns the bottom (with the gap under it).
+    fn layout_icon_tiles(&mut self, l: i32, r: i32, y: i32, gap: i32) -> i32 {
+        let mut vk: Vec<(Vit, i32)> = vec![(Vit::Cpu, 1), (Vit::Mem, 1)];
+        if self.has_gpu() {
+            vk.push((Vit::Gpu, self.gpu_parts().len() as i32));
+        }
+        vk.push((Vit::Disk, 1));
+        vk.push((Vit::Net, 1));
+        if self.snap.battery.is_some() {
+            vk.push((Vit::Bat, 1));
+        }
+        let w = r - l;
+        let total: i32 = vk.iter().map(|v| v.1).sum();
+        let cap = (w / self.sc(150)).clamp(2, total.max(2));
+        let nrows = (total + cap - 1) / cap;
+        let target = (total + nrows - 1) / nrows;
+        let mut rows: Vec<Vec<(Vit, i32)>> = vec![Vec::new()];
+        for v in vk {
+            let used: i32 = rows.last().map_or(0, |r| r.iter().map(|x| x.1).sum());
+            if used > 0 && used + v.1 > target {
+                rows.push(Vec::new());
+            }
+            if let Some(r) = rows.last_mut() {
+                r.push(v);
+            }
+        }
+        let th = self.sc(150);
+        let mut t = y;
+        for row in &rows {
+            let n = row.len() as i32;
+            let units: i32 = row.iter().map(|x| x.1).sum::<i32>().max(1);
+            let avail = w - gap * (n - 1);
+            let mut x = l;
+            let mut acc = 0;
+            for (i, (v, wt)) in row.iter().enumerate() {
+                acc += wt;
+                let rr = if i as i32 == n - 1 { r } else { l + avail * acc / units + gap * i as i32 };
+                let rc = Rect { l: x, t, r: rr, b: t + th };
+                self.vits.push((*v, rc));
+                // The style button first: it wins over the tile's own click.
+                let pick = match v {
+                    Vit::Mem => Some(0),
+                    Vit::Gpu => Some(1),
+                    Vit::Disk => Some(2),
+                    Vit::Net => Some(3),
+                    _ => None,
+                };
+                if let Some(k) = pick {
+                    let b = self.sc(24);
+                    self.hits.push((Rect { l: rc.r - b - self.sc(6), t: rc.t + self.sc(6), r: rc.r - self.sc(6), b: rc.t + self.sc(6) + b }, Hit::IconPick(k)));
+                }
+                if let Some(d) = self.vit_dev(*v) {
+                    self.hits.push((rc, Hit::Open(d)));
+                }
+                x = rr + gap;
+            }
+            t += th + gap;
+        }
+        t
+    }
+
+    /// Parts of the GPU group in the icon view: load, then VRAM and temperature when known.
+    fn gpu_parts(&self) -> Vec<u8> {
+        let mut v = vec![0];
+        if self.det.vram_total > 0 && self.snap.vram_used.is_some() || self.det.vram_shared.is_some() {
+            v.push(1);
+        }
+        if self.snap.gpu_temp.is_some() {
+            v.push(2);
+        }
+        v
+    }
+
+    /// Glyphs for this machine (settings picks, auto ones detected).
+    fn picks(&self) -> liticon::Picks {
+        liticon::resolve(self.icon_picks, liticon::detect(&self.det, &self.snap))
+    }
+
+    /// Icon tiles on screen with parts that move: the host steps `ianim` and
+    /// repaints just the tiles.
+    pub fn icons_moving(&self) -> bool {
+        self.icons && self.motion && self.view.is_none() && !self.speed && !self.vits.is_empty() && self.icons_busy()
+    }
+
+    /// A tile on screen has a glyph whose parts move at the current values.
+    fn icons_busy(&self) -> bool {
+        let s = &self.snap;
+        let pk = self.picks();
+        let lv = |v: f32| Live { v, ..Live::default() };
+        self.vits.iter().any(|(v, _)| match v {
+            Vit::Gpu => pk.gpu.moves(&lv(s.gpu.unwrap_or(0.0))) || Glyph::Temp.moves(&lv(s.gpu_temp.unwrap_or(0.0))),
+            Vit::Disk => pk.disk.moves(&lv(s.disk_active.unwrap_or(0.0))),
+            Vit::Net => pk.net.moves(&Live { down: log_frac(s.net_down), up: log_frac(s.net_up), ..Live::default() }),
+            Vit::Bat => s.battery.as_ref().is_some_and(|b| {
+                Glyph::Battery.moves(&Live { v: b.percent as f32, charging: b.charging, on_ac: b.on_ac, ..Live::default() })
+            }),
+            _ => false,
+        })
+    }
+
+    /// The tiles band (content coordinates).
+    pub fn tiles_band(&self) -> Option<Rect> {
+        let t = self.vits.iter().map(|v| v.1.t).min()?;
+        let b = self.vits.iter().map(|v| v.1.b).max()?;
+        Some(Rect { l: self.l, t, r: self.r, b })
+    }
+
+    /// Step the icons' moving parts.
+    pub fn step_icons(&mut self, dt: f32) {
+        let s = &self.snap;
+        self.ianim.step(dt, log_frac(s.net_down), log_frac(s.net_up), s.gpu.unwrap_or(0.0), s.disk_active.unwrap_or(0.0));
+    }
+
+    /// Style menu for the icon tile `k` (0 memory, 1 GPU, 2 disk, 3 network):
+    /// (label, setting slot, value, checked); slot 255 = a heading.
+    pub fn icon_menu(&self, k: u8) -> Vec<(String, u8, u8, bool)> {
+        let seen = liticon::detect(&self.det, &self.snap);
+        let p = self.icon_picks;
+        let mut v = Vec::new();
+        fn list(v: &mut Vec<(String, u8, u8, bool)>, p: [u8; 6], slot: usize, t: &[(&str, &str)], auto: Option<&str>) {
+            for (i, (_, name)) in t.iter().enumerate() {
+                let label = match (i, auto) {
+                    (0, Some(a)) => format!("Auto ({a})"),
+                    _ => (*name).to_string(),
+                };
+                v.push((label, slot as u8, i as u8, p[slot] as usize == i));
+            }
+        }
+        // "Soldered (LPDDR on the board)" -> "Soldered": no nested brackets in "Auto (...)".
+        let det_name = |t: &[(&str, &str)], i: u8| {
+            if i == 0 {
+                "detecting".to_string()
+            } else {
+                let n = t[(i as usize).min(t.len() - 1)].1;
+                n.split(" (").next().unwrap_or(n).to_string()
+            }
+        };
+        match k {
+            0 => list(&mut v, p, 0, &liticon::MEM_CHOICES, Some(&det_name(&liticon::MEM_CHOICES, seen[0]))),
+            1 => list(&mut v, p, 1, &liticon::GPU_CHOICES, Some(&det_name(&liticon::GPU_CHOICES, seen[1]))),
+            2 => list(&mut v, p, 2, &liticon::DISK_CHOICES, Some(&det_name(&liticon::DISK_CHOICES, seen[2]))),
+            _ => {
+                let now = match seen[3] {
+                    1 => "Wi-Fi",
+                    2 => "Ethernet",
+                    _ => "detecting",
+                };
+                list(&mut v, p, 5, &liticon::NET_CHOICES, Some(&format!("{now} in use")));
+                v.push(("Ethernet style".into(), 255, 0, false));
+                list(&mut v, p, 3, &liticon::ETH_CHOICES, None);
+                v.push(("Wi-Fi style".into(), 255, 0, false));
+                list(&mut v, p, 4, &liticon::WIFI_CHOICES, None);
+            }
+        }
+        v
+    }
+
     fn vit_dev(&self, v: Vit) -> Option<Dev> {
         Some(match v {
             Vit::Cpu => Dev::Cpu,
@@ -1099,6 +1288,7 @@ impl Monitor {
             Vit::Gpu | Vit::Vram => Dev::Gpu,
             Vit::Disk => Dev::Disk(self.det.disks.iter().find_map(|d| d.num)?),
             Vit::Net => Dev::Net,
+            Vit::Bat => return None,
         })
     }
 
@@ -1260,6 +1450,20 @@ impl Monitor {
 impl Default for Monitor {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Columns of the Monitor page's section grid for a content width `w` px: 1
+/// below 720 DIP, 2 below 1240, 3 below 1720, 4 below 2600, then 6, so a column
+/// is never narrower than at the 3-column break.
+pub(crate) fn sec_cols(w: i32, dpi: u32) -> i32 {
+    let s = |v: i32| (v * dpi as i32 + 48) / 96;
+    match w {
+        w if w < s(720) => 1,
+        w if w < s(1240) => 2,
+        w if w < s(1720) => 3,
+        w if w < s(2600) => 4,
+        _ => 6,
     }
 }
 
@@ -1557,7 +1761,8 @@ impl Draw<'_> {
             let (vw, th) = cv.measure(self.f.cap, v);
             let lw = cv.measure(self.f.small, label).0;
             let w = vw + lw + self.s(26);
-            if x + w > m.r - self.s(140) {
+            let stop = self.hit_rect(Hit::TileStyle(false)).map_or(m.r - self.s(140), |h| h.l - self.s(8));
+            if x + w > stop {
                 break;
             }
             let r = Rect { l: x, t: y + self.s(2), r: x + w, b: y + self.s(2) + h };
@@ -1566,6 +1771,20 @@ impl Draw<'_> {
             cv.text(self.f.cap, v, r.l + self.s(10), r.t + (h - th) / 2, self.col.fg);
             cv.text(self.f.small, label, r.l + self.s(16) + vw, r.t + (h - th) / 2 + self.s(1), self.col.dim);
             x += w + self.s(8);
+        }
+        // Gauges | Icons.
+        if let (Some(a), Some(b)) = (self.hit_rect(Hit::TileStyle(false)), self.hit_rect(Hit::TileStyle(true))) {
+            let r = Rect { l: a.l - self.s(2), t: a.t - self.s(2), r: b.r + self.s(2), b: b.b + self.s(2) };
+            cv.fill_round(r, r.h() as f32 / 2.0, self.col.card);
+            cv.stroke_round(r, r.h() as f32 / 2.0, self.col.card_border);
+            for (seg, on, label) in [(a, false, "Gauges"), (b, true, "Icons")] {
+                let sel = m.icons == on;
+                if sel {
+                    cv.fill_round(seg, seg.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 40 } else { 30 }));
+                }
+                let c = if sel || self.is_hot(Hit::TileStyle(on)) { self.col.fg } else { self.col.dim };
+                self.text_c(cv, self.f.small, label, (seg.l + seg.r) / 2, (seg.t + seg.b) / 2, c);
+            }
         }
         // Range control.
         if let (Some(first), Some(last)) = (self.hit_rect(Hit::Range(RANGES[0].1)), self.hit_rect(Hit::Range(RANGES[2].1))) {
@@ -1587,6 +1806,9 @@ impl Draw<'_> {
     // ---- vitals
 
     fn vital(&self, cv: &mut Canvas, v: Vit, r: Rect) {
+        if self.m.icons {
+            return self.vital_icon(cv, v, r);
+        }
         self.card(cv, r);
         let m = self.m;
         let s = &m.snap;
@@ -1608,6 +1830,7 @@ impl Draw<'_> {
             ),
             Vit::Disk => ("DISK", format!("{} read", fmt::rate(s.disk_read)), &m.h_dact, Metric::DiskActive, 100.0),
             Vit::Net => ("NETWORK", format!("\u{2193} {}", fmt::rate(s.net_down)), &m.h_down, Metric::Down, 0.0),
+            Vit::Bat => return,
         };
         let base = self.acc(metric);
         if v == Vit::Net {
@@ -1635,6 +1858,174 @@ impl Draw<'_> {
         let cr = Rect { l: r.l + self.s(12), t: r.b - self.s(30), r: r.r - self.s(12), b: r.b - self.s(8) };
         let max = if scale > 0.0 { scale } else { hist[hist.len().saturating_sub(m.n())..].iter().copied().fold(64.0 * 1024.0, f32::max) };
         self.area(cv, cr, hist, max, base, false, v == Vit::Net || v == Vit::Disk);
+    }
+
+    // ---- icon view
+
+    /// Icon view tile: the part's drawing lit by its value, the numbers under it
+    /// (or right of a tall drawing), never on top of it.
+    fn vital_icon(&self, cv: &mut Canvas, v: Vit, r: Rect) {
+        self.card(cv, r);
+        let m = self.m;
+        let s = &m.snap;
+        let d = &m.det;
+        let tk = crate::look::tokens(self.dark());
+        let pk = m.picks();
+        let base = Live { warn: m.warn, crit: m.crit, ..Live::default() };
+        let label = match v {
+            Vit::Cpu => "CPU",
+            Vit::Mem => "Memory",
+            Vit::Gpu | Vit::Vram => "GPU",
+            Vit::Disk => "Disk",
+            Vit::Net => "Network",
+            Vit::Bat => "Battery",
+        };
+        cv.text(self.f.tiny, &crate::look::label(label), r.l + self.s(12), r.t + self.s(9), self.col.dim);
+        // Style menu button (three dots), brighter on hover.
+        let pick = match v {
+            Vit::Mem => Some(0),
+            Vit::Gpu => Some(1),
+            Vit::Disk => Some(2),
+            Vit::Net => Some(3),
+            _ => None,
+        };
+        if let Some(b) = pick.and_then(|k| self.hit_rect(Hit::IconPick(k)).filter(|b| r.contains(b.l, b.t)).map(|b| (k, b))) {
+            let hot = self.is_hot(Hit::IconPick(b.0));
+            if hot {
+                cv.fill_round(b.1, b.1.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 30 } else { 22 }));
+            }
+            let c = if hot { self.col.fg } else { self.col.dim.with_a(150) };
+            let (cx, cy) = ((b.1.l + b.1.r) as f32 / 2.0, (b.1.t + b.1.b) as f32 / 2.0);
+            for i in -1..=1 {
+                cv.fill_disc(cx + i as f32 * self.sf(4.5), cy, self.sf(1.6), c);
+            }
+        }
+        let chart = Rect { l: r.l + self.s(12), t: r.b - self.s(30), r: r.r - self.s(12), b: r.b - self.s(8) };
+        let pct = |x: f32| format!("{:.0}%", x);
+        match v {
+            Vit::Gpu | Vit::Vram => {
+                let parts = m.gpu_parts();
+                let n = parts.len() as i32;
+                let inner = Rect { l: r.l + self.s(4), r: r.r - self.s(4), ..r };
+                let cw = inner.w() / n.max(1);
+                let gpu = s.gpu.unwrap_or(0.0);
+                let (vram, shared) = if pk.vram == Glyph::VramShared {
+                    (d.vram_shared.map_or(0.0, |u| u as f32 / d.shared_total.max(1) as f32 * 100.0), true)
+                } else {
+                    (s.vram_used.map_or(0.0, |u| u as f32 / d.vram_total.max(1) as f32 * 100.0), false)
+                };
+                for (i, p) in parts.iter().enumerate() {
+                    let col = Rect { l: inner.l + i as i32 * cw, r: if i as i32 == n - 1 { inner.r } else { inner.l + (i as i32 + 1) * cw }, ..r };
+                    if i > 0 {
+                        cv.fill_rect(Rect { l: col.l, r: col.l + 1, t: r.t + self.s(26), b: r.b - self.s(36) }, self.col.card_border);
+                    }
+                    let (g, lv, num, numc, sub) = match p {
+                        0 => (pk.gpu, Live { v: gpu, v2: vram, ..base }, pct(gpu), self.heat_text(gpu), "load".to_string()),
+                        1 => (
+                            pk.vram,
+                            Live { v: vram, v2: s.ram_pct, ..base },
+                            pct(vram),
+                            self.heat_text(vram),
+                            if shared {
+                                format!("shared {}", fmt::bytes(d.vram_shared.unwrap_or(0)))
+                            } else {
+                                format!("{} / {}", fmt::bytes(s.vram_used.unwrap_or(0)), fmt::bytes(d.vram_total))
+                            },
+                        ),
+                        _ => {
+                            let t = s.gpu_temp.unwrap_or(0.0);
+                            let hot = (t - 20.0) / 80.0 * 100.0;
+                            (Glyph::Temp, Live { v: t, ..base }, format!("{:.0} \u{00B0}C", t), self.heat_text(hot), "temp".to_string())
+                        }
+                    };
+                    self.icon_cell(cv, col, g, &lv, &tk, &num, numc, &sub);
+                }
+                self.area(cv, chart, &m.h_gpu, 100.0, self.acc(Metric::Gpu), false, false);
+            }
+            Vit::Net => {
+                let lv = Live { down: log_frac(s.net_down), up: log_frac(s.net_up), ..base };
+                let (dn, up) = (format!("\u{2193} {}", fmt::rate(s.net_down)), format!("\u{2191} {}", fmt::rate(s.net_up)));
+                if pk.net.beside() {
+                    self.icon_tall(cv, r, pk.net, &lv, &tk, &dn, &up);
+                } else {
+                    self.icon_cell(cv, r, pk.net, &lv, &tk, &dn, self.col.fg, &up);
+                }
+                let max = m.h_down[m.h_down.len().saturating_sub(m.n())..].iter().copied().fold(64.0 * 1024.0, f32::max);
+                self.area(cv, chart, &m.h_down, max, self.acc(Metric::Down), false, true);
+            }
+            Vit::Bat => {
+                let Some(b) = &s.battery else { return };
+                let p = b.percent as f32;
+                let lv = Live { v: p, charging: b.charging, on_ac: b.on_ac, ..base };
+                let sub = match (b.charging, b.on_ac, b.secs_left) {
+                    (true, _, _) => "charging".to_string(),
+                    (false, true, _) => "plugged in".to_string(),
+                    (false, false, Some(t)) => format!("{} left", fmt::duration(t as u64)),
+                    _ => "on battery".to_string(),
+                };
+                let c = if p < 15.0 && !b.on_ac { self.col.crit } else { self.col.fg };
+                self.icon_cell(cv, r, Glyph::Battery, &lv, &tk, &pct(p), c, &sub);
+            }
+            _ => {
+                let (g, val, sub, hist, metric) = match v {
+                    Vit::Cpu => (Glyph::Cpu, s.cpu, d.base_mhz.gt(&0.0).then(|| ghz(cur_mhz(s, d))).unwrap_or_default(), &m.h_cpu, Metric::Cpu),
+                    Vit::Mem => (pk.mem, s.ram_pct, format!("{} / {}", fmt::bytes(s.ram_used), fmt::bytes(s.ram_total)), &m.h_ram, Metric::Ram),
+                    _ => (pk.disk, s.disk_active.unwrap_or(0.0), format!("{} read", fmt::rate(s.disk_read)), &m.h_dact, Metric::DiskActive),
+                };
+                let lv = Live { v: val, cores: &d.core_pct, ..base };
+                self.icon_cell(cv, r, g, &lv, &tk, &pct(val), self.heat_text(val), &sub);
+                self.area(cv, chart, hist, 100.0, self.acc(metric), false, v == Vit::Disk);
+            }
+        }
+    }
+
+    /// Icon centred at the top of `r`, the number and a sub line under it.
+    #[allow(clippy::too_many_arguments)]
+    fn icon_cell(&self, cv: &mut Canvas, r: Rect, g: Glyph, lv: &Live, tk: &crate::look::Tokens, num: &str, numc: Rgba, sub: &str) {
+        let size = (self.sf(60.0)).min((r.w() - self.s(20)) as f32).max(0.0);
+        let cx = (r.l + r.r) as f32 / 2.0;
+        liticon::draw(cv, g, cx - size / 2.0, (r.t + self.s(22)) as f32, size, lv, &self.m.ianim, tk);
+        let num = cv.ellipsize(self.f.semi, num, r.w() - self.s(10));
+        self.text_c(cv, self.f.semi, &num, (r.l + r.r) / 2, r.t + self.s(95), numc);
+        let sub = cv.ellipsize(self.f.small, sub, r.w() - self.s(12));
+        self.text_c(cv, self.f.small, &sub, (r.l + r.r) / 2, r.t + self.s(112), self.col.dim);
+    }
+
+    /// Tall, narrow drawing (duplex cable): big on the left, its plug's top on
+    /// the line where the other tiles' icons start (the top of the RJ45
+    /// socket), the numbers on the same rows as theirs in a fixed column at the
+    /// tile's right edge. Placed from a fixed typical number width, so nothing
+    /// shifts as the values change.
+    #[allow(clippy::too_many_arguments)]
+    fn icon_tall(&self, cv: &mut Canvas, r: Rect, g: Glyph, lv: &Live, tk: &crate::look::Tokens, a: &str, b: &str) {
+        // A wide tile (Network alone on a row): lay out in a centred column the
+        // width of a normal tile, so plug and numbers stay together like A and B.
+        let cw = self.s(220);
+        let r = if r.w() > cw { Rect { l: r.l + (r.w() - cw) / 2, r: r.l + (r.w() - cw) / 2 + cw, ..r } } else { r };
+        // Placed from a typical width ("88.8 KB/s"; wider values use the margin).
+        let tw = cv.measure(self.f.semi, "\u{2193} 88.8 KB/s").0;
+        let gap = self.s(8);
+        let (_, nh) = cv.measure(self.f.semi, "8");
+        // The other tiles' icon (see `icon_cell`): the socket outline starts 16% down its box.
+        let isz = self.sf(60.0).min((r.w() - self.s(20)) as f32).max(0.0);
+        let line = (r.t + self.s(22)) as f32 + isz * 0.16;
+        // The plug spans 30..70 of the drawing's box, its latch starts 2 down, the boot
+        // ends at 53 (above the numbers) and the cable at 78 (above the chart).
+        let num_top = (r.t + self.s(95) - nh / 2 - self.s(4)) as f32;
+        let size = (((r.b - self.s(34)) as f32 - line) / 0.76)
+            .min((r.w() - self.s(12) - gap - tw) as f32 / 0.28)
+            .min((num_top - line) / 0.51)
+            .max(self.sf(40.0));
+        let group = ((size * 0.28) as i32 + gap + tw).max((size * 0.4) as i32);
+        let left = r.l + ((r.w() - group) / 2).max(self.s(4));
+        liticon::draw(cv, g, left as f32 - size * 0.3, line - size * 0.02, size, lv, &self.m.ianim, tk);
+        let tx = (left + (size * 0.28) as i32 + gap).max(r.r - self.s(12) - tw);
+        let a = cv.ellipsize(self.f.semi, a, r.r - tx - self.s(4));
+        let b = cv.ellipsize(self.f.small, b, r.r - tx - self.s(4));
+        let (_, ah) = cv.measure(self.f.semi, &a);
+        let (_, bh) = cv.measure(self.f.small, &b);
+        cv.text(self.f.semi, &a, tx, r.t + self.s(95) - ah / 2, self.col.fg);
+        cv.text(self.f.small, &b, tx, r.t + self.s(112) - bh / 2, self.col.dim);
     }
 
     // ---- CPU
@@ -2779,6 +3170,37 @@ mod tests {
             for (_, r) in &m.vits {
                 assert!(r.r <= w && r.l >= 0);
             }
+        }
+    }
+
+    #[test]
+    fn icon_tiles_fill_rows_and_group_the_gpu() {
+        for w in [300, 400, 700, 1000, 1500, 2400] {
+            let mut m = Monitor::new();
+            m.icons = true;
+            m.det.vram_total = 8 << 30;
+            m.snap.vram_used = Some(1 << 30);
+            m.snap.gpu = Some(10.0);
+            m.snap.gpu_temp = Some(50.0);
+            m.snap.battery = Some(crate::sensors::Battery { percent: 50, charging: false, on_ac: false, secs_left: None });
+            m.layout(96, 0, w, 0);
+            let kinds: Vec<Vit> = m.vits.iter().map(|v| v.0).collect();
+            assert_eq!(kinds, [Vit::Cpu, Vit::Mem, Vit::Gpu, Vit::Disk, Vit::Net, Vit::Bat], "one GPU card, no VRAM tile");
+            let mut rows: Vec<i32> = m.vits.iter().map(|v| v.1.t).collect();
+            rows.dedup();
+            for t in rows {
+                let right = m.vits.iter().filter(|v| v.1.t == t).map(|v| v.1.r).max().unwrap();
+                assert_eq!(right, w, "icon row at {} ends at {} (width {})", t, right, w);
+            }
+            // The GPU card (three parts) is wider than a one-part tile in its row.
+            let gpu = m.vits.iter().find(|v| v.0 == Vit::Gpu).unwrap().1;
+            if let Some(one) = m.vits.iter().find(|v| v.1.t == gpu.t && v.0 != Vit::Gpu) {
+                assert!(gpu.w() > one.1.w(), "width {w}");
+            }
+            // The style buttons come before the tiles' own clicks.
+            let pick = m.hits.iter().position(|h| h.1 == Hit::IconPick(1)).unwrap();
+            let open = m.hits.iter().position(|h| h.1 == Hit::Open(Dev::Gpu)).unwrap();
+            assert!(pick < open);
         }
     }
 

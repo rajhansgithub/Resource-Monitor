@@ -106,6 +106,29 @@ fn state(d: &BtDevice) -> String {
     }
 }
 
+/// Why a device shows no level, in a few words; its state when it has one.
+fn note(d: &BtDevice) -> String {
+    if level(d).is_some() || !d.connected && !crate::sensors::deep::btmod::is_apple(d) {
+        return state(d);
+    }
+    if crate::sensors::deep::btmod::is_apple(d) {
+        return if !crate::sensors::deep::btmod::available() {
+            "No level \u{00B7} get AirPods L / R levels above".into()
+        } else if d.connected {
+            "Waiting for the AirPods signal".into()
+        } else {
+            "Open the case near this PC".into()
+        };
+    }
+    if d.hands_free_off || d.hands_free_idle {
+        "No level \u{00B7} press Fix battery above".into()
+    } else if d.receiver {
+        "Connected \u{00B7} receiver gives no level".into()
+    } else {
+        "Connected \u{00B7} sends Windows no level".into()
+    }
+}
+
 /// The earbud fix running on its own thread, shared with the page.
 pub(super) type FixState = std::sync::Arc<std::sync::Mutex<Fix>>;
 
@@ -165,6 +188,9 @@ impl Monitor {
             .position(|d| d.connected && per_bud(d))
             .or_else(|| b.iter().position(|d| d.connected && audio(d) && d.battery.is_some()))
             .or_else(|| b.iter().position(|d| d.connected && level(d).is_some()))
+            // No level anywhere: still put the device in use on top, with why it has none.
+            .or_else(|| b.iter().position(|d| d.connected && audio(d)))
+            .or_else(|| b.iter().position(|d| d.connected))
     }
 
     fn fix_state(&self) -> Fix {
@@ -179,7 +205,7 @@ impl Monitor {
         }
         let b = self.bt();
         let classic = |d: &&BtDevice| is_audio(d) && d.classic && d.addr.is_some();
-        if let Some(i) = b.iter().position(|d| classic(&d) && (d.hands_free_off || d.hands_free_idle)) {
+        if let Some(i) = b.iter().position(|d| classic(&d) && (d.hands_free_off || d.hands_free_idle) && level(d).is_none()) {
             return Some(Action { dev: i, mic_on: false, label: "Fix battery" });
         }
         let i = b.iter().position(|d| classic(&d) && d.connected).or_else(|| b.iter().position(|d| classic(&d)))?;
@@ -332,7 +358,9 @@ impl Monitor {
             }
             1 => {
                 // Cards of at least 230 px; double width for earbuds with per-bud levels.
-                let cols = ((w + gap) / (self.sc(230) + gap)).clamp(1, 6);
+                // Never more columns than the cards take, so a few devices share the row.
+                let spans: i32 = self.bt().iter().map(|d| if per_bud(d) { 2 } else { 1 }).sum();
+                let cols = ((w + gap) / (self.sc(230) + gap)).clamp(1, 6).min(spans.max(1));
                 let colw = (w - gap * (cols - 1)) as f32 / cols as f32;
                 let h = self.sc(150);
                 let (mut c, mut t) = (0, y);
@@ -376,12 +404,18 @@ impl Monitor {
                 let rest: Vec<usize> = (0..n).filter(|i| Some(*i) != hero).collect();
                 if !rest.is_empty() {
                     let cols = ((w + gap) / (self.sc(160) + gap)).clamp(1, 8).min(rest.len() as i32);
-                    let tw = (w - gap * (cols - 1)) as f32 / cols as f32;
                     let h = self.sc(150);
+                    // Balanced rows (9 in room for 8: 5 + 4), and a short last row spans the page too.
+                    let cols = rest.len().div_ceil(rest.len().div_ceil(cols as usize)) as i32;
+                    let tw = (w - gap * (cols - 1)) as f32 / cols as f32;
+                    let last_row = (rest.len() as i32 - 1) / cols;
+                    let last_n = rest.len() as i32 - last_row * cols;
+                    let tw_last = (w - gap * (last_n - 1)) as f32 / last_n as f32;
                     for (k, i) in rest.iter().enumerate() {
                         let (row, c) = (k as i32 / cols, k as i32 % cols);
+                        let (n_row, tw) = if row == last_row { (last_n, tw_last) } else { (cols, tw) };
                         let x0 = l + (c as f32 * (tw + gap as f32)).round() as i32;
-                        let x1 = if c == cols - 1 { r } else { l + ((c + 1) as f32 * (tw + gap as f32) - gap as f32).round() as i32 };
+                        let x1 = if c == n_row - 1 { r } else { l + ((c + 1) as f32 * (tw + gap as f32) - gap as f32).round() as i32 };
                         let tt = t + row * (h + gap);
                         lay.tiles.push((*i, Rect { l: x0, t: tt, r: x1, b: tt + h }));
                     }
@@ -472,7 +506,7 @@ impl Draw<'_> {
             let nx = l + self.s(36);
             let nm = cv.ellipsize(self.f.semi, &d.name, name_w - self.s(40));
             cv.text(self.f.semi, &nm, nx, cy - self.s(17), ic);
-            let sub = format!("{} \u{00B7} {}", state(d).to_uppercase(), kind_label(d.kind));
+            let sub = format!("{} \u{00B7} {}", note(d).to_uppercase(), kind_label(d.kind));
             let sub = cv.ellipsize(self.f.tiny, &sub, name_w - self.s(40));
             cv.text(self.f.tiny, &sub, nx, cy + self.s(3), if d.connected { self.bt_col(d) } else { self.col.dim });
             // Level: big number on the right, segmented bars between.
@@ -544,7 +578,7 @@ impl Draw<'_> {
             x += step;
         }
         // State on the right of the well.
-        let st = state(d).to_uppercase();
+        let st = note(d).to_uppercase();
         let kd = kind_label(d.kind);
         let sx = well.r - self.s(10);
         let st = cv.ellipsize(self.f.tiny, &st, self.s(110));
@@ -601,7 +635,7 @@ impl Draw<'_> {
         let text_r = if wide { r.l + r.w() / 2 } else { rr };
         let nm = cv.ellipsize(self.f.head, &d.name, text_r - l);
         cv.text(self.f.head, &nm, l, cr.b + self.s(10), ink);
-        let sub = if per_bud(d) { format!("{} \u{00B7} left, right and case", state(d)) } else { format!("{} \u{00B7} {}", state(d), kind_label(d.kind).to_lowercase()) };
+        let sub = if per_bud(d) { format!("{} \u{00B7} left, right and case", state(d)) } else if level(d).is_none() { note(d) } else { format!("{} \u{00B7} {}", state(d), kind_label(d.kind).to_lowercase()) };
         let sub = cv.ellipsize(self.f.small, &sub, text_r - l);
         cv.text(self.f.small, &sub, l, cr.b + self.s(38), dim);
         // Rings: right half when wide, a row below when narrow.
@@ -641,13 +675,17 @@ impl Draw<'_> {
         let tw = cv.numeral(m.num_font, &t, l, r.t + self.s(50), if level(d).is_some() && d.connected { if is_low(d) { self.col.crit } else { self.col.fg } } else { self.col.dim });
         let tw = tw.max(cv.measure(m.num_font, &t).0);
         cv.text(self.f.small, "%", l + tw + self.s(3), r.t + self.s(68), self.col.dim);
-        let bar = Rect { l, t: r.t + self.s(100), r: rr, b: r.t + self.s(106) };
+        let bar = Rect { l, t: r.t + self.s(94), r: rr, b: r.t + self.s(100) };
         match level(d) {
             Some(v) => self.hbar(cv, bar, f32::from(v) / 100.0, c),
             None => cv.meter(bar, 0.0, self.track, self.track),
         }
         let nm = cv.ellipsize(self.f.small, &d.name, rr - l);
-        cv.text(self.f.small, &nm, l, r.t + self.s(116), self.col.dim);
+        cv.text(self.f.small, &nm, l, r.t + self.s(106), if d.connected { self.col.fg } else { self.col.dim });
+        // Why there is no level (or the state): a card never shows a bare "--".
+        let why = cv.ellipsize(self.f.tiny, &note(d), rr - l);
+        let wc = if level(d).is_none() && d.connected { self.col.warn } else { self.col.dim };
+        cv.text(self.f.tiny, &why, l, r.t + self.s(126), wc);
     }
 
     // ---- Overview card
@@ -808,5 +846,24 @@ mod tests {
         assert!(is_low(&d));
         d.connected = false;
         assert!(!is_low(&d));
+    }
+
+    /// A card with no level always says why (the v2.23.1 cards only showed "--").
+    #[test]
+    fn no_level_says_why() {
+        let mut d = dev(None, None, None);
+        d.name = "WF-C510".into();
+        d.kind = Kind::Earbuds;
+        d.hands_free_idle = true;
+        assert!(note(&d).contains("Fix battery"));
+        d.hands_free_idle = false;
+        d.receiver = true;
+        assert!(note(&d).contains("receiver"));
+        d.connected = false;
+        assert_eq!(note(&d), "Not connected");
+        d.battery = Some(60);
+        d.connected = true;
+        d.receiver = false;
+        assert_eq!(note(&d), "Connected");
     }
 }

@@ -10,6 +10,7 @@ mod fonts;
 mod grid;
 mod icons;
 mod insights;
+mod liticon;
 mod logo;
 mod look;
 mod monitor;
@@ -67,6 +68,9 @@ fn main() {
         }
 
         // Write the Bluetooth debug report and exit (also run by CI).
+        if args.iter().any(|a| a.eq_ignore_ascii_case("--bt-watch")) {
+            std::process::exit(if sensors::deep::bluetooth::write_watch().is_some() { 0 } else { 1 });
+        }
         if args.iter().any(|a| a.eq_ignore_ascii_case("--bt-debug")) {
             std::process::exit(if sensors::deep::bluetooth::write_debug_report().is_some() { 0 } else { 1 });
         }

@@ -34,6 +34,8 @@ pub struct Dimm {
     /// Rated (maximum) speed of the stick, MT/s (0 = unknown). Above `speed` usually
     /// means the fast memory profile (XMP / EXPO) is off.
     pub rated: u32,
+    /// SMBIOS form factor byte (0x09 DIMM, 0x0D SO-DIMM, 0x11 CAMM, 0x0B row of chips...).
+    pub form: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -254,6 +256,10 @@ fn junk(s: &str) -> bool {
 pub(crate) fn parse_smbios(data: &[u8], h: &mut Hw) {
     let mut p = 0usize;
     let (mut maker, mut model) = (String::new(), String::new());
+    // Bank locator of each memory device, to tell apart slots whose device
+    // locators repeat (soldered LPDDR often reports "DIMM 0" for every one).
+    let first_dimm = h.dimms.len();
+    let mut banks: Vec<String> = Vec::new();
     while p + 4 <= data.len() {
         let (ty, flen) = (data[p], data[p + 1] as usize);
         if flen < 4 || p + flen > data.len() {
@@ -302,10 +308,11 @@ pub(crate) fn parse_smbios(data: &[u8], h: &mut Hw) {
                     h.mem_type = mem_type(f.get(0x12).copied().unwrap_or(0)).to_string();
                 }
                 let slot = [s(0x10)].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| s(0x11));
+                banks.push(s(0x11));
                 let clean = |x: String| if junk(&x) { String::new() } else { x };
                 // Offset 0x15 is the stick's rated speed (MHz in old tables, MT/s since 3.x).
                 let rated = if flen > 0x16 { w(0x15) } else { 0 };
-                h.dimms.push(Dimm { slot, size, maker: clean(s(0x17)), part: clean(s(0x1A)), speed: u32::from(speed), rated: u32::from(rated) });
+                h.dimms.push(Dimm { slot, size, maker: clean(s(0x17)), part: clean(s(0x1A)), speed: u32::from(speed), rated: u32::from(rated), form: f.get(0x0E).copied().unwrap_or(0) });
             }
             127 => break,
             _ => {}
@@ -314,6 +321,29 @@ pub(crate) fn parse_smbios(data: &[u8], h: &mut Hw) {
     }
     let dev: Vec<String> = [maker, model].into_iter().filter(|x| !junk(x)).collect();
     h.device = dev.join(" ");
+    unique_slots(&mut h.dimms[first_dimm..], &banks);
+}
+
+/// Make every slot name unique: where device locators repeat, put the bank
+/// locator in front ("P0 CHANNEL A DIMM 0"); if names still repeat (or the bank
+/// is blank), number them ("DIMM 0 #1", "DIMM 0 #2", ...).
+fn unique_slots(dimms: &mut [Dimm], banks: &[String]) {
+    let dup = |d: &[Dimm], i: usize| d.iter().enumerate().any(|(j, o)| j != i && o.slot == d[i].slot);
+    let repeats: Vec<bool> = (0..dimms.len()).map(|i| dup(dimms, i)).collect();
+    for (i, d) in dimms.iter_mut().enumerate() {
+        let bank = banks.get(i).map(|b| b.trim()).unwrap_or("");
+        if repeats[i] && !bank.is_empty() && !junk(bank) && bank != d.slot {
+            d.slot = if d.slot.is_empty() { bank.to_string() } else { format!("{bank} {}", d.slot) };
+        }
+    }
+    let repeats: Vec<bool> = (0..dimms.len()).map(|i| dup(dimms, i)).collect();
+    let mut n = 0;
+    for (i, d) in dimms.iter_mut().enumerate() {
+        if repeats[i] || d.slot.is_empty() {
+            n += 1;
+            d.slot = if d.slot.is_empty() { format!("Slot {n}") } else { format!("{} #{n}", d.slot) };
+        }
+    }
 }
 
 fn mem_type(t: u8) -> &'static str {
@@ -624,6 +654,28 @@ mod tests {
     }
 
     #[test]
+    fn repeated_slot_names_become_unique() {
+        let d = |s: &str| Dimm { slot: s.into(), size: 12 << 30, ..Default::default() };
+        // Banks differ: bank goes in front.
+        let mut v: Vec<Dimm> = (0..8).map(|_| d("DIMM 0")).collect();
+        let banks: Vec<String> = "ABCDEFGH".chars().map(|c| format!("P0 CHANNEL {c}")).collect();
+        unique_slots(&mut v, &banks);
+        assert_eq!(v[0].slot, "P0 CHANNEL A DIMM 0");
+        assert_eq!(v[7].slot, "P0 CHANNEL H DIMM 0");
+        // Banks blank or the same: numbered.
+        let mut v: Vec<Dimm> = (0..3).map(|_| d("DIMM 0")).collect();
+        unique_slots(&mut v, &["".into(), "".into(), "".into()]);
+        assert_eq!(v.iter().map(|x| x.slot.as_str()).collect::<Vec<_>>(), ["DIMM 0 #1", "DIMM 0 #2", "DIMM 0 #3"]);
+        let mut v: Vec<Dimm> = (0..2).map(|_| d("DIMM 0")).collect();
+        unique_slots(&mut v, &["BANK 0".into(), "BANK 0".into()]);
+        assert_eq!(v.iter().map(|x| x.slot.as_str()).collect::<Vec<_>>(), ["BANK 0 DIMM 0 #1", "BANK 0 DIMM 0 #2"]);
+        // Already unique: untouched.
+        let mut v = vec![d("DIMM_A1"), d("DIMM_B1")];
+        unique_slots(&mut v, &["BANK 0".into(), "BANK 1".into()]);
+        assert_eq!(v[0].slot, "DIMM_A1");
+    }
+
+    #[test]
     fn smbios_board_bios_and_sticks() {
         let mut d = Vec::new();
         // BIOS: vendor 1, version 2, date 3.
@@ -634,6 +686,7 @@ mod tests {
         let mut m = vec![0u8; 0x22 - 4];
         let put = |m: &mut Vec<u8>, off: usize, b: &[u8]| m[off - 4..off - 4 + b.len()].copy_from_slice(b);
         put(&mut m, 0x0C, &16384u16.to_le_bytes());
+        put(&mut m, 0x0E, &[0x09]);
         put(&mut m, 0x10, &[1]);
         put(&mut m, 0x12, &[0x1A]);
         put(&mut m, 0x15, &3200u16.to_le_bytes());
@@ -652,7 +705,7 @@ mod tests {
         assert_eq!(h.board, "ASUSTeK ROG STRIX B550-F");
         assert_eq!(h.mem_type, "DDR4");
         assert_eq!(h.dimms.len(), 2);
-        assert_eq!(h.dimms[0], Dimm { slot: "DIMM_A1".into(), size: 16 << 30, maker: "G.Skill".into(), part: "F4-3200C16".into(), rated: 3200, speed: 3200 });
+        assert_eq!(h.dimms[0], Dimm { slot: "DIMM_A1".into(), size: 16 << 30, maker: "G.Skill".into(), part: "F4-3200C16".into(), rated: 3200, speed: 3200, form: 0x09 });
         assert_eq!(h.slots(), (1, 2));
     }
 }
