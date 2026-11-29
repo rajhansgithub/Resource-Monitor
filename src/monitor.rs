@@ -1959,13 +1959,14 @@ impl Draw<'_> {
     /// shifts as the values change.
     #[allow(clippy::too_many_arguments)]
     fn icon_tall(&self, cv: &mut Canvas, r: Rect, g: Glyph, lv: &Live, tk: &crate::look::Tokens, a: &str, b: &str) {
-        let tw = cv.measure(self.f.semi, "\u{2193} 188.8 KB/s").0;
+        // Placed from a typical width ("88.8 KB/s"; wider values use the margin).
+        let tw = cv.measure(self.f.semi, "\u{2193} 88.8 KB/s").0;
         let gap = self.s(8);
-        // The plug spans 30..70 of the drawing's box, the cable (with its packets) up to 58.
-        let size = ((r.h() - self.s(20 + 34)) as f32).min((r.w() - self.s(16) - gap - tw) as f32 / 0.28).max(self.sf(40.0));
+        // The plug spans 30..70 of the drawing's box and 0..80 down; the cable (with its packets) reaches 56 across.
+        let size = ((r.h() - self.s(18 + 34)) as f32 / 0.8).min((r.w() - self.s(12) - gap - tw) as f32 / 0.28).max(self.sf(40.0));
         let group = ((size * 0.28) as i32 + gap + tw).max((size * 0.4) as i32);
-        let left = r.l + ((r.w() - group) / 2).max(self.s(6));
-        liticon::draw(cv, g, left as f32 - size * 0.3, (r.t + self.s(20)) as f32, size, lv, &self.m.ianim, tk);
+        let left = r.l + ((r.w() - group) / 2).max(self.s(4));
+        liticon::draw(cv, g, left as f32 - size * 0.3, (r.t + self.s(18)) as f32, size, lv, &self.m.ianim, tk);
         let tx = left + (size * 0.28) as i32 + gap;
         let a = cv.ellipsize(self.f.semi, a, r.r - tx - self.s(4));
         let b = cv.ellipsize(self.f.small, b, r.r - tx - self.s(4));

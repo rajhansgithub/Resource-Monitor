@@ -53,10 +53,9 @@ pub enum Glyph {
 }
 
 impl Glyph {
-    /// Tall, narrow drawing laid out with its numbers beside it (none at the moment:
-    /// the duplex cable got a wide plug and a short cable, like the port drawings).
+    /// Narrow drawing (the duplex cable): big on the left, numbers right of its cable.
     pub fn beside(self) -> bool {
-        false
+        self == Glyph::EthCable
     }
 }
 
@@ -859,19 +858,20 @@ impl Pen<'_, '_> {
         self.leds(v, an);
     }
     fn eth_cable(&mut self, v: &Live, an: &Anim) {
-        // A wide plug on a short cable: the same size as the port drawings A and B.
+        // Plug on a short straight cable (0..80 of the box): drawn big on the left
+        // of its tile, numbers right of the cable.
         let fill = self.tk.accent_fill;
         let fg = self.tk.fg;
-        self.seq(&grid(23.0, 21.0, 77.0, 42.0, 1, 5, 1.6), v.down, fill, false);
+        self.seq(&grid(33.0, 18.0, 67.0, 37.0, 1, 5, 1.6), v.down, fill, false);
         let ink = self.ink();
-        self.outline(18.0, 5.0, 64.0, 41.0, 6.0, ink);
-        self.outline(40.0, 1.0, 20.0, 4.0, 1.0, ink);
+        self.outline(30.0, 6.0, 40.0, 34.0, 4.0, ink);
+        self.outline(43.0, 2.0, 14.0, 4.0, 1.0, ink);
         for i in 0..8 {
-            let x = 24.5 + i as f32 * 7.3;
-            self.line(&[(x, 7.0), (x, 16.0)], 2.2, ink);
+            let x = 34.9 + i as f32 * 4.3;
+            self.line(&[(x, 7.0), (x, 15.0)], 2.0, ink);
         }
-        self.stroke(&[(28.0, 46.0), (72.0, 46.0), (62.0, 61.0), (38.0, 61.0), (28.0, 46.0)], ink);
-        self.line(&[(50.0, 61.0), (50.0, 96.0)], 13.0, fg.with_a(40));
+        self.stroke(&[(36.0, 40.0), (64.0, 40.0), (57.0, 53.0), (43.0, 53.0), (36.0, 40.0)], ink);
+        self.line(&[(50.0, 53.0), (50.0, 78.0)], 12.0, fg.with_a(40));
         let mut pts = |lv: f32, ph: f32, off: f32, col: Rgba, inward: bool| {
             let n = (2.0 + lv * 4.0).round() as usize;
             for i in 0..n {
@@ -880,11 +880,11 @@ impl Pen<'_, '_> {
                     t = 1.0 - t;
                 }
                 let a = ((t * PI).sin() * 255.0) as u8;
-                self.disc(50.0 + off, 61.0 + t * 35.0, 2.2, col.with_a(a));
+                self.disc(50.0 + off, 53.0 + t * 25.0, 2.1, col.with_a(a));
             }
         };
-        pts(v.down, an.pd, -3.4, fill, true);
-        pts(v.up, an.pu, 3.4, fg, false);
+        pts(v.down, an.pd, -3.0, fill, true);
+        pts(v.up, an.pu, 3.0, fg, false);
     }
 
     // Wi-Fi: a 108° fan of three bands over a dot at (50, 80).
