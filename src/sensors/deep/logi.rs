@@ -136,8 +136,13 @@ impl Logi {
                 }
             }
         }
-        // A device that just stopped answering (cable plugged in, receiver re-linking, a short
-        // sleep) keeps its last level for a while, unless it answers elsewhere already.
+        self.with_kept(out)
+    }
+
+    /// `out` (the devices that answered now) plus each device that just stopped answering
+    /// (cable plugged in, receiver re-linking, a short sleep) with its last level for a while,
+    /// unless it answers elsewhere already. No hardware: the tests call it directly.
+    fn with_kept(&mut self, mut out: Vec<LogiDev>) -> Vec<LogiDev> {
         self.last.retain(|_, x| x.1.elapsed() < KEEP);
         for (key, (d, _)) in &self.last {
             if !out.iter().any(|o| o.key == *key || o.name == d.name) {
@@ -593,14 +598,20 @@ pub fn report(o: &mut String) {
 mod tests {
     use super::*;
 
-    /// A level from the last run shows until the device answers (a sleeping mouse).
+    /// A level from the last run shows until the device answers (a sleeping mouse); once it
+    /// answers, its live level replaces the kept one. No hardware is read, so a real mouse
+    /// nearby cannot change the result.
     #[test]
     fn seeded_level_is_kept() {
         let mut l = Logi::default();
         l.seed(vec![LogiDev { name: "MX Master 4".into(), kind: Kind::Mouse, battery: Some(80), receiver: true, ..Default::default() }]);
-        let got: Vec<LogiDev> = l.read().into_iter().filter(|d| d.name == "MX Master 4").collect();
+        let got: Vec<LogiDev> = l.with_kept(Vec::new()).into_iter().filter(|d| d.name == "MX Master 4").collect();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].battery, Some(80));
+        let live = LogiDev { key: "usb#1".into(), name: "MX Master 4".into(), kind: Kind::Mouse, battery: Some(77), receiver: true, ..Default::default() };
+        let got: Vec<LogiDev> = l.with_kept(vec![live]).into_iter().filter(|d| d.name == "MX Master 4").collect();
+        assert_eq!(got.len(), 1, "the live answer replaces the kept level, not beside it");
+        assert_eq!(got[0].battery, Some(77));
     }
 
     #[test]
