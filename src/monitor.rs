@@ -1215,7 +1215,14 @@ impl Monitor {
     /// Icon tiles on screen with parts that move: the host steps `ianim` and
     /// repaints just the tiles.
     pub fn icons_moving(&self) -> bool {
-        self.icons && self.motion && self.view.is_none() && !self.speed && !self.vits.is_empty() && self.icons_busy()
+        if !self.motion || self.speed {
+            return false;
+        }
+        match self.view {
+            // A device page: its part card, or the Bluetooth cards (charging, low).
+            Some(_) => self.part_moving() || self.bt_moving(),
+            None => self.icons && !self.vits.is_empty() && self.icons_busy(),
+        }
     }
 
     /// A tile on screen has a glyph whose parts move at the current values.
@@ -1236,6 +1243,12 @@ impl Monitor {
 
     /// The tiles band (content coordinates).
     pub fn tiles_band(&self) -> Option<Rect> {
+        if self.view.is_some() {
+            if !self.dp.part.is_empty() {
+                return Some(Rect { l: self.l, r: self.r, ..self.dp.part });
+            }
+            return self.bt_band();
+        }
         let t = self.vits.iter().map(|v| v.1.t).min()?;
         let b = self.vits.iter().map(|v| v.1.b).max()?;
         Some(Rect { l: self.l, t, r: self.r, b })

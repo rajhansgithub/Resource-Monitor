@@ -1,7 +1,7 @@
 //! "Lit parts" icons: the Monitor tiles' icon view (and the details popup's).
 //!
 //! Each glyph is a small drawing of the real part (CPU package, memory stick,
-//! graphics card, drive, RJ45 port, Wi-Fi fan, battery) whose own parts light
+//! graphics card, drive, RJ45 port, Wi-Fi fan, monitor) whose own parts light
 //! up with the live value: CPU cores one cell per core, memory chips one by
 //! one, GPU fans spin with load, flash cells flicker with disk activity, a hard
 //! disk spins and seeks, packets run in and out of the network port.
@@ -49,7 +49,10 @@ pub enum Glyph {
     WifiPackets,
     WifiRipple,
     WifiFan,
+    /// Liquid battery (see `liquid`).
     Battery,
+    /// A monitor: the screen lights with how close the measured refresh is to the set one.
+    Display,
 }
 
 impl Glyph {
@@ -206,13 +209,7 @@ pub fn detect(det: &crate::sensors::detail::Detail, snap: &crate::sensors::Snaps
     let mem = hw.dimms.iter().find(|d| d.size > 0).map(|d| mem_kind(d.form, &hw.mem_type, &det.cpu_name));
     let gpu = (!det.gpu_name.is_empty()).then(|| gpu_kind(&det.gpu_name, det.vram_total, snap.battery.is_some()));
     let sys = hw.vols.iter().find(|v| v.letter.eq_ignore_ascii_case("C:")).and_then(|v| v.disk).unwrap_or(0);
-    let disk = hw.drive(sys).map(|d| match () {
-        _ if d.bus.eq_ignore_ascii_case("USB") => 4,
-        _ if d.ssd == Some(false) => 3,
-        _ if d.bus.eq_ignore_ascii_case("NVMe") => 1,
-        _ if d.bus.eq_ignore_ascii_case("SATA") || d.ssd == Some(true) => 2,
-        _ => 1,
-    });
+    let disk = hw.drive(sys).map(disk_kind);
     // The busiest connected adapter carries the traffic.
     let wifi = det
         .adapters
@@ -228,6 +225,17 @@ pub fn detect(det: &crate::sensors::detail::Detail, snap: &crate::sensors::Snaps
         out[i] = SEEN[i].load(Relaxed);
     }
     out
+}
+
+/// Drive icon kind (1 NVMe, 2 SATA SSD, 3 hard disk, 4 USB) from its bus and medium.
+pub fn disk_kind(d: &crate::sensors::hw::Drive) -> u8 {
+    match () {
+        _ if d.bus.eq_ignore_ascii_case("USB") => 4,
+        _ if d.ssd == Some(false) => 3,
+        _ if d.bus.eq_ignore_ascii_case("NVMe") => 1,
+        _ if d.bus.eq_ignore_ascii_case("SATA") || d.ssd == Some(true) => 2,
+        _ => 1,
+    }
 }
 
 /// The glyphs to draw. `picks` = settings (memory, GPU, disk, Ethernet style, Wi-Fi style, network kind).
@@ -340,7 +348,26 @@ pub fn draw(cv: &mut Canvas, g: Glyph, x: f32, y: f32, size: f32, v: &Live, an: 
         Glyph::WifiPackets => p.wifi_packets(v, an),
         Glyph::WifiRipple => p.wifi_ripple(v, an),
         Glyph::WifiFan => p.wifi_fan(v),
-        Glyph::Battery => p.battery(v, an),
+        Glyph::Battery => {
+            let st = battery_state(v);
+            let th = p.th() as f32;
+            crate::liquid::draw(p.cv, crate::liquid::Dev::Battery, x, y, size / 100.0, [v.v; 3], st, an.t, tk, th);
+        }
+        Glyph::Display => p.display(v.v),
+    }
+}
+
+/// The liquid battery's state from the live values.
+pub fn battery_state(v: &Live) -> crate::liquid::St {
+    use crate::liquid::St;
+    if v.charging {
+        St::Charging
+    } else if v.v < 15.0 && !v.on_ac {
+        St::Low
+    } else if v.on_ac && v.v >= 99.0 {
+        St::Full
+    } else {
+        St::Normal
     }
 }
 
@@ -401,16 +428,6 @@ impl Pen<'_, '_> {
         if pct >= self.crit {
             self.tk.crit
         } else if pct >= self.warn {
-            self.tk.warn
-        } else {
-            self.tk.accent_fill
-        }
-    }
-    /// Battery-style colour: low is the alarm.
-    fn charge_col(&self, pct: f32) -> Rgba {
-        if pct < 15.0 {
-            self.tk.crit
-        } else if pct < 30.0 {
             self.tk.warn
         } else {
             self.tk.accent_fill
@@ -1064,59 +1081,16 @@ impl Pen<'_, '_> {
         self.wifi_frame();
     }
 
-    // ---------------------------------------------------------------- battery
-    fn battery(&mut self, v: &Live, an: &Anim) {
-        let cells: Vec<[f32; 4]> = (0..5).map(|i| [12.0 + i as f32 * 14.2, 34.0, 12.2, 32.0]).collect();
-        let pct = v.v.clamp(0.0, 100.0);
-        if v.charging {
-            let col = self.tk.accent_fill;
-            self.seq(&cells, pct / 100.0, col, true);
-            // Cells above the level climb in a loop.
-            let base = (pct / 20.0).floor() as usize;
-            let t = (an.t / 1.6).fract();
-            let upto = base + (t * (5 - base.min(5) + 1) as f32).floor() as usize;
-            for c in cells.iter().take(upto.min(5)).skip(base) {
-                self.cell(*c, 1.0, col.with_a(140), true);
-            }
-        } else if pct < 15.0 {
-            for c in &cells {
-                self.cell(*c, 0.0, self.tk.crit, true);
-            }
-            let a = (0.35 + 0.65 * (0.5 + 0.5 * (an.t * 5.0).sin())) * 255.0;
-            let crit = self.tk.crit.with_a(a as u8);
-            self.cell(cells[0], (pct / 20.0).max(0.3), crit, true);
-        } else {
-            let col = self.charge_col(pct);
-            self.seq(&cells, pct / 100.0, col, true);
-            if v.on_ac && pct >= 99.0 {
-                // Full and plugged in: one slow shine every few seconds.
-                let t = (an.t % 3.2) / 1.2;
-                if t < 1.0 {
-                    let x = 10.0 + t * 76.0;
-                    let r = self.rect((x - 4.0).max(12.0), 34.0, 8.0_f32.min(82.0 - (x - 4.0).max(12.0)).max(0.0), 32.0);
-                    if !r.is_empty() {
-                        self.cv.fill_rect(r, Rgba(255, 255, 255, 90));
-                    }
-                }
-            }
-        }
+    // ---------------------------------------------------------------- display
+    fn display(&mut self, pct: f32) {
+        // Screen rows light from the bottom; the frame, neck and foot in ink.
+        let rows: Vec<[f32; 4]> = grid(15.0, 21.0, 85.0, 61.0, 1, 6, 2.2);
+        let col = self.tk.accent_fill;
+        self.seq(&rows, pct.clamp(0.0, 100.0) / 100.0, col, false);
         let ink = self.ink();
-        self.outline(7.0, 29.0, 80.0, 42.0, 7.0, ink);
-        self.fill(89.0, 42.0, 5.0, 16.0, 2.0, ink);
-        if v.charging {
-            let pul = 1.0 + 0.12 * (an.t * 6.0).sin();
-            let bg = self.tk.panel;
-            let fg = self.tk.fg;
-            let pts = |s: f32| [(51.0 + 1.0 * s, 37.0), (43.0 * 1.0 + 0.0, 51.0), (55.0, 49.0), (47.0, 63.0)].map(|(x, y)| (47.0 + (x - 47.0) * s, 50.0 + (y - 50.0) * s));
-            self.line(&pts(pul), 6.5, bg);
-            self.line(&pts(pul), 3.2, fg);
-            // Current flowing into the terminal.
-            for i in 0..3 {
-                let t = (an.t * 1.4 + i as f32 / 3.0).fract();
-                let a = ((t * PI).sin() * 255.0) as u8;
-                self.disc(100.0 - t * 6.0, 50.0, 1.5, self.tk.accent_fill.with_a(a));
-            }
-        }
+        self.outline(8.0, 14.0, 84.0, 54.0, 6.0, ink);
+        self.stroke(&[(50.0, 68.0), (50.0, 79.0)], ink);
+        self.outline(33.0, 79.0, 34.0, 6.0, 3.0, ink);
     }
 }
 
