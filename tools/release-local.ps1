@@ -6,6 +6,7 @@
 .EXAMPLE
   .\tools\release-local.ps1 -Ref origin/main            # build + check, nothing published
   .\tools\release-local.ps1 -Ref origin/main -Publish   # + GitHub release v<Cargo version>
+  .\tools\release-local.ps1 -Ref <commit> -NoBuild -Verify   # check GitHub's files = last local build
 
 .NOTES
   Same artifacts and names as .github/workflows/build.yml:
@@ -27,6 +28,7 @@ param(
   [switch]$Publish,
   [switch]$NoTest,
   [switch]$NoBuild,
+  [switch]$Verify,
   [string]$NotesFile,
   [string]$BuildDir
 )
@@ -123,11 +125,22 @@ if ($Publish) {
       $notes = if ($NotesFile) { @('--notes-file', (Resolve-Path $NotesFile).Path) } else { @('--generate-notes') }
       Native { gh release create $Tag @files --target $sha --title "Resource Monitor $Tag" @notes --repo rajhansgithub/Windows_Resource_Monitoring_Tool } 'gh release create'
     }
-    # Check what GitHub serves: same bytes as built here.
-    $assets = gh api "repos/rajhansgithub/Windows_Resource_Monitoring_Tool/releases/tags/$Tag" --jq '.assets[] | .name + " " + .digest'
+  }
+}
+
+if ($Publish -or $Verify) {
+  Step "verify $Tag on GitHub" {
+    # Same bytes on GitHub as built here. Parse the JSON in PowerShell (no --jq): Windows PowerShell 5.1
+    # mangles quotes inside arguments to native programs.
+    $json = gh api "repos/rajhansgithub/Windows_Resource_Monitoring_Tool/releases/tags/$Tag" | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "no GitHub release $Tag" }
+    $assets = ($json | ConvertFrom-Json).assets
     foreach ($f in $files) {
       $n = Split-Path $f -Leaf; $h = 'sha256:' + (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
-      if (-not ($assets -contains "$n $h")) { throw "GitHub asset $n does not match the local build" }
+      $a = $assets | Where-Object { $_.name -eq $n } | Select-Object -First 1
+      if (-not $a) { throw "GitHub release $Tag has no $n" }
+      if ($a.digest -ne $h) { throw "GitHub $n is $($a.digest), local build is $h" }
+      Write-Host "  $n ok"
     }
     Write-Host 'GitHub assets match the local build' -ForegroundColor Green
   }
