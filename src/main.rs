@@ -5,6 +5,7 @@ mod achievements;
 mod app;
 mod autostart;
 mod driver;
+mod dwtext;
 mod fmt;
 mod fonts;
 mod grid;
