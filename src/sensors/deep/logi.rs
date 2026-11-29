@@ -45,6 +45,8 @@ pub struct LogiDev {
     pub container: Option<u128>,
     /// Reached through a USB receiver, not Bluetooth.
     pub receiver: bool,
+    /// The battery reply as sent, for the debug report ("1004: 50 08 00 00 ...").
+    pub raw: String,
 }
 
 const VID_LOGITECH: &str = "046d";
@@ -56,9 +58,17 @@ const LONG_LEN: usize = 20;
 /// Logi Options+'s (it uses other ids).
 const SWID: u8 = 0x0E;
 /// One request's wait for its reply. A sleeping wireless device does not answer at all.
-const REPLY_MS: u64 = 160;
+const REPLY_MS: u64 = 250;
 /// A receiver slot that gave no answer is asked again only after this long.
 const SLOT_RETRY: Duration = Duration::from_secs(120);
+/// A device that answered within this long is asked on every read (a cable plugged in,
+/// asleep), and its last level is kept meanwhile instead of vanishing.
+/// Wireless Logitech mice sleep within seconds of not being moved and then answer nothing
+/// (seen on Rajhans's MX Master 4 on its cable): the level a sleeping device last gave
+/// stays, as Logi Options+ shows it.
+const KEEP: Duration = Duration::from_secs(2 * 3600);
+/// USB device index of a device on a cable (not through a receiver slot).
+const WIRED: u8 = 0xFF;
 
 // HID++ 2.0 feature ids.
 const F_ROOT: u16 = 0x0000;
@@ -82,17 +92,29 @@ pub struct Logi {
     known: HashMap<String, Known>,
     /// Receiver slots that did not answer, and when.
     quiet: HashMap<String, Instant>,
+    /// The last answer of each device, and when.
+    last: HashMap<String, (LogiDev, Instant)>,
 }
 
 impl Logi {
+    /// Start from the levels the last run saw (a sleeping mouse answers nothing at start).
+    pub fn seed(&mut self, devs: Vec<LogiDev>) {
+        for d in devs {
+            let key = format!("seed#{}", d.name);
+            self.last.insert(key, (d, Instant::now()));
+        }
+    }
+
     /// Every Logitech device that answers right now.
     pub fn read(&mut self) -> Vec<LogiDev> {
         let mut out = Vec::new();
         for ch in channels() {
-            let slots: Vec<u8> = if ch.receiver { (1..=6).collect() } else { vec![0xFF] };
+            // USB: receiver slots 1..=6, and 0xFF for a device on its own cable.
+            let slots: Vec<u8> = if ch.receiver { (1..=6).chain([WIRED]).collect() } else { vec![WIRED] };
             for idx in slots {
                 let key = format!("{}#{idx}", ch.group);
-                if ch.receiver {
+                let recent = self.last.get(&key).is_some_and(|x| x.1.elapsed() < KEEP);
+                if ch.receiver && !recent {
                     if let Some(t) = self.quiet.get(&key) {
                         if t.elapsed() < SLOT_RETRY {
                             continue;
@@ -102,15 +124,24 @@ impl Logi {
                 match self.read_one(&ch, idx, &key) {
                     Some(d) => {
                         self.quiet.remove(&key);
+                        self.last.insert(key, (d.clone(), Instant::now()));
                         out.push(d);
                     }
                     None => {
                         self.known.remove(&key);
-                        if ch.receiver {
+                        if ch.receiver && !recent {
                             self.quiet.insert(key, Instant::now());
                         }
                     }
                 }
+            }
+        }
+        // A device that just stopped answering (cable plugged in, receiver re-linking, a short
+        // sleep) keeps its last level for a while, unless it answers elsewhere already.
+        self.last.retain(|_, x| x.1.elapsed() < KEEP);
+        for (key, (d, _)) in &self.last {
+            if !out.iter().any(|o| o.key == *key || o.name == d.name) {
+                out.push(d.clone());
             }
         }
         out
@@ -122,8 +153,9 @@ impl Logi {
             self.known.insert(key.to_string(), k);
         }
         let k = self.known.get(key)?.clone();
-        let (battery, charging) = match k.battery {
-            Some((f, i)) => match read_battery(ch, idx, f, i) {
+        let (battery, charging, raw) = match k.battery {
+            // A second try: a device waking up can miss the first.
+        Some((f, i)) => match read_battery(ch, idx, f, i).or_else(|| read_battery(ch, idx, f, i)) {
                 Some(b) => b,
                 None => {
                     // No reply: asleep, switched off or moved to another host.
@@ -142,6 +174,7 @@ impl Logi {
             charging,
             container: ch.container,
             receiver: ch.receiver,
+            raw,
         })
     }
 }
@@ -192,21 +225,16 @@ fn device_name(ch: &Channel, idx: u8, ni: u8) -> Option<String> {
 }
 
 /// (percent, charging) from whichever battery feature the device has.
-fn read_battery(ch: &Channel, idx: u8, f: u16, i: u8) -> Option<(Option<u8>, Option<bool>)> {
-    match f {
-        F_UNIFIED_BATTERY => {
-            let r = ch.call(idx, i, 1, &[])?;
-            Some(unified_status(&r))
-        }
-        F_BATTERY_STATUS => {
-            let r = ch.call(idx, i, 0, &[])?;
-            Some(battery_status(&r))
-        }
-        _ => {
-            let r = ch.call(idx, i, 0, &[])?;
-            Some(battery_voltage(&r))
-        }
-    }
+fn read_battery(ch: &Channel, idx: u8, f: u16, i: u8) -> Option<(Option<u8>, Option<bool>, String)> {
+    let func = if f == F_UNIFIED_BATTERY { 1 } else { 0 };
+    let r = ch.call(idx, i, func, &[])?;
+    let (pct, charging) = match f {
+        F_UNIFIED_BATTERY => unified_status(&r),
+        F_BATTERY_STATUS => battery_status(&r),
+        _ => battery_voltage(&r),
+    };
+    let raw = format!("{f:04x}: {}", r[..8].iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "));
+    Some((pct, charging, raw))
 }
 
 /// 0x1004 get_status: [state of charge %, level flags, charging status, external power].
@@ -223,11 +251,13 @@ fn unified_status(r: &[u8]) -> (Option<u8>, Option<bool>) {
             _ => None,
         }
     };
-    // 0 discharging, 1 charging, 2 slow charging, 3 full (on the cable), 4 error.
+    // 0 discharging, 1 charging, 2 slow charging, 3 full (on the cable), 4 error. External
+    // power (byte 3: 1 wired, 2 wireless) also counts as charging unless full: some
+    // devices keep "discharging" in byte 2 for a moment after the cable goes in.
     let charging = match r[2] {
-        0 => Some(false),
         1 | 2 => Some(true),
         3 => Some(false),
+        0 => Some(r[3] != 0),
         _ => None,
     };
     (pct, charging)
@@ -563,10 +593,22 @@ pub fn report(o: &mut String) {
 mod tests {
     use super::*;
 
+    /// A level from the last run shows until the device answers (a sleeping mouse).
+    #[test]
+    fn seeded_level_is_kept() {
+        let mut l = Logi::default();
+        l.seed(vec![LogiDev { name: "MX Master 4".into(), kind: Kind::Mouse, battery: Some(80), receiver: true, ..Default::default() }]);
+        let got: Vec<LogiDev> = l.read().into_iter().filter(|d| d.name == "MX Master 4").collect();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].battery, Some(80));
+    }
+
     #[test]
     fn unified() {
         assert_eq!(unified_status(&[55, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), (Some(55), Some(false)));
         assert_eq!(unified_status(&[0, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), (Some(20), Some(true)));
+        // Cable in, byte 2 still "discharging": external power counts.
+        assert_eq!(unified_status(&[80, 8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), (Some(80), Some(true)));
     }
 
     #[test]
