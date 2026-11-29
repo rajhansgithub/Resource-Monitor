@@ -10,7 +10,7 @@
 
 .NOTES
   Same artifacts and names as .github/workflows/build.yml:
-    ResourceMonitor.exe, mod_bluetooth.exe, Setup_ResourceMonitor.exe (+ ResourceMonitor-Portable.exe)
+    ResourceMonitor.exe, mod_bluetooth.exe, Setup_ResourceMonitor.exe
   mod_bluetooth.exe is built first and its SHA-256 baked into ResourceMonitor.exe
   (RESMON_MOD_BT_SHA256), so the three files must always be published together.
   The updater downloads ResourceMonitor.exe from the latest release and checks it against the
@@ -113,12 +113,7 @@ Step 'installer' {
 }
 
 $files = @("$rel\ResourceMonitor.exe", "$rel\mod_bluetooth.exe", (Join-Path $BuildDir 'dist\Setup_ResourceMonitor.exe'))
-# Builds with portable mode also ship ResourceMonitor-Portable.exe: the same exe under a name that
-# keeps its data beside itself (the updater only ever takes ResourceMonitor.exe).
-if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$rel\ResourceMonitor.exe")).Contains('ResourceMonitor.Main.Portable')) {
-  Copy-Item "$rel\ResourceMonitor.exe" "$rel\ResourceMonitor-Portable.exe" -Force
-  $files += "$rel\ResourceMonitor-Portable.exe"
-}
+
 foreach ($f in $files) { $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(); Write-Host ("{0,-28} {1,10:N0} B  sha256 {2}" -f (Split-Path $f -Leaf), (Get-Item $f).Length, $h) }
 
 if ($Publish) {
