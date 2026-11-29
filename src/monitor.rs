@@ -89,6 +89,10 @@ pub enum Hit {
     BtSettings,
     /// Bluetooth page: save a debug report and open it.
     BtDebug,
+    /// Bluetooth page: the earbud fix button (battery on + mic off, or mic back on).
+    BtFix,
+    /// Bluetooth page: download the helper module (AirPods / Beats per-bud levels).
+    BtModule,
     /// Full speed page: check again.
     SpScan,
     /// Full speed page: get the missing drivers.
@@ -352,6 +356,10 @@ pub struct Monitor {
     pub bt_on: bool,
     /// Bluetooth page layout: 0 list, 1 rack, 2 hero.
     pub bt_layout: u8,
+    /// Earbud "battery on, mic off" fix in progress / its outcome.
+    bt_fix: btpage::FixState,
+    /// Download of the Bluetooth helper module (AirPods per-bud levels).
+    bt_get: crate::sensors::deep::btmod::GetState,
     /// Full speed page.
     sp: speedpage::SpeedState,
     /// Laid out and drawn as the Full speed page instead of the Monitor page.
@@ -415,6 +423,8 @@ impl Monitor {
             slot_short: Default::default(),
             bt_on: true,
             bt_layout: 1,
+            bt_fix: btpage::FixState::default(),
+            bt_get: Default::default(),
             sp: speedpage::SpeedState::default(),
             speed: false,
         }
