@@ -28,6 +28,12 @@ const PART_STACK_H: i32 = 170;
 const PART_MAX_W: i32 = 560;
 /// Facts shown in the part card.
 const PART_FACTS: usize = 4;
+/// Narrowest drive card on the Drives page (DIP); a wider window fits more per row, to 4.
+const DRIVE_MIN_W: i32 = 380;
+/// Drive icon on its card (DIP).
+const DRIVE_ICON: i32 = 96;
+/// Read / write history on a drive card (seconds).
+const DRIVE_SPARK: usize = 60;
 /// Folder rows in the space card.
 const SPACE_ROWS: usize = 8;
 /// Rows in an apps card.
@@ -62,7 +68,8 @@ pub(super) enum Card {
     Adapters,
     Health,
     DriveFacts,
-    Volumes,
+    /// Busiest apps on the open drive (ETW, admin); all disks with an unlock button otherwise.
+    VolApps,
     /// What fills the drive: biggest folders, on demand.
     Space,
     Signal,
@@ -98,6 +105,8 @@ pub(super) struct DevPage {
     pub(super) part: Rect,
     chart: Rect,
     cards: Vec<(Card, Rect)>,
+    /// Drives page: one card per PhysicalDrive number.
+    pub(super) drives: Vec<(u32, Rect)>,
     /// "What fills this drive" scan of the open disk (runs on its own thread).
     scan: Option<space::Scan>,
     scan_root: String,
@@ -185,19 +194,12 @@ fn stats(d: &[f32], n: usize) -> Option<(f32, f32, f32)> {
 }
 
 /// Short device tab label.
-fn dev_label(m: &Monitor, d: Dev) -> String {
+fn dev_label(_m: &Monitor, d: Dev) -> String {
     match d {
         Dev::Cpu => "CPU".into(),
         Dev::Mem => "Memory".into(),
         Dev::Gpu => "GPU".into(),
-        Dev::Disk(n) => {
-            let letters = m.det.disks.iter().find(|x| x.num == Some(n)).map(|x| x.letters.clone()).unwrap_or_default();
-            if letters.is_empty() {
-                format!("Disk {n}")
-            } else {
-                format!("Disk {n} \u{00B7} {}", letters)
-            }
-        }
+        Dev::Disk(_) => "Drives".into(),
         Dev::Display(i) => format!("Display {}", i + 1),
         Dev::Net => "Network".into(),
         Dev::Battery => "Battery".into(),
@@ -276,6 +278,38 @@ impl Monitor {
 
     fn st(&self) -> &DeepStatic {
         &self.det.deep.st
+    }
+
+    /// Drive letters on PhysicalDrive `n` (b'C'), in order.
+    fn disk_letters(&self, n: u32) -> Vec<u8> {
+        let mut v: Vec<u8> = match self.det.disks.iter().find(|x| x.num == Some(n)) {
+            Some(x) => x.letters.split_whitespace().filter(|t| crate::sensors::detail::is_letter(t)).map(|t| t.as_bytes()[0].to_ascii_uppercase()).collect(),
+            None => self.det.hw.vols.iter().filter(|v| v.disk == Some(n) && crate::sensors::detail::is_letter(&v.letter)).map(|v| v.letter.as_bytes()[0].to_ascii_uppercase()).collect(),
+        };
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// The physical drive open on the Drives page.
+    fn view_disk(&self) -> Option<u32> {
+        match self.view {
+            Some(Dev::Disk(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// PhysicalDrive numbers, in order: one card each on the Drives page.
+    pub(super) fn drive_nums(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self.det.disks.iter().filter_map(|x| x.num).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// "C: D:" of disk `n`.
+    fn letters_text(&self, n: u32) -> String {
+        self.disk_letters(n).into_iter().map(|c| format!("{}:", c as char)).collect::<Vec<_>>().join(" ")
     }
 
     fn live(&self) -> &DeepLive {
@@ -360,6 +394,12 @@ impl Monitor {
         self.dp.tops.push_back(t);
 
         self.scan_poll();
+        // The Drives page opened on a disk that is not there (RESMON_DEV=drives): the first one.
+        if let (Some(Dev::Disk(n)), Some(first)) = (self.view, self.drive_nums().first().copied()) {
+            if !self.drive_nums().contains(&n) {
+                self.open_dev(Dev::Disk(first));
+            }
+        }
         let Some(dev) = self.view else { return };
         let lv = self.det.deep.clone();
         match dev {
@@ -403,10 +443,9 @@ impl Monitor {
         if self.has_gpu() {
             v.push(Dev::Gpu);
         }
-        for x in &self.det.disks {
-            if let Some(n) = x.num {
-                v.push(Dev::Disk(n));
-            }
+        // One Drives page: every drive is a card on it, the open one's tab stands for all.
+        if let Some(n) = self.view_disk().or_else(|| self.drive_nums().first().copied()) {
+            v.push(Dev::Disk(n));
         }
         let screens = self.st().screens.len().max(self.det.hw.displays.len());
         for i in 0..screens {
@@ -433,8 +472,9 @@ impl Monitor {
                 }
                 v
             }
-            Dev::Disk(n) => {
-                let mut v = vec![Card::Health, Card::DriveFacts, Card::Apps(2), Card::Volumes, Card::Space];
+            Dev::Disk(_) => {
+                let mut v = vec![Card::VolApps, Card::Health, Card::Space, Card::DriveFacts];
+                let n = self.view_disk().unwrap_or(u32::MAX);
                 let nvme = self.st().disk(n).is_some_and(|x| x.extra.nvme);
                 if !nvme && !self.st().admin && self.st().disk(n).is_none_or(|x| x.health.is_none()) {
                     v.push(Card::Admin);
@@ -476,7 +516,7 @@ impl Monitor {
             Card::Adapters => self.st().gpus.len().max(1) as i32 * s(44),
             Card::Health => s(120) + s(8),
             Card::DriveFacts => kv_rows(self.drive_facts().len(), w),
-            Card::Volumes => self.dev_vols().len().max(1) as i32 * s(28),
+            Card::VolApps => APP_ROWS as i32 * s(30) + if self.live().vol_apps_state == AppNet::NeedsAdmin { s(44) } else { 0 },
             Card::Space => s(34) + SPACE_ROWS as i32 * s(30),
             Card::Signal => s(72),
             Card::Link => kv_rows(self.link_facts().len(), w),
@@ -579,6 +619,10 @@ impl Monitor {
         // Chart.
         // The chart grows taller on a wide window (11 % of the width, to 380 DIP).
         let ch = if w < self.sc(560) { self.sc(200) } else { self.sc(CHART_H).max((w * 11 / 100).min(self.sc(CHART_MAX_H))) };
+        self.dp.drives.clear();
+        if let Dev::Disk(sel) = dev {
+            return self.layout_drives(l, r, y, sel, ch);
+        }
         // The part itself left of the chart, as wide as its content (it differs per page);
         // the chart takes the rest. A narrow window puts it above the chart.
         self.dp.part = Rect::default();
@@ -597,12 +641,109 @@ impl Monitor {
         self.dp.chart = Rect { l: chart_l, t: y, r, b: y + ch };
         self.hits.push((self.dp.chart, Hit::Spike));
         y += ch + gap;
-        // Cards: masonry into 1-4 columns, 6 on a wide window (each card goes to the shortest column).
+        let cards = self.cards_for(dev);
+        self.masonry(l, r, y, cards)
+    }
+
+    /// Drives page: a card per drive in rows of equal cards (1-4 a row, by width); the open
+    /// drive's chart and cards right under its row, then the remaining rows.
+    fn layout_drives(&mut self, l: i32, r: i32, y0: i32, sel: u32, ch: i32) -> i32 {
+        let gap = self.sc(12);
+        let w = r - l;
+        self.dp.part = Rect::default();
+        let nums = self.drive_nums();
+        let n = nums.len().max(1) as i32;
+        let fit = ((w + gap) / (self.sc(DRIVE_MIN_W) + gap)).clamp(1, 4);
+        // Balanced rows: 5 drives in a 4-wide window are 3 + 2, not 4 + 1.
+        let rows = (n + fit - 1) / fit;
+        let cols = ((n + rows - 1) / rows).max(1) as usize;
+        let h = self.drive_card_h();
+        let mut y = y0;
+        let mut detail = false;
+        for chunk in nums.chunks(cols) {
+            let k = chunk.len() as i32;
+            let cw = (w - gap * (k - 1)) / k;
+            for (i, &d) in chunk.iter().enumerate() {
+                let x0 = l + i as i32 * (cw + gap);
+                let x1 = if i as i32 == k - 1 { r } else { x0 + cw };
+                let rc = Rect { l: x0, t: y, r: x1, b: y + h };
+                self.dp.drives.push((d, rc));
+                self.hits.push((rc, Hit::Open(Dev::Disk(d))));
+            }
+            y += h + gap;
+            if chunk.contains(&sel) {
+                y = self.layout_drive_detail(l, r, y, ch);
+                detail = true;
+            }
+        }
+        if !detail {
+            y = self.layout_drive_detail(l, r, y, ch);
+        }
+        y
+    }
+
+    /// The open drive's chart and cards, from `y`; returns the bottom.
+    fn layout_drive_detail(&mut self, l: i32, r: i32, y: i32, ch: i32) -> i32 {
+        self.dp.chart = Rect { l, t: y, r, b: y + ch };
+        self.hits.push((self.dp.chart, Hit::Spike));
+        let cards = self.view.map_or(Vec::new(), |d| self.cards_for(d));
+        self.masonry(l, r, y + ch + self.sc(12), cards)
+    }
+
+    /// Height of every drive card: room for the most drive letters any drive has (2 at least),
+    /// so the cards of a row line up.
+    fn drive_card_h(&self) -> i32 {
+        self.sc(16 + DRIVE_ICON + 14) + self.drive_vrows() * self.sc(22) + self.sc(14 + 48 + 30 + 48 + 12 + 14 + 16)
+    }
+
+    /// Letter rows every drive card keeps room for: the most any drive has, 2 to 4.
+    fn drive_vrows(&self) -> i32 {
+        let most = self.drive_nums().into_iter().map(|n| self.disk_vols(n).len()).max().unwrap_or(0);
+        most.clamp(2, 4) as i32
+    }
+
+    /// Volumes of disk `n`, by letter.
+    fn disk_vols(&self, n: u32) -> Vec<&crate::sensors::hw::Vol> {
+        let mut v: Vec<_> = self.det.hw.vols.iter().filter(|v| v.disk == Some(n)).collect();
+        v.sort_by(|a, b| a.letter.cmp(&b.letter));
+        v
+    }
+
+    /// Read and write history of disk `n` (bytes/s, newest last).
+    fn disk_hist(&self, n: u32) -> (Vec<f32>, Vec<f32>) {
+        let key = format!("Disk {n}");
+        let s = self.disks.iter().find(|s| s.key == key).or_else(|| self.det.disks.iter().position(|x| x.num == Some(n)).and_then(|i| self.disks.get(i)));
+        s.map_or((Vec::new(), Vec::new()), |s| (s.a.iter().copied().collect(), s.b.iter().copied().collect()))
+    }
+
+    /// Drives whose icon moves at their activity now.
+    pub(super) fn moving_drives(&self) -> Vec<u32> {
+        self.drive_nums()
+            .into_iter()
+            .filter(|&n| {
+                let act = self.det.disks.iter().find(|x| x.num == Some(n)).map_or(0.0, |x| x.active);
+                self.disk_glyph(n).moves(&Live { v: act, ..Live::default() })
+            })
+            .collect()
+    }
+
+    /// Drives page: the band of the drive cards whose icons move (the host repaints just it).
+    pub(super) fn drives_band(&self) -> Option<Rect> {
+        let moving = self.moving_drives();
+        let mut it = self.dp.drives.iter().filter(|x| moving.contains(&x.0)).map(|x| x.1);
+        let first = it.next()?;
+        Some(it.fold(first, |a, b| Rect { l: a.l.min(b.l), t: a.t.min(b.t), r: a.r.max(b.r), b: a.b.max(b.b) }))
+    }
+
+    /// Cards in masonry from `y`: 1-4 columns, 6 on a wide window (each card goes to the
+    /// shortest column); returns the bottom.
+    fn masonry(&mut self, l: i32, r: i32, y: i32, cards: Vec<Card>) -> i32 {
+        let gap = self.sc(12);
+        let w = r - l;
         let cols = sec_cols(w, self.dpi);
         let colw = (w - gap * (cols - 1)) / cols;
         let mut tops = vec![y; cols as usize];
         self.dp.cards.clear();
-        let cards = self.cards_for(dev);
         // Fewer cards than columns: they share the width.
         let cols_used = cols.min(cards.len().max(1) as i32);
         let colw = if cols_used < cols { (w - gap * (cols_used - 1)) / cols_used } else { colw };
@@ -680,6 +821,16 @@ impl Monitor {
                     }
                 }
             }
+            Card::VolApps => {
+                for (i, row) in self.vol_app_rows().iter().enumerate() {
+                    let t = r.t + s(46) + i as i32 * s(30);
+                    self.hits.push((Rect { l: r.l + s(8), t, r: r.r - s(8), b: t + s(30) }, Hit::Proc(row.0)));
+                }
+                if self.live().vol_apps_state == AppNet::NeedsAdmin {
+                    let b = Rect { l: r.l + s(16), t: r.b - s(16) - s(32), r: r.l + s(16) + s(200), b: r.b - s(16) };
+                    self.hits.push((b, Hit::RunAdmin(2)));
+                }
+            }
             Card::AppTraffic => {
                 if self.live().app_net_state == AppNet::NeedsAdmin {
                     let b = Rect { l: r.l + s(16), t: r.b - s(16) - s(32), r: r.l + s(16) + s(200), b: r.b - s(16) };
@@ -731,6 +882,31 @@ impl Monitor {
                     _ => fmt::rate(val),
                 };
                 (pid, name, t, (val / max) as f32)
+            })
+            .collect()
+    }
+
+    /// Apps reading or writing the open drive letter (ETW), grouped by app like `app_rows`;
+    /// all-disk totals while the per-drive counter is not running.
+    fn vol_app_rows(&self) -> Vec<(u32, String, String, f32)> {
+        let (Some(n), AppNet::On) = (self.view_disk(), self.live().vol_apps_state) else { return self.app_rows(2) };
+        let letters = self.disk_letters(n);
+        let mut by: HashMap<String, (u32, f64, u32)> = HashMap::new();
+        for a in self.live().vol_apps.iter().filter(|a| letters.contains(&a.letter)) {
+            let key = self.det.procs.iter().find(|p| p.pid == a.pid).map_or_else(|| if a.pid == 4 { "system".to_string() } else { format!("pid {}", a.pid) }, |p| p.name.to_lowercase());
+            let e = by.entry(key).or_insert((a.pid, 0.0, 0));
+            e.1 += a.read_bps + a.write_bps;
+            e.2 += 1;
+        }
+        let mut v: Vec<(String, (u32, f64, u32))> = by.into_iter().filter(|(_, x)| x.1 > 0.0).collect();
+        v.sort_by(|a, b| b.1 .1.total_cmp(&a.1 .1));
+        v.truncate(APP_ROWS);
+        let max = v.first().map_or(1.0, |x| x.1 .1).max(1.0);
+        v.into_iter()
+            .map(|(key, (pid, val, n))| {
+                let name = if self.det.procs.iter().any(|p| p.pid == pid) { self.names.get(&key).cloned().unwrap_or_else(|| appname::bare(&key).to_string()) } else { self.proc_title(pid) };
+                let name = if n > 1 { format!("{name} ({n})") } else { name };
+                (pid, name, fmt::rate(val), (val / max) as f32)
             })
             .collect()
     }
@@ -946,7 +1122,7 @@ impl Monitor {
     }
 
     fn drive_facts(&self) -> Vec<(&'static str, String)> {
-        let Some(Dev::Disk(n)) = self.view else { return Vec::new() };
+        let Some(n) = self.view_disk() else { return Vec::new() };
         let mut v: Vec<(&'static str, String)> = Vec::new();
         if let Some(d) = self.det.hw.drive(n) {
             if !d.model.is_empty() {
@@ -1222,35 +1398,7 @@ impl Monitor {
                     _ => (Tone::Good, format!("GPU at {:.0}%.", s.gpu.unwrap_or(0.0)), "Nothing is spilling into shared memory.".into()),
                 }
             }
-            Some(Dev::Disk(n)) => {
-                let x = self.st().disk(n);
-                let act = d.disks.iter().find(|x| x.num == Some(n)).map_or(0.0, |x| x.active);
-                if let Some(h) = x.and_then(|x| x.health.as_ref()) {
-                    if h.critical_warning != 0 || h.media_errors > 0 && h.life_left < 50 {
-                        return (Tone::Bad, "This drive reports a problem.".into(), "Back up what matters on it now.".into());
-                    }
-                    if h.life_left < 10 {
-                        return (Tone::Warn, format!("{}% life left.", h.life_left), "Plan a replacement and keep backups.".into());
-                    }
-                    let days = (h.power_on_hours as f64 / 24.0).max(1.0);
-                    let daily = h.written_bytes as f64 / days;
-                    let yrs = crate::sensors::deep::disk::forecast(h, daily);
-                    let pace = format!("{} written a day on average.", fmt::bytes(daily as u64));
-                    let slow = x.and_then(|x| x.extra.pcie).filter(|(g, w, mg, mw)| (g < mg || w < mw) && act > 30.0);
-                    if let Some((g, w, mg, mw)) = slow {
-                        return (Tone::Warn, format!("Running at Gen{g} x{w}, made for Gen{mg} x{mw}."), "The slot or a BIOS setting holds it back.".into());
-                    }
-                    return match yrs {
-                        Some(y) if y >= 1.0 => (Tone::Good, format!("Healthy. About {:.0} years left at your pace.", y.min(99.0)), pace),
-                        _ => (Tone::Good, format!("Healthy. {}% life left.", h.life_left), pace),
-                    };
-                }
-                if act >= 90.0 {
-                    let top = self.app_rows(2).into_iter().next().map_or(String::new(), |r| format!("{} is the busiest app at {}.", r.1, r.2));
-                    return (Tone::Warn, format!("Busy: {:.0}% of the time.", act), top);
-                }
-                (Tone::Info, format!("Active {:.0}% of the time.", act), if self.st().admin { "This drive does not share health data.".to_string() } else { "Health needs admin rights on this drive. Unlock it below.".to_string() })
-            }
+            Some(Dev::Disk(_)) => self.drives_verdict(),
             Some(Dev::Display(_)) => match self.screen() {
                 Some(sc) => {
                     let bits = sc.bits.map_or(String::new(), |b| format!("{b}-bit "));
@@ -1311,6 +1459,64 @@ impl Monitor {
             },
             None => (Tone::Info, String::new(), String::new()),
         }
+    }
+
+    /// Model of disk `n` ("Disk 1" when unknown).
+    fn drive_name(&self, n: u32) -> String {
+        self.det.hw.drive(n).map(|d| d.model.trim().to_string()).filter(|m| !m.is_empty()).unwrap_or_else(|| format!("Disk {n}"))
+    }
+
+    /// Verdict of one drive: a problem, wear, a slow link or a busy drive; else how it is.
+    fn disk_verdict(&self, n: u32) -> (Tone, String, String) {
+        let x = self.st().disk(n);
+        let act = self.det.disks.iter().find(|x| x.num == Some(n)).map_or(0.0, |x| x.active);
+        if let Some(h) = x.and_then(|x| x.health.as_ref()) {
+            if h.critical_warning != 0 || h.media_errors > 0 && h.life_left < 50 {
+                return (Tone::Bad, "reports a problem.".into(), "Back up what matters on it now.".into());
+            }
+            if h.life_left < 10 {
+                return (Tone::Warn, format!("{}% life left.", h.life_left), "Plan a replacement and keep backups.".into());
+            }
+            let slow = x.and_then(|x| x.extra.pcie).filter(|(g, w, mg, mw)| (g < mg || w < mw) && act > 30.0);
+            if let Some((g, w, mg, mw)) = slow {
+                return (Tone::Warn, format!("running at Gen{g} x{w}, made for Gen{mg} x{mw}."), "The slot or a BIOS setting holds it back.".into());
+            }
+        }
+        if act >= 90.0 {
+            let top = self.app_rows(2).into_iter().next().map_or(String::new(), |r| format!("{} is the busiest app at {}.", r.1, r.2));
+            return (Tone::Warn, format!("busy {:.0}% of the time.", act), top);
+        }
+        (Tone::Good, String::new(), String::new())
+    }
+
+    /// Verdict of the Drives page: the worst drive first, then a letter running out of room.
+    fn drives_verdict(&self) -> (Tone, String, String) {
+        let nums = self.drive_nums();
+        if nums.is_empty() {
+            return (Tone::Info, "Reading the drives\u{2026}".into(), String::new());
+        }
+        let rank = |t: Tone| match t {
+            Tone::Bad => 0,
+            Tone::Warn => 1,
+            _ => 2,
+        };
+        let worst = nums.iter().map(|&n| (n, self.disk_verdict(n))).filter(|x| rank(x.1 .0) < 2).min_by_key(|x| rank(x.1 .0));
+        if let Some((n, (t, head, sub))) = worst {
+            return (t, format!("{} {head}", self.drive_name(n)), sub);
+        }
+        let vols: Vec<&crate::sensors::hw::Vol> = self.det.hw.vols.iter().filter(|v| v.disk.is_some_and(|d| nums.contains(&d)) && v.total > 0).collect();
+        let low: Vec<&&crate::sensors::hw::Vol> = vols.iter().filter(|v| v.free < v.total / 10 || v.free < 10 << 30).collect();
+        if let Some(v) = low.iter().min_by_key(|v| v.free) {
+            let names: Vec<&str> = low.iter().map(|v| v.letter.as_str()).collect();
+            let rest = if vols.len() > low.len() { " The rest have room." } else { "" };
+            return (Tone::Warn, format!("{} almost full: {} left.", names.join(" "), fmt::bytes(v.free)), format!("Scan below to see what fills it.{rest}"));
+        }
+        let count = if nums.len() == 1 { "1 drive".to_string() } else { format!("{} drives", nums.len()) };
+        let all_health = nums.iter().all(|n| self.st().disk(*n).is_some_and(|x| x.health.is_some()));
+        let head = if all_health { format!("{count}, all healthy.") } else { format!("{count}, no problems reported.") };
+        let free: u64 = vols.iter().map(|v| v.free).sum();
+        let sub = if vols.is_empty() { String::new() } else { format!("{} free on {}. Click a drive for its apps, health and space.", fmt::bytes(free), vols.iter().map(|v| v.letter.as_str()).collect::<Vec<_>>().join(" ")) };
+        (Tone::Good, head, sub)
     }
 
     // ------------------------------------------------------------------ hover
@@ -1425,6 +1631,11 @@ impl Monitor {
         if vis(self.dp.part) && !self.dp.part.is_empty() {
             d.part_card(cv, sh(self.dp.part));
         }
+        for (n, r) in &self.dp.drives {
+            if vis(*r) {
+                d.drive_card(cv, *n, sh(*r), *r);
+            }
+        }
         if vis(self.dp.chart) {
             d.hero_chart(cv, sh(self.dp.chart));
         }
@@ -1449,10 +1660,11 @@ impl Draw<'_> {
             chevron_left(cv, b.l + self.s(14), cy, self.s(8), self.col.fg);
             text_mid(cv, self.f.small, "Overview", b.l + self.s(24), cy, self.col.fg);
         }
-        for (dv, _) in &m.dp.tabs {
+        for (dv, tr) in &m.dp.tabs {
             let Some(t) = self.hit_rect(Hit::Open(*dv)) else { continue };
             let on = m.view == Some(*dv);
-            let hot = self.is_hot(Hit::Open(*dv));
+            // The open drive's card is an Open hit too: only the tab itself lights the tab.
+            let hot = self.hot_open(*dv, *tr);
             let bg = if on { self.col.fg.with_a(if self.dark() { 44 } else { 34 }) } else if hot { self.col.fg.with_a(if self.dark() { 24 } else { 18 }) } else { self.col.card };
             cv.fill_round(t, t.h() as f32 / 2.0, bg);
             if !on {
@@ -1685,6 +1897,7 @@ impl Draw<'_> {
                 self.facts(cv, r, y, &m.power_facts());
             }
             Card::Apps(k) => self.apps_card(cv, r, k),
+            Card::VolApps => self.vol_apps_card(cv, r),
             Card::Clock => {
                 let y = self.card_head(cv, r, "Clock", "average and fastest core");
                 let a = m.dp.get("mhz");
@@ -1750,30 +1963,8 @@ impl Draw<'_> {
             }
             Card::Health => self.health_card(cv, r),
             Card::DriveFacts => {
-                let y = self.card_head(cv, r, "Drive", "");
+                let y = self.card_head(cv, r, "Drive", &m.view_disk().map_or(String::new(), |n| m.letters_text(n)));
                 self.facts(cv, r, y, &m.drive_facts());
-            }
-            Card::Volumes => {
-                let mut y = self.card_head(cv, r, "Volumes", "");
-                let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
-                let base = self.acc(Metric::DiskFree);
-                let vols = m.dev_vols();
-                if vols.is_empty() {
-                    self.note_line(cv, "No drive letters on this disk", l, y + self.s(12), rr);
-                }
-                for v in vols {
-                    let cy = y + self.s(12);
-                    let letter = cv.ellipsize(self.f.cap, &v.letter, self.s(30));
-                    text_mid(cv, self.f.cap, &letter, l, cy, self.col.fg);
-                    let t = format!("{} free of {}", fmt::bytes(v.free), fmt::bytes(v.total));
-                    let tw = cv.measure(self.f.small, &t).0;
-                    text_mid(cv, self.f.small, &t, rr - tw, cy, self.col.dim);
-                    let used = 1.0 - v.free as f32 / v.total.max(1) as f32;
-                    if rr - tw - self.s(12) - (l + self.s(36)) > self.s(40) {
-                        self.cells(cv, l + self.s(36), rr - tw - self.s(12), cy, used, self.heat(base, used * 100.0));
-                    }
-                    y += self.s(28);
-                }
             }
             Card::Signal => self.signal_card(cv, r),
             Card::Link => {
@@ -1832,6 +2023,29 @@ impl Draw<'_> {
         let rows = self.m.app_rows(k);
         let c = [self.acc(Metric::Cpu), self.acc(Metric::Ram), self.acc(Metric::DiskRead), self.acc(Metric::Gpu)][k as usize % 4];
         self.bar_rows(cv, r, y, rows.iter().map(|x| (x.0, x.1.clone(), x.2.clone(), x.3, c)).collect());
+    }
+
+    fn vol_apps_card(&self, cv: &mut Canvas, r: Rect) {
+        let m = self.m;
+        let st = m.live().vol_apps_state;
+        let (title, sub) = match (st, m.view) {
+            (AppNet::On, Some(Dev::Disk(n))) => (format!("Busiest apps on {}", m.letters_text(n)).trim_end().to_string(), "click for its menu"),
+            (AppNet::NeedsAdmin, _) => ("Busiest apps, all disks".to_string(), "per drive needs admin"),
+            (AppNet::Failed, _) => ("Busiest apps, all disks".to_string(), "per-drive counter unavailable"),
+            _ => ("Busiest apps, all disks".to_string(), "starting per-drive counter\u{2026}"),
+        };
+        let y = self.card_head(cv, r, &title, sub);
+        let rows = m.vol_app_rows();
+        let c = self.acc(Metric::DiskRead);
+        if rows.is_empty() && st == AppNet::On {
+            let l = r.l + self.s(16);
+            self.note_line(cv, "Nothing is reading or writing this drive right now", l, y + self.s(14), r.r - self.s(16));
+        } else {
+            self.bar_rows(cv, r, y, rows.into_iter().map(|x| (x.0, x.1, x.2, x.3, c)).collect());
+        }
+        if let Some(b) = self.hit_rect(Hit::RunAdmin(2)) {
+            self.admin_button(cv, b, Hit::RunAdmin(2));
+        }
     }
 
     /// Rows of name, bar, value; hover highlights (hit = Proc(pid)).
@@ -2019,7 +2233,7 @@ impl Draw<'_> {
 
     fn health_card(&self, cv: &mut Canvas, r: Rect) {
         let m = self.m;
-        let Some(Dev::Disk(n)) = m.view else { return };
+        let Some(n) = m.view_disk() else { return };
         let x = m.st().disk(n);
         let h = x.and_then(|x| x.health.as_ref());
         let y = self.card_head(cv, r, "Health", h.map_or("", |h| h.source));
@@ -2255,7 +2469,7 @@ impl Draw<'_> {
         if let Some(b) = self.hit_rect(Hit::Scan).filter(|_| !busy) {
             let hot = self.is_hot(Hit::Scan);
             cv.fill_round(b, self.sf(5.0), if hot { self.col.fg.with_a(40) } else { self.sub });
-            let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], if dp.scan_tree.is_some() { "Scan again" } else { "Scan" }, b.w() - self.s(12));
+            let (f, t) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], if dp.scan_tree.is_some() { "Scan again" } else { "Scan" }, b.w() - self.s(12));
             self.text_c(cv, f, &t, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.fg);
         }
         let note = |cv: &mut Canvas, t: &str| {
@@ -2327,7 +2541,7 @@ impl Draw<'_> {
             let w = hw - hw * k / (bot - mid).max(1);
             cv.fill_rect(Rect { l: sx - w, t: mid + k, r: sx + w, b: mid + k + 1 }, ink);
         }
-        let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], "Run as administrator", b.r - self.s(4) - (b.l + self.s(26)));
+        let (f, t) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], "Run as administrator", b.r - self.s(4) - (b.l + self.s(26)));
         text_mid(cv, f, &t, b.l + self.s(26), cy, ink);
     }
 
@@ -2356,7 +2570,7 @@ impl Draw<'_> {
                     let hot = self.is_hot(Hit::Elevate);
                     let fill = if hot { self.col.accent_fill.mix(self.col.fg, 0.15) } else { self.col.accent_fill };
                     cv.fill_round(b, self.sf(5.0), fill);
-                    let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], "Restart as administrator", b.w() - self.s(12));
+                    let (f, t) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], "Restart as administrator", b.w() - self.s(12));
             self.text_c(cv, f, &t, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.on(fill));
                 }
             }
@@ -2391,7 +2605,7 @@ impl Draw<'_> {
             let hot = self.is_hot(Hit::Elevate);
             let fill = if hot { self.col.accent_fill.mix(self.col.fg, 0.15) } else { self.col.accent_fill };
             cv.fill_round(b, self.sf(5.0), fill);
-            let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], "Restart as administrator", b.w() - self.s(12));
+            let (f, t) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], "Restart as administrator", b.w() - self.s(12));
             self.text_c(cv, f, &t, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.on(fill));
         }
     }
@@ -2557,20 +2771,8 @@ impl Monitor {
                     extra: if s.gpu_temp.is_some() { 2 } else { 1 },
                 }
             }
-            Dev::Disk(n) => {
-                let act = self.det.disks.iter().find(|x| x.num == Some(n)).map_or(0.0, |x| x.active);
-                let dr = d.hw.drive(n);
-                PartInfo {
-                    title: "Drive",
-                    num: pct(act),
-                    unit: "% busy".into(),
-                    heat: Some(act),
-                    name: dr.map_or_else(|| format!("Disk {n}"), |x| x.model.clone()),
-                    sub: dr.map_or(String::new(), |x| format!("{} \u{00B7} {}", x.bus, fmt::bytes(x.size))),
-                    facts: without(self.drive_facts(), &["MODEL", "SIZE", "SERIAL"]),
-                    extra: 0,
-                }
-            }
+            // The Drives page has a card per drive instead.
+            Dev::Disk(_) => return None,
             Dev::Display(i) => {
                 let (name, w, h, hz, link) = match (self.screen(), d.hw.displays.get(i as usize)) {
                     (Some(sc), hw) => (sc.name.clone(), sc.w, sc.h, sc.hz, hw.map_or(String::new(), |x| x.link.clone())),
@@ -2655,7 +2857,7 @@ impl Monitor {
         let lv = |v: f32| Live { v, ..Live::default() };
         match self.view {
             Some(Dev::Gpu) => pk.gpu.moves(&lv(s.gpu.unwrap_or(0.0))) || Glyph::Temp.moves(&lv(s.gpu_temp.unwrap_or(0.0))),
-            Some(Dev::Disk(n)) => self.disk_glyph(n).moves(&lv(self.det.disks.iter().find(|x| x.num == Some(n)).map_or(0.0, |x| x.active))),
+            Some(Dev::Disk(_)) => !self.moving_drives().is_empty(),
             Some(Dev::Net) => pk.net.moves(&Live { down: log_frac(s.net_down), up: log_frac(s.net_up), ..Live::default() }),
             Some(Dev::Battery) => s.battery.as_ref().is_some_and(|b| Glyph::Battery.moves(&Live { v: b.percent as f32, charging: b.charging, on_ac: b.on_ac, ..Live::default() })),
             _ => false,
@@ -2672,6 +2874,123 @@ impl Monitor {
 }
 
 impl Draw<'_> {
+    /// One drive on the Drives page: live icon, free space, a bar per drive letter, read and
+    /// write, health / temperature / link. `r` on screen, `rc` the same in content coordinates.
+    fn drive_card(&self, cv: &mut Canvas, n: u32, r: Rect, rc: Rect) {
+        let m = self.m;
+        let open = m.view == Some(Dev::Disk(n));
+        let rad = self.sf(crate::look::current_card_radius() as f32);
+        self.card(cv, r);
+        let ring = self.acc(Metric::DiskRead);
+        if open {
+            cv.stroke_round(r, rad, ring);
+            cv.stroke_round(Rect { l: r.l + 1, t: r.t + 1, r: r.r - 1, b: r.b - 1 }, (rad - 1.0).max(0.0), ring);
+        } else if self.hot_open(Dev::Disk(n), rc) {
+            self.open_ring(cv, r);
+        }
+        let pad = self.s(16);
+        let (l, rr) = (r.l + pad, r.r - pad);
+        let mut y = r.t + pad;
+        let stat = m.det.disks.iter().find(|x| x.num == Some(n));
+        let act = stat.map_or(0.0, |x| x.active);
+        let tk = crate::look::tokens(self.dark());
+        let isz = self.s(DRIVE_ICON);
+        liticon::draw(cv, m.disk_glyph(n), l as f32, y as f32, isz as f32, &Live { v: act, warn: m.warn, crit: m.crit, ..Live::default() }, &m.ianim, &tk);
+        // Name, free space, size / kind / letters.
+        let tx = l + isz + self.s(18);
+        let tw = rr - tx;
+        let vols = m.disk_vols(n);
+        let free: u64 = vols.iter().map(|v| v.free).sum();
+        let total: u64 = vols.iter().map(|v| v.total).sum();
+        let drive = m.det.hw.drive(n);
+        if tw > self.s(40) {
+            let name = cv.ellipsize(self.f.semi, &m.drive_name(n), tw);
+            cv.text(self.f.semi, &name, tx, y + self.s(2), self.col.fg);
+            let mut ty = y + self.s(26);
+            if total > 0 {
+                let (num, unit) = split_unit(&fmt::bytes(free));
+                let used = 100.0 - free as f32 / total as f32 * 100.0;
+                let (_, nh) = cv.measure(m.num_font, &num);
+                let nw = cv.numeral(m.num_font, &num, tx, ty, self.heat_text(used)).max(cv.measure(m.num_font, &num).0);
+                let u = format!("{unit} free");
+                let (_, uh) = cv.measure(self.f.small, &u);
+                cv.text(self.f.small, &u, tx + nw + self.s(5), ty + nh - uh - self.s(6), self.col.dim);
+                ty += nh + self.s(4);
+            }
+            let kind = drive.map_or(String::new(), |d| {
+                let k = match d.ssd {
+                    Some(true) => " SSD",
+                    Some(false) => " HDD",
+                    None => "",
+                };
+                format!("{}{k}", d.bus).trim().to_string()
+            });
+            let size = if total > 0 { format!("of {}", fmt::bytes(total)) } else { drive.map_or(String::new(), |d| fmt::bytes(d.size)) };
+            let letters = m.letters_text(n);
+            let sub: Vec<&str> = [size.as_str(), kind.as_str(), if letters.is_empty() { "no drive letter" } else { letters.as_str() }].into_iter().filter(|t| !t.is_empty()).collect();
+            let sub = cv.ellipsize(self.f.small, &sub.join(" \u{00B7} "), tw);
+            cv.text(self.f.small, &sub, tx, ty, self.col.dim);
+        }
+        y += isz + self.s(14);
+        // A row per drive letter: letter, space cells, free and name.
+        let base = self.acc(Metric::DiskFree);
+        for v in vols.iter().take(m.drive_vrows() as usize) {
+            let cy = y + self.s(11);
+            text_mid(cv, self.f.cap, &v.letter, l, cy, self.col.fg);
+            let t = if v.label.is_empty() { format!("{} free", fmt::bytes(v.free)) } else { format!("{} free \u{00B7} {}", fmt::bytes(v.free), v.label) };
+            let t = cv.ellipsize(self.f.small, &t, (rr - l) * 45 / 100);
+            let tw = cv.measure(self.f.small, &t).0;
+            text_mid(cv, self.f.small, &t, rr - tw, cy, self.col.dim);
+            let used = 1.0 - v.free as f32 / v.total.max(1) as f32;
+            let bl = l + self.s(30);
+            if rr - tw - self.s(12) - bl > self.s(40) {
+                self.cells(cv, bl, rr - tw - self.s(12), cy, used, self.heat(base, used * 100.0));
+            }
+            y += self.s(22);
+        }
+        if vols.is_empty() {
+            self.note_line(cv, "No drive letters on this drive", l, y + self.s(11), rr);
+        }
+        // Every card keeps room for the same number of letter rows, so the rows below line up.
+        y = r.t + pad + isz + self.s(14) + m.drive_vrows() * self.s(22) + self.s(14);
+        // Read up, write down, last minute, on one scale.
+        let (a, b) = m.disk_hist(n);
+        let tail = |v: &[f32]| v[v.len().saturating_sub(DRIVE_SPARK)..].to_vec();
+        let (a, b) = (tail(&a), tail(&b));
+        let peak = a.iter().chain(b.iter()).copied().filter(|v| v.is_finite()).fold(1024.0 * 1024.0, f32::max);
+        let norm = |v: &[f32]| v.iter().map(|x| if x.is_finite() { x / peak } else { 0.0 }).collect::<Vec<f32>>();
+        let half = self.s(22);
+        let mid = y + half;
+        cv.fill_round(Rect { l, t: mid, r: rr, b: mid + 1 }, 0.0, self.track);
+        cv.spark_dir(Rect { l, t: y, r: rr, b: mid }, &norm(&a), self.acc(Metric::DiskRead), false);
+        cv.spark_dir(Rect { l, t: mid + 1, r: rr, b: mid + 1 + half }, &norm(&b), self.acc(Metric::DiskWrite), true);
+        y += 2 * half + self.s(4);
+        let rate = stat.map_or(String::new(), |x| format!("{} read \u{00B7} {} write \u{00B7} {:.0}% busy", fmt::rate(x.read), fmt::rate(x.write), x.active));
+        let rate = cv.ellipsize(self.f.small, &rate, rr - l);
+        cv.text(self.f.small, &rate, l, y, self.col.dim);
+        y += self.s(18 + 12);
+        // Health, temperature, link.
+        let deep = m.st().disk(n);
+        let h = deep.and_then(|x| x.health.as_ref());
+        let health = match h {
+            Some(h) => format!("{}%", h.life_left),
+            None if !m.st().admin && deep.is_none_or(|x| !x.extra.nvme) => "Needs admin".into(),
+            None => "Not shared".into(),
+        };
+        let temp = h.and_then(|h| h.temp_c).map_or("\u{2013}".to_string(), |t| format!("{t} \u{00B0}C"));
+        let link = match deep.and_then(|x| x.extra.pcie) {
+            Some((g, w, _, _)) => format!("Gen{g} x{w}"),
+            None => drive.map_or("\u{2013}".to_string(), |d| if d.bus.is_empty() { "\u{2013}".to_string() } else { d.bus.clone() }),
+        };
+        self.kv_grid(cv, l, y, rr - l, 3, &[("HEALTH", health), ("TEMPERATURE", temp), ("LINK", link)]);
+        // What a click does.
+        let hint = if open { "Its apps, health and space are below" } else { "Click for its apps, health and space" };
+        let cy = r.b - pad - self.s(7);
+        let (f, t) = cv.fit_text(&[self.f.tiny], hint, rr - l);
+        let tw = cv.measure(f, &t).0;
+        text_mid(cv, f, &t, (l + rr - tw) / 2, cy, if open { ring } else { self.col.dim });
+    }
+
     /// The part card: the live icon on the left, the number, name, a sub line and the key facts beside it.
     fn part_card(&self, cv: &mut Canvas, r: Rect) {
         let m = self.m;
@@ -2753,7 +3072,6 @@ impl Draw<'_> {
                 let vram = s.vram_used.map_or(0.0, |u| u as f32 / d.vram_total.max(1) as f32 * 100.0);
                 (pk.gpu, Live { v: s.gpu.unwrap_or(0.0), v2: vram, ..base })
             }
-            Some(Dev::Disk(n)) => (m.disk_glyph(n), Live { v: m.det.disks.iter().find(|x| x.num == Some(n)).map_or(0.0, |x| x.active), ..base }),
             Some(Dev::Display(_)) => {
                 let set = m.screen().map_or(0.0, |sc| sc.hz);
                 let got = m.live().measured_hz;
@@ -2990,17 +3308,17 @@ mod tests {
             }
             assert!(tw(f.small, "Bluetooth settings") + s(8) <= s(150), "{}", ctx("Bluetooth settings"));
             assert!(tw(f.small, "Debug report") + s(8) <= s(120), "{}", ctx("Debug report"));
-            assert!(whole(&[f.cap, f.tiny], "Run as administrator", s(172) - s(26) - s(4)), "{}", ctx("Run as administrator"));
-            assert!(whole(&[f.cap, f.tiny], "Restart as administrator", s(200) - s(12)), "{}", ctx("Restart as administrator"));
+            assert!(whole(&[f.semi, f.small, f.tiny], "Run as administrator", s(172) - s(26) - s(4)), "{}", ctx("Run as administrator"));
+            assert!(whole(&[f.semi, f.small, f.tiny], "Restart as administrator", s(200) - s(12)), "{}", ctx("Restart as administrator"));
             assert!(whole(&[f.small, f.tiny], "Copy for my ISP", s(120) - s(12)), "{}", ctx("Copy for my ISP"));
-            assert!(whole(&[f.cap, f.tiny], "Scan again", s(96) - s(12)), "{}", ctx("Scan again"));
+            assert!(whole(&[f.semi, f.small, f.tiny], "Scan again", s(96) - s(12)), "{}", ctx("Scan again"));
             // Full speed page buttons (labels upper case outside Bento).
-            assert!(whole(&[f.cap, f.tiny], &up("Scan"), s(96) - s(16)), "{}", ctx("Scan"));
+            assert!(whole(&[f.semi, f.small, f.tiny], &up("Scan"), s(96) - s(16)), "{}", ctx("Scan"));
             for t in ["Get driver", "Working\u{2026}", "Scan again", "Windows Update", "Open NVIDIA app", "Open Intel app"] {
-                assert!(whole(&[f.cap, f.tiny], &up(t), s(150) - s(16)), "{}", ctx(t));
+                assert!(whole(&[f.semi, f.small, f.tiny], &up(t), s(150) - s(16)), "{}", ctx(t));
             }
             for t in ["Get driver", "Set 144 Hz", "Set 240 Hz"] {
-                assert!(whole(&[f.cap, f.tiny], &up(t), s(148) - s(16)), "{}", ctx(t));
+                assert!(whole(&[f.semi, f.small, f.tiny], &up(t), s(148) - s(16)), "{}", ctx(t));
             }
             // GPU engine names in their column, on the narrowest GPU card
             // (one of two columns at 720 DIP) and the page's Engines card.
@@ -3093,10 +3411,46 @@ mod tests {
         m.det.engines = vec![("3D".into(), 1.0), ("Copy".into(), 0.0), ("Video Decode".into(), 0.0)];
         m.snap.gpu = Some(1.0);
         m.det.disks = (0..2).map(|i| crate::sensors::detail::DiskStat { name: format!("Disk {i}"), num: Some(i), ..Default::default() }).collect();
+        m.det.disks[1].letters = "C: D:".into();
         m.det.adapters = vec![Default::default(); 2];
         let hw = std::sync::Arc::make_mut(&mut m.det.hw);
         hw.dimms = lpddr(4);
         m
+    }
+
+    /// One Drives tab for every drive; each drive is a card on it, the open one's chart and
+    /// cards sit right under its row, and every card in a row is as tall as the others.
+    #[test]
+    fn one_drives_tab_with_a_card_per_drive() {
+        let fs = crate::settings_ui::Fonts::for_look(96, Look::Lime);
+        let f = fs.view();
+        let mut m = full_machine(96, &f);
+        m.det.disks = (0..6).map(|i| crate::sensors::detail::DiskStat { name: format!("Disk {i}"), num: Some(i), ..Default::default() }).collect();
+        m.det.disks[0].letters = "C: D:".into();
+        let hw = std::sync::Arc::make_mut(&mut m.det.hw);
+        hw.vols = ["C:", "D:", "E:"].iter().enumerate().map(|(i, l)| crate::sensors::hw::Vol { letter: (*l).into(), total: 100 << 30, free: 5 << 30, disk: Some(if i < 2 { 0 } else { 2 }), ..Default::default() }).collect();
+        let tabs = |m: &Monitor| m.devices().into_iter().filter(|d| matches!(d, Dev::Disk(_))).collect::<Vec<_>>();
+        assert_eq!(tabs(&m), vec![Dev::Disk(0)]);
+        m.open_dev(Dev::Disk(4));
+        assert_eq!(tabs(&m), vec![Dev::Disk(4)]);
+        assert_eq!(dev_label(&m, Dev::Disk(4)), "Drives");
+        assert_eq!(m.letters_text(0), "C: D:");
+        assert!(m.part_info().is_none());
+        for dip in [400, 700, 1000, 1300, 1700, 2600] {
+            m.layout(96, 0, dip, 0);
+            let d = &m.dp.drives;
+            assert_eq!(d.iter().map(|x| x.0).collect::<Vec<_>>(), (0..6).collect::<Vec<u32>>(), "{dip}");
+            let rects: Vec<Rect> = d.iter().map(|x| x.1).collect();
+            assert_fills(&format!("drive cards at {dip}"), &rects, dip, true);
+            assert!(rects.iter().all(|r| r.h() == rects[0].h()), "{dip}: drive cards differ in height");
+            // The chart starts right under the open drive's row; later rows come after its cards.
+            let open = d.iter().find(|x| x.0 == 4).unwrap().1;
+            assert_eq!(m.dp.chart.t, open.b + 12, "{dip}: chart under the open drive's row");
+            let below = m.dp.cards.iter().map(|c| c.1.b).max().unwrap();
+            assert!(rects.iter().filter(|r| r.t > open.t).all(|r| r.t >= below), "{dip}: rows after the detail");
+        }
+        // Two low letters: the page says so before anything else.
+        assert!(m.drives_verdict().1.starts_with("C: D: E: almost full"), "{}", m.drives_verdict().1);
     }
 
     /// The reported case: the Monitor page maximized on a 3456 px wide window
@@ -3112,7 +3466,7 @@ mod tests {
             let fs = crate::settings_ui::Fonts::for_look(dpi, Look::Lime);
             let f = fs.view();
             let mut m = full_machine(dpi, &f);
-            let pages = [Dev::Cpu, Dev::Mem, Dev::Gpu, Dev::Disk(0), Dev::Display(0), Dev::Net, Dev::Battery];
+            let pages = [Dev::Cpu, Dev::Mem, Dev::Gpu, Dev::Disk(0), Dev::Disk(1), Dev::Display(0), Dev::Net, Dev::Battery];
             for dip in (624..=3600).step_by(4).chain(WIDTHS) {
                 let w = s(dip);
                 let ctx = |what: &str| format!("{what}, {dip} DIP at {dpi} dpi");
@@ -3147,6 +3501,10 @@ mod tests {
                     }
                     let cards: Vec<Rect> = m.dp.cards.iter().map(|c| c.1).collect();
                     assert_fills(&ctx(&format!("{d:?} cards")), &cards, w, false);
+                    if matches!(d, Dev::Disk(_)) {
+                        let drives: Vec<Rect> = m.dp.drives.iter().map(|x| x.1).collect();
+                        assert_fills(&ctx(&format!("{d:?} drive cards")), &drives, w, true);
+                    }
                     assert!(cards.iter().all(|r| r.t >= c.b), "{}", ctx(&format!("{d:?} cards under the chart")));
                 }
                 for n in [1usize, 3, 7] {

@@ -11,6 +11,7 @@ pub mod cpu;
 pub mod disk;
 pub mod display;
 pub mod etw;
+pub mod etw_disk;
 pub mod gpu;
 pub mod live;
 pub mod logi;
@@ -32,6 +33,7 @@ mod tests {
         assert_eq!(Dev::from_key("cpu"), Some(Dev::Cpu));
         assert_eq!(Dev::from_key("diskx"), None);
         assert_eq!(Dev::from_key("bt"), Some(Dev::Bluetooth));
+        assert_eq!(Dev::from_key("drives"), Some(Dev::Disk(0)));
     }
 }
 
@@ -55,7 +57,7 @@ pub enum Dev {
     Cpu,
     Mem,
     Gpu,
-    /// PhysicalDrive number.
+    /// The Drives page with PhysicalDrive `n` open (every drive is a card on it).
     Disk(u32),
     /// Index into `DeepStatic::screens`.
     Display(u32),
@@ -66,7 +68,7 @@ pub enum Dev {
 }
 
 impl Dev {
-    /// From a short key ("cpu", "mem", "gpu", "disk0", "display1", "net", "battery", "bt"): CI runs
+    /// From a short key ("cpu", "mem", "gpu", "disk0" or "drives", "display1", "net", "battery", "bt"): CI runs
     /// open a page with `RESMON_DEV`.
     pub fn from_key(k: &str) -> Option<Dev> {
         let k = k.trim().to_ascii_lowercase();
@@ -77,6 +79,7 @@ impl Dev {
             "net" | "network" => Dev::Net,
             "battery" => Dev::Battery,
             "bluetooth" | "bt" => Dev::Bluetooth,
+            "drives" => Dev::Disk(0),
             _ => {
                 if let Some(n) = k.strip_prefix("disk") {
                     Dev::Disk(n.parse().ok()?)
@@ -147,6 +150,10 @@ pub struct DeepLive {
     /// Bytes per app (ETW, admin only), busiest first.
     pub app_net: Vec<etw::AppBytes>,
     pub app_net_state: AppNet,
+    // ---- drive pages
+    /// Disk bytes per app and drive letter (ETW, admin only), busiest first.
+    pub vol_apps: Vec<etw_disk::VolApp>,
+    pub vol_apps_state: AppNet,
     // ---- battery
     pub batteries: Vec<battery::Battery>,
     // ---- Bluetooth (read while the Monitor page is on screen and the module is on)

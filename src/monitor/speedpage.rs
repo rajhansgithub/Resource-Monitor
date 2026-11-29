@@ -703,7 +703,7 @@ impl Draw<'_> {
             cv.stroke_round(r, rad, k.border);
         }
         let t = crate::look::label(text);
-        let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], &t, r.w() - self.s(16));
+        let (f, t) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], &t, r.w() - self.s(16));
         let (tw, th) = cv.measure(f, &t);
         cv.text(f, &t, (r.l + r.r - tw) / 2, (r.t + r.b - th) / 2, fg);
     }

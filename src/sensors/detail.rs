@@ -101,6 +101,9 @@ pub struct Detail {
     pub engines: Vec<(String, f32)>,
     // ---- disks, volumes, network, processes
     pub disks: Vec<DiskStat>,
+    /// Every lettered volume ("C:"), same values from the LogicalDisk counters; `name` and
+    /// `letters` are both "C:", `num` is None.
+    pub vols: Vec<DiskStat>,
     /// Hardware inventory (devices, drives, volumes), refreshed on a worker thread.
     pub hw: Arc<Hw>,
     pub adapters: Vec<NetStat>,
@@ -124,6 +127,11 @@ struct Counters {
     d_idle: Option<Counter>,
     d_lat: Option<Counter>,
     d_queue: Option<Counter>,
+    v_read: Option<Counter>,
+    v_write: Option<Counter>,
+    v_idle: Option<Counter>,
+    v_lat: Option<Counter>,
+    v_queue: Option<Counter>,
 }
 
 #[derive(Default)]
@@ -179,6 +187,11 @@ impl DetailSensors {
         c.d_idle = q.add(r"\PhysicalDisk(*)\% Idle Time");
         c.d_lat = q.add(r"\PhysicalDisk(*)\Avg. Disk sec/Transfer");
         c.d_queue = q.add(r"\PhysicalDisk(*)\Current Disk Queue Length");
+        c.v_read = q.add(r"\LogicalDisk(*)\Disk Read Bytes/sec");
+        c.v_write = q.add(r"\LogicalDisk(*)\Disk Write Bytes/sec");
+        c.v_idle = q.add(r"\LogicalDisk(*)\% Idle Time");
+        c.v_lat = q.add(r"\LogicalDisk(*)\Avg. Disk sec/Transfer");
+        c.v_queue = q.add(r"\LogicalDisk(*)\Current Disk Queue Length");
     }
 
     /// Fill `d` after `Query::collect`. `perf_pct` is `% Processor Performance`.
@@ -237,31 +250,45 @@ impl DetailSensors {
             max.map(|m| m.max(0.0) as u64)
         });
 
-        // Physical disks: instance "0 C: E:".
-        let mut disks: Vec<DiskStat> = Vec::new();
-        let mut each = |c: &Option<Counter>, buf: &mut Vec<u64>, f: &mut dyn FnMut(&mut DiskStat, f64)| {
-            if let Some(c) = c {
-                c.for_each(buf, |name, v| {
-                    let s = utf16(name);
-                    if s == "_Total" {
-                        return;
+        // Physical disks: instance "0 C: E:". Volumes: instance "C:" (unlettered
+        // "HarddiskVolume3" style instances are skipped).
+        let (mut disks, mut vols) = (Vec::new(), Vec::new());
+        {
+            let c = &self.c;
+            let sets = [(&c.d_read, &c.d_write, &c.d_idle, &c.d_lat, &c.d_queue, &mut disks), (&c.v_read, &c.v_write, &c.v_idle, &c.v_lat, &c.v_queue, &mut vols)];
+            for (k, (rd, wr, idle, lat, queue, out)) in sets.into_iter().enumerate() {
+                let keep = |s: &str| s != "_Total" && (k == 0 || is_letter(s));
+                let mut each = |c: &Option<Counter>, buf: &mut Vec<u64>, f: &mut dyn FnMut(&mut DiskStat, f64)| {
+                    if let Some(c) = c {
+                        c.for_each(buf, |name, v| {
+                            let s = utf16(name);
+                            if !keep(&s) {
+                                return;
+                            }
+                            let i = match out.iter().position(|x: &DiskStat| x.letters == s) {
+                                Some(i) => i,
+                                None => {
+                                    out.push(DiskStat { letters: s.clone(), ..Default::default() });
+                                    out.len() - 1
+                                }
+                            };
+                            f(&mut out[i], v);
+                        });
                     }
-                    let i = match disks.iter().position(|x| x.letters == s) {
-                        Some(i) => i,
-                        None => {
-                            disks.push(DiskStat { letters: s.clone(), ..Default::default() });
-                            disks.len() - 1
-                        }
-                    };
-                    f(&mut disks[i], v);
-                });
+                };
+                each(rd, &mut self.buf, &mut |x, v| x.read = v.max(0.0));
+                each(wr, &mut self.buf, &mut |x, v| x.write = v.max(0.0));
+                each(idle, &mut self.buf, &mut |x, v| x.active = (100.0 - v).clamp(0.0, 100.0) as f32);
+                each(lat, &mut self.buf, &mut |x, v| x.latency_ms = (v * 1000.0).max(0.0) as f32);
+                each(queue, &mut self.buf, &mut |x, v| x.queue = v.max(0.0) as f32);
             }
-        };
-        each(&self.c.d_read, &mut self.buf, &mut |x, v| x.read = v.max(0.0));
-        each(&self.c.d_write, &mut self.buf, &mut |x, v| x.write = v.max(0.0));
-        each(&self.c.d_idle, &mut self.buf, &mut |x, v| x.active = (100.0 - v).clamp(0.0, 100.0) as f32);
-        each(&self.c.d_lat, &mut self.buf, &mut |x, v| x.latency_ms = (v * 1000.0).max(0.0) as f32);
-        each(&self.c.d_queue, &mut self.buf, &mut |x, v| x.queue = v.max(0.0) as f32);
+        }
+        for x in &mut vols {
+            x.letters = x.letters.to_ascii_uppercase();
+            x.name = x.letters.clone();
+        }
+        vols.sort_by(|a, b| a.name.cmp(&b.name));
+        d.vols = vols;
         for x in &mut disks {
             // "0 C: E:" -> "Disk 0", "C: E:"
             let (num, rest) = x.letters.split_once(' ').map_or((x.letters.clone(), String::new()), |(a, b)| (a.to_string(), b.trim().to_string()));
@@ -287,6 +314,12 @@ impl DetailSensors {
     pub fn slow_due(&self) -> bool {
         self.slow_age == Some(0.0)
     }
+}
+
+/// A drive-letter instance name ("C:").
+pub fn is_letter(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
 }
 
 /// Registry string under HKLM.
@@ -374,6 +407,15 @@ pub fn ghz(mhz: f32) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn letters() {
+        assert!(super::is_letter("C:"));
+        assert!(super::is_letter("d:"));
+        assert!(!super::is_letter("HarddiskVolume3"));
+        assert!(!super::is_letter("_Total"));
+        assert!(!super::is_letter("C:\\"));
+    }
+
     #[test]
     fn ghz_formats() {
         assert_eq!(super::ghz(4200.0), "4.20 GHz");

@@ -6,7 +6,7 @@
 //! pinging (two tiny ICMP echoes a second, on its own thread) so the outage log covers the
 //! whole session, not only the minutes the page was on screen.
 
-use super::{battery, bluetooth, cpu, etw, gpu, net, reader::Reader, refresh::Meter, AppNet, DeepLive, Dev};
+use super::{battery, bluetooth, cpu, etw, etw_disk, gpu, net, reader::Reader, refresh::Meter, AppNet, DeepLive, Dev};
 use std::sync::{Arc, Mutex};
 use crate::sensors::pdh::{Counter, Query};
 
@@ -53,16 +53,69 @@ fn group(d: Dev) -> Group {
 
 /// The ETW session for per-app bytes. Starting and stopping it can block for a second or
 /// two, so both happen on a short-lived thread, never on the sensor beat.
-#[derive(Default)]
-enum Etw {
-    #[default]
+enum Etw<T> {
     Off,
-    Starting(Arc<Mutex<Option<Result<etw::NetEtw, etw::StartError>>>>),
-    On(etw::NetEtw),
+    Starting(Arc<Mutex<Option<Result<T, etw::StartError>>>>),
+    On(T),
     /// Refused for lack of admin rights: not retried until the app restarts elevated.
     Denied,
     /// Failed otherwise: tried again the next time the page opens.
     Failed,
+}
+
+#[allow(clippy::derivable_impls)] // a derive would demand `T: Default`
+impl<T> Default for Etw<T> {
+    fn default() -> Self {
+        Etw::Off
+    }
+}
+
+impl<T: Send + 'static> Etw<T> {
+    /// Start on first use (on a short-lived thread), pick the result up later; returns the
+    /// state and the running session.
+    fn poll(&mut self, start: fn() -> Result<T, etw::StartError>) -> (AppNet, Option<&mut T>) {
+        if let Etw::Off = self {
+            let slot: Arc<Mutex<Option<_>>> = Arc::default();
+            let s = slot.clone();
+            let ok = std::thread::Builder::new()
+                .name("etw-start".into())
+                .spawn(move || {
+                    let r = start();
+                    *s.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+                })
+                .is_ok();
+            *self = if ok { Etw::Starting(slot) } else { Etw::Off };
+            return (AppNet::Starting, None);
+        }
+        if let Etw::Starting(slot) = self {
+            let r = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+            *self = match r {
+                None => return (AppNet::Starting, None),
+                Some(Ok(e)) => Etw::On(e),
+                Some(Err(etw::StartError::NeedsAdmin)) => Etw::Denied,
+                Some(Err(etw::StartError::Failed(_))) => Etw::Failed,
+            };
+        }
+        match self {
+            Etw::On(e) => (AppNet::On, Some(e)),
+            Etw::Denied => (AppNet::NeedsAdmin, None),
+            Etw::Failed => (AppNet::Failed, None),
+            _ => (AppNet::Starting, None),
+        }
+    }
+
+    /// Stop the session (on its own thread: stopping can block for a second).
+    fn stop(&mut self) {
+        *self = match std::mem::take(self) {
+            Etw::On(e) => {
+                let _ = std::thread::Builder::new().name("etw-stop".into()).spawn(move || drop(e));
+                Etw::Off
+            }
+            Etw::Denied => Etw::Denied,
+            // A start still running drops its session on its own thread when it lands.
+            _ => Etw::Off,
+        };
+    }
 }
 
 #[derive(Default)]
@@ -84,7 +137,9 @@ pub struct LiveSensors {
     net_age: f64,
     bats: Option<battery::Batteries>,
     bat: Vec<battery::Battery>,
-    etw: Etw,
+    etw: Etw<etw::NetEtw>,
+    /// Per-letter disk bytes by app (drive pages).
+    etw_disk: Etw<etw_disk::DiskEtw>,
     /// The Bluetooth module is on (set before each sample).
     pub bt_on: bool,
     bt: std::sync::Arc<Vec<bluetooth::BtDevice>>,
@@ -147,15 +202,11 @@ impl LiveSensors {
         }
         if old == Some(Dev::Net) {
             self.wlan = None;
-            // A start still running drops its session on its own thread when it lands.
-            self.etw = match std::mem::take(&mut self.etw) {
-                Etw::On(e) => {
-                    let _ = std::thread::Builder::new().name("etw-stop".into()).spawn(move || drop(e));
-                    Etw::Off
-                }
-                Etw::Denied => Etw::Denied,
-                _ => Etw::Off,
-            };
+            self.etw.stop();
+        }
+        let drive = |d: Option<Dev>| matches!(d, Some(Dev::Disk(_)));
+        if drive(old) && !drive(new) {
+            self.etw_disk.stop();
         }
     }
 
@@ -216,7 +267,12 @@ impl LiveSensors {
                 }
                 out.batteries = self.bat.clone();
             }
-            Dev::Mem | Dev::Disk(_) | Dev::Bluetooth => {}
+            Dev::Disk(_) => {
+                let (st, e) = self.etw_disk.poll(etw_disk::DiskEtw::start);
+                out.vol_apps_state = st;
+                out.vol_apps = e.map_or(Vec::new(), |e| e.take(elapsed));
+            }
+            Dev::Mem | Dev::Bluetooth => {}
         }
     }
 
@@ -253,44 +309,10 @@ impl LiveSensors {
 
     /// Per-app bytes: start the ETW session on first use, then read it every second.
     fn app_net(&mut self, elapsed: f64, out: &mut DeepLive) {
-        match &mut self.etw {
-            Etw::Off => {
-                let slot: Arc<Mutex<Option<_>>> = Arc::default();
-                let s = slot.clone();
-                let ok = std::thread::Builder::new()
-                    .name("etw-start".into())
-                    .spawn(move || {
-                        let r = etw::NetEtw::start();
-                        *s.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
-                    })
-                    .is_ok();
-                self.etw = if ok { Etw::Starting(slot) } else { Etw::Off };
-                out.app_net_state = AppNet::Starting;
-            }
-            Etw::Starting(slot) => {
-                let r = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-                match r {
-                    None => out.app_net_state = AppNet::Starting,
-                    Some(Ok(e)) => {
-                        self.etw = Etw::On(e);
-                        out.app_net_state = AppNet::On;
-                    }
-                    Some(Err(etw::StartError::NeedsAdmin)) => {
-                        self.etw = Etw::Denied;
-                        out.app_net_state = AppNet::NeedsAdmin;
-                    }
-                    Some(Err(etw::StartError::Failed(_))) => {
-                        self.etw = Etw::Failed;
-                        out.app_net_state = AppNet::Failed;
-                    }
-                }
-            }
-            Etw::On(e) => {
-                out.app_net = e.take(elapsed);
-                out.app_net_state = AppNet::On;
-            }
-            Etw::Denied => out.app_net_state = AppNet::NeedsAdmin,
-            Etw::Failed => out.app_net_state = AppNet::Failed,
+        let (st, e) = self.etw.poll(etw::NetEtw::start);
+        out.app_net_state = st;
+        if let Some(e) = e {
+            out.app_net = e.take(elapsed);
         }
     }
 

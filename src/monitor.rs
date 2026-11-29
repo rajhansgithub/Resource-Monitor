@@ -246,9 +246,10 @@ fn push_detail(
     for (s, e) in engines.iter_mut().zip(&d.engines) {
         s.push(e.1, 0.0);
     }
-    let keys: Vec<&str> = d.disks.iter().map(|x| x.name.as_str()).collect();
+    // Physical disks ("Disk 0") then lettered volumes ("C:") share one list.
+    let keys: Vec<&str> = d.disks.iter().chain(&d.vols).map(|x| x.name.as_str()).collect();
     sync_series(disks, &keys);
-    for (s, x) in disks.iter_mut().zip(&d.disks) {
+    for (s, x) in disks.iter_mut().zip(d.disks.iter().chain(&d.vols)) {
         s.push(x.read as f32, x.write as f32);
     }
     let keys: Vec<&str> = d.adapters.iter().map(|x| x.alias.as_str()).collect();
@@ -1244,6 +1245,9 @@ impl Monitor {
     /// The tiles band (content coordinates).
     pub fn tiles_band(&self) -> Option<Rect> {
         if self.view.is_some() {
+            if !self.dp.drives.is_empty() {
+                return self.drives_band().map(|b| Rect { l: self.l, r: self.r, ..b });
+            }
             if !self.dp.part.is_empty() {
                 return Some(Rect { l: self.l, r: self.r, ..self.dp.part });
             }
