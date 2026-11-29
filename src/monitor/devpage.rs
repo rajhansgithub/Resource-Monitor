@@ -2583,6 +2583,47 @@ mod tests {
         });
     }
 
+    /// The reported inconsistency: at a narrow window the slot tiles were
+    /// wide enough for "P0 CHANNEL A DIMM 0" and drew it in full, while wider
+    /// layouts drew "A". Every layout (This PC and the Memory page, every
+    /// width, look and scale) now draws the short label, whole.
+    #[test]
+    fn slot_tiles_use_short_labels_in_every_layout() {
+        let want = ["A", "B", "C", "D", "E", "F", "G", "H"];
+        each_look(|look, dpi, f| {
+            let s = |v: i32| (v * dpi as i32 + 48) / 96;
+            for n in [2usize, 4, 8] {
+                let mut m = Monitor::new();
+                m.tab_font = f.small;
+                m.semi_font = f.semi;
+                let hw = std::sync::Arc::make_mut(&mut m.det.hw);
+                hw.dimms = (0..n)
+                    .map(|i| Dimm { slot: format!("P0 CHANNEL {} DIMM 0", want[i]), size: 4 << 30, maker: "Micron".into(), part: "MT62F1G32D2DS".into(), speed: 6400, rated: 6400, form: 0x0B })
+                    .collect();
+                hw.mem_type = "LPDDR5".into();
+                for dip in resize_sweep() {
+                    let w = s(dip);
+                    let mut widths = Vec::new();
+                    m.view = None;
+                    m.layout(dpi, 0, w, 0);
+                    let sys = m.boxes.iter().find(|b| b.0 == Sec::Sys).expect("This PC card").1;
+                    widths.push(("This PC", m.sys_mem_w(sys.w() - s(32))));
+                    m.view = Some(Dev::Mem);
+                    m.layout(dpi, 0, w, 0);
+                    let st = m.dp.cards.iter().find(|c| c.0 == Card::Sticks).expect("Memory sticks card").1;
+                    widths.push(("Memory sticks", st.w() - s(32)));
+                    for (what, mw) in widths {
+                        let (_, _, bw) = m.dimm_grid(mw);
+                        let avail = bw - s(8);
+                        for (i, w) in want.iter().take(n).enumerate() {
+                            assert_eq!(m.slot_label(i, f.tiny, avail), *w, "{look:?} {dpi} dpi, {n} slots, {dip} DIP, {what}: slot {i}");
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     /// Fixed-width controls of the Monitor pages: the label whole (in the
     /// first face that fits, as the drawing picks it) inside the control.
     #[test]
