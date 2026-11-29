@@ -1070,13 +1070,17 @@ impl View {
         // X axis labels: left, middle, right.
         let xy = pr.b + self.sc(6);
         let [xl, xm, xr] = &c.x_labels;
+        let (lw, mw, rw) = (cv.measure(f.tiny, xl).0, cv.measure(f.tiny, xm).0, cv.measure(f.tiny, xr).0);
+        let gap = self.sc(8);
+        // The middle label only where it clears both ends; the right one only clear of the left.
+        let mid_ok = pr.l + lw + gap <= (pr.l + pr.r - mw) / 2 && (pr.l + pr.r + mw) / 2 + gap <= pr.r - rw;
         if !xl.is_empty() {
             cv.text(f.tiny, xl, pr.l, xy, p.dim);
         }
-        if !xm.is_empty() {
+        if !xm.is_empty() && mid_ok {
             cv.text_center(f.tiny, xm, (pr.l + pr.r) / 2, xy, p.dim);
         }
-        if !xr.is_empty() {
+        if !xr.is_empty() && pr.r - rw >= pr.l + lw + gap {
             cv.text_right(f.tiny, xr, pr.r, xy, p.dim);
         }
 
