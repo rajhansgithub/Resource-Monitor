@@ -1761,6 +1761,8 @@ fn spawn() -> Shared {
         // new AirPods levels go out within seconds instead of waiting for the next read.
         let mut base: Vec<BtDevice> = Vec::new();
         let mut shown: Vec<BtDevice> = Vec::new();
+        // What the saved list holds (levels that arrive between reads go in on the next read).
+        let mut saved: Vec<BtDevice> = Vec::new();
         let mut asked = std::time::Instant::now();
         loop {
             {
@@ -1813,8 +1815,9 @@ fn spawn() -> Shared {
                 super::btmod::apply(&mut list, &helper.readings());
                 apply_sony(&mut list, &sony.levels());
                 // An empty read can be the radio still starting: keep the last list then.
-                if !list.is_empty() && list != shown {
+                if !list.is_empty() && list != saved {
                     save_cache(&list);
+                    saved = list.clone();
                 }
                 shown = list.clone();
                 list

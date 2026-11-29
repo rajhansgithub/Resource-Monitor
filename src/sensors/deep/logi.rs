@@ -593,6 +593,16 @@ pub fn report(o: &mut String) {
 mod tests {
     use super::*;
 
+    /// A level from the last run shows until the device answers (a sleeping mouse).
+    #[test]
+    fn seeded_level_is_kept() {
+        let mut l = Logi::default();
+        l.seed(vec![LogiDev { name: "MX Master 4".into(), kind: Kind::Mouse, battery: Some(80), receiver: true, ..Default::default() }]);
+        let got: Vec<LogiDev> = l.read().into_iter().filter(|d| d.name == "MX Master 4").collect();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].battery, Some(80));
+    }
+
     #[test]
     fn unified() {
         assert_eq!(unified_status(&[55, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), (Some(55), Some(false)));
