@@ -1253,7 +1253,16 @@ pub fn debug_report() -> String {
 
     let _ = writeln!(o, "\n== 7. Logitech HID collections (HID++ battery) ==");
     super::logi::report(&mut o);
-    for d in super::logi::Logi::default().read() {
+    // A sleeping mouse answers nothing: keep asking for up to 20 s (move it meanwhile).
+    let mut lg = super::logi::Logi::default();
+    let t = std::time::Instant::now();
+    let mut answers = lg.read();
+    while answers.is_empty() && t.elapsed() < std::time::Duration::from_secs(20) {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        answers = super::logi::Logi::default().read();
+    }
+    let _ = writeln!(o, "HID++: {} answer(s) after {} ms", answers.len(), t.elapsed().as_millis());
+    for d in answers {
         let _ = writeln!(o, "HID++ answer: {} | {:?} | battery {:?} | charging {:?} | receiver {} | container {} | {}", d.name, d.kind, d.battery, d.charging, d.receiver, d.container.map(guid_string).unwrap_or_default(), d.raw);
     }
     let _ = writeln!(o, "\n== 8. Sony channel (left / right / case) ==");
