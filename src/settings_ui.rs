@@ -74,6 +74,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+#[path = "modules_ui.rs"]
+mod modules_ui;
+use modules_ui::{Hit as ModHit, ModPage};
+
 /// Window class of the main window (CI finds the window by it). Must differ
 /// from `app::MAIN_CLASS` (the hidden message window): with the same name our
 /// RegisterClassExW fails and CreateWindowExW makes a second app window that
@@ -131,6 +135,8 @@ const T_ANIM: usize = 1;
 const T_REPEAT: usize = 2;
 /// Debounced live apply: changes take effect ~150 ms after the last edit.
 const T_LIVE: usize = 3;
+/// Modules page: LED blink / download progress beat, only while one blinks or moves.
+const T_BLINK: usize = 4;
 /// Durations of the transitions (Fluent "fast" ~150 ms, pane ~200 ms).
 const IND_ANIM_S: f32 = 0.15;
 const PANE_ANIM_S: f32 = 0.2;
@@ -166,7 +172,10 @@ const ID_RESETPOS: i32 = 116;
 const ID_RECHECK: i32 = 117;
 const ID_SHOWON: i32 = 118;
 const ID_ACHIEVE: i32 = 199;
-const ID_MODBT: i32 = 198;
+/// General: "Open Modules".
+const ID_OPENMODS: i32 = 198;
+/// Modules page parts (+ `ModPage::key`).
+const ID_MODS: i32 = 5000;
 
 const ID_SWATCH: i32 = 300; // + metric index
 const ID_CRESET: i32 = 330; // + metric index
@@ -569,6 +578,8 @@ pub(crate) struct Fonts {
     /// Big light numerals (Bluetooth levels).
     num: HFONT,
     num_sm: HFONT,
+    /// The look's mono face (file paths, hashes).
+    mono: HFONT,
 }
 
 
@@ -639,6 +650,7 @@ impl Fonts {
             }),
             num: create_font(sc(32), 300, display, true),
             num_sm: create_font(sc(24), 300, display, true),
+            mono: create_font(sc(t), 400, fc.mono, true),
         }
     }
 
@@ -647,7 +659,7 @@ impl Fonts {
     }
 
     pub(crate) fn free(&self) {
-        for f in [self.body, self.small, self.tiny, self.semi, self.cap, self.head, self.title, self.icon, self.icon_sm, self.num, self.num_sm] {
+        for f in [self.body, self.small, self.tiny, self.semi, self.cap, self.head, self.title, self.icon, self.icon_sm, self.num, self.num_sm, self.mono] {
             unsafe { DeleteObject(f) };
         }
         for (a, b) in self.looks {
@@ -695,6 +707,8 @@ enum Kind {
     Single(u16),
     /// A clickable region of the Monitor page (index into `Monitor::hits`); the page draws it.
     Mon(u16),
+    /// A part of the Modules page (index into `ModPage::hits`); the page draws it.
+    Mods(u16),
 }
 
 /// Sub-area of a control under the mouse.
@@ -762,6 +776,8 @@ enum Def {
     Monitor,
     /// Appearance: the three look cards side by side.
     Looks,
+    /// The Modules page (rack, shelf, detail).
+    Modules,
 }
 
 /// Laid-out non-interactive parts of a page (content coordinates).
@@ -908,6 +924,8 @@ thread_local! {
     static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The Monitor icon tiles moved: draw their band again.
     static ICONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The Modules page's LEDs blinked: draw just them again.
+    static BLINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Everything besides the scroll offset that decides the pixels of a frame;
@@ -1055,6 +1073,10 @@ struct Ui {
     mon: Monitor,
     /// The Monitor page is laid out on the current page.
     mon_on: bool,
+    // ---- Modules
+    modp: ModPage,
+    /// The Modules page is laid out on the current page.
+    mods_on: bool,
     // ---- settings
     /// The copy being edited.
     draft: Settings,
@@ -1082,6 +1104,8 @@ impl Ui {
         displays: Vec<(String, String, bool)>,
         page: Page,
     ) -> Ui {
+        let mon = Monitor::new();
+        let modp = ModPage::new(mon.bt_get.clone());
         Ui {
             hwnd: std::ptr::null_mut(),
             dpi,
@@ -1144,8 +1168,10 @@ impl Ui {
             room_on: false,
             brand_on: false,
             brand_t0: Instant::now(),
-            mon: Monitor::new(),
+            mon,
             mon_on: false,
+            modp,
+            mods_on: false,
             draft,
             adapters,
             adapter_labels: labels,
@@ -1213,7 +1239,6 @@ impl Ui {
             ID_CLICKTHRU => d.click_through,
             ID_AUTOUPDATE => d.auto_update,
             ID_ACHIEVE => d.achievements,
-            ID_MODBT => d.mod_bluetooth,
             ID_AUTOSTART => self.autostart,
             ID_ALERTS => d.alerts,
             ID_A_CAP => d.alert_cap,
@@ -1241,7 +1266,6 @@ impl Ui {
             ID_CLICKTHRU => &mut d.click_through,
             ID_AUTOUPDATE => &mut d.auto_update,
             ID_ACHIEVE => &mut d.achievements,
-            ID_MODBT => &mut d.mod_bluetooth,
             ID_AUTOSTART => &mut self.autostart,
             ID_ALERTS => &mut d.alerts,
             ID_A_CAP => &mut d.alert_cap,
@@ -1616,10 +1640,11 @@ impl Ui {
                     toggle_card("Start with Windows", "Launch Resource Monitor when you sign in", ID_AUTOSTART),
                     toggle_card("Achievements", "Earn medals for real use. Nothing leaves this PC", ID_ACHIEVE),
                     Def::Heading("Modules"),
-                    toggle_card(
-                        "Bluetooth devices",
-                        "Battery of earbuds, mice, keyboards and controllers on the Monitor page. Built in",
-                        ID_MODBT,
+                    // The switches live on the Modules page only, so the two never disagree.
+                    card(
+                        "Modules",
+                        "Bluetooth devices, AirPods and Beats, admin readings",
+                        vec![cell(ID_OPENMODS, Kind::Button("Open Modules", false), 0)],
                     ),
                 ]);
                 v
@@ -1720,6 +1745,7 @@ impl Ui {
             Page::Overview => self.overview_defs(),
             Page::Achievements => self.achievements_defs(),
             Page::Monitor | Page::FullSpeed => vec![Def::Monitor],
+            Page::Modules => vec![Def::Modules],
             p if p.panel().is_some() => self.insight_defs(p),
             p => self.settings_defs(p),
         }
@@ -1816,7 +1842,7 @@ impl Ui {
         match self.page {
             Page::Overview => grid::Class::Overview,
             // their own layouts (the Monitor pages, the Server Room), the whole width
-            Page::Achievements | Page::Monitor | Page::FullSpeed => grid::Class::Fill,
+            Page::Achievements | Page::Monitor | Page::FullSpeed | Page::Modules => grid::Class::Fill,
             // an ordered list: columns filled top to bottom
             Page::Metrics => grid::Class::List,
             p if p.panel().is_some() => grid::Class::Insights,
@@ -1966,6 +1992,7 @@ impl Ui {
         let mut brand_on = false;
         let mut mon_on = false;
         let mut mon_anim = false;
+        let mut mods_on = false;
         for (n, d) in defs.into_iter().enumerate() {
             if let (Def::Card { .. }, Some((lw, gap, _))) = (&d, split) {
                 let Def::Card { title, desc, enabled, cells } = d else {
@@ -2061,6 +2088,16 @@ impl Ui {
                         controls.push(Control { id: ID_MON + i as i32, kind: Kind::Mon(i as u16), rect: *rect, layer: Layer::Page, enabled: true });
                     }
                 }
+                Def::Modules => {
+                    let (bt, ex) = (self.draft.mod_bluetooth, self.draft.mod_bt_extras);
+                    self.modp.prepare(app().map(|a| &*a), bt, ex);
+                    y = self.modp.layout(&self.fonts, self.dpi, l, r, y);
+                    mods_on = true;
+                    for (i, (rect, _)) in self.modp.hits.iter().enumerate() {
+                        let id = ID_MODS + self.modp.key(i);
+                        controls.push(Control { id, kind: Kind::Mods(i as u16), rect: *rect, layer: Layer::Page, enabled: true });
+                    }
+                }
                 Def::Looks => {
                     // Three cards in a row; stacked when the column is narrow.
                     let gap = self.sc(ROW_GAP + 4);
@@ -2115,6 +2152,11 @@ impl Ui {
         if mon_anim && !self.hwnd.is_null() {
             self.kick();
         }
+        self.mods_on = mods_on;
+        if mods_on && self.modp.animating(self.animate) && !self.hwnd.is_null() {
+            self.kick();
+        }
+        self.sync_mod_timer();
 
         let max = self.max_scroll();
         self.target = self.target.clamp(0, max);
@@ -2281,6 +2323,17 @@ impl Ui {
             if !r.contains(x, y) {
                 continue;
             }
+            // A Modules cartridge holds its own switch / button: a hit on that wins.
+            if let Kind::Mods(i) = c.kind {
+                if self.modp.is_container(i as usize) {
+                    let inner = self.controls.iter().find(|o| {
+                        o.enabled && o.layer == Layer::Page && matches!(o.kind, Kind::Mods(j) if !self.modp.is_container(j as usize)) && self.client_rect(o).contains(x, y)
+                    });
+                    if let Some(o) = inner {
+                        return Some((o.id, Part::Body));
+                    }
+                }
+            }
             let part = if c.kind == Kind::Stepper {
                 let (m, p) = self.stepper_parts(r);
                 if m.contains(x, y) {
@@ -2341,6 +2394,48 @@ impl Ui {
         crate::vsync::stop();
     }
 
+    /// The Modules page's slow timer (LED blink, download progress) runs only while it is
+    /// on screen and something blinks or moves.
+    fn sync_mod_timer(&mut self) {
+        if self.hwnd.is_null() {
+            return;
+        }
+        let want = self.mods_on && self.page == Page::Modules && !self.minimized && ((self.animate && self.modp.blinking()) || self.modp.downloading());
+        if want != self.modp.timer {
+            self.modp.timer = want;
+            unsafe {
+                if want {
+                    SetTimer(self.hwnd, T_BLINK, 300, None);
+                } else {
+                    KillTimer(self.hwnd, T_BLINK);
+                }
+            }
+            self.modp.blink = true;
+        }
+    }
+
+    /// "Hold to pull out" was held for its full time: remove the add-on, if the press is
+    /// still on the button (a mouse that slid off cancels).
+    fn finish_hold(&mut self) {
+        let Some((_, kbd)) = self.modp.hold else { return };
+        let on_it = |u: &Ui, s: Option<(i32, Part)>| {
+            s.and_then(|(id, _)| u.control(id)).is_some_and(|c| matches!(c.kind, Kind::Mods(i) if matches!(u.modp.hits.get(i as usize), Some((_, ModHit::Hold(_))))))
+        };
+        if !kbd && !(on_it(self, self.pressed) && self.pressed == self.hover) {
+            self.modp.hold = None;
+            return;
+        }
+        if let Err(e) = self.modp.pull_out() {
+            diag(&format!("modules: remove failed: {e:?}"));
+        }
+        self.pressed = None;
+        let (bt, ex) = (self.draft.mod_bluetooth, self.draft.mod_bt_extras);
+        self.modp.refresh(app().map(|a| &*a), bt, ex);
+        self.layout();
+        self.refresh_hover();
+        invalidate(self.hwnd);
+    }
+
     /// One animation frame (one per display refresh). Motion follows the time
     /// since the last frame, so it looks the same at 60, 144 or a dropped frame.
     /// Stops the frame clock when nothing moves any more.
@@ -2392,6 +2487,12 @@ impl Ui {
             // Full speed: pick up a finished scan or driver step without waiting for the tick.
             if self.mon.speed && self.mon.speed_tick() {
                 self.layout();
+            }
+        }
+        if self.mods_on && self.modp.animating(self.animate) {
+            other = true;
+            if self.modp.hold.is_some() && self.modp.hold_frac() >= 1.0 {
+                self.finish_hold();
             }
         }
         if self.room_on {
@@ -2558,6 +2659,9 @@ impl Ui {
             self.history.push(self.page);
         }
         self.page = p;
+        if p == Page::Modules {
+            self.modp.shown();
+        }
         self.scroll = 0.0;
         self.target = 0;
         self.chart_hover = None;
@@ -2726,6 +2830,7 @@ impl Ui {
         let _p = crate::perf::span("paint");
         let full = FULL.with(|f| f.replace(false));
         let icons = ICONS.with(|f| f.replace(false));
+        let blink = BLINK.with(|f| f.replace(false));
         if crate::perf::on() {
             // Time between frames while something animates (scroll, transitions).
             thread_local!(static LAST: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) });
@@ -2779,6 +2884,19 @@ impl Ui {
                     cv.set_limit(None);
                 }
             }
+        }
+        // Blinking LEDs over an otherwise still frame: draw just the LEDs.
+        if blink && matches!(shift, Some(0)) && self.mods_on {
+            let _l = crate::perf::span("mods_leds");
+            let dy = vt - self.scroll_px();
+            for r in self.modp.led_rects() {
+                let r = Rect { l: r.l, t: (r.t + dy).max(vt), r: r.r, b: (r.b + dy).min(vb) };
+                if r.b > r.t {
+                    cv.set_limit(Some(r));
+                    self.draw(&mut cv);
+                }
+            }
+            cv.set_limit(None);
         }
         if let Some(tr) = self.trans.as_mut() {
             let _t = crate::perf::span("transition");
@@ -2925,6 +3043,15 @@ impl Ui {
                 _ => None,
             });
             self.mon.draw(cv, &f.view(), &p.view(), dy, vt, vb, hot);
+        }
+        if self.mods_on {
+            let idx = |s: Option<(i32, Part)>| {
+                s.and_then(|(id, _)| self.control(id)).and_then(|c| match c.kind {
+                    Kind::Mods(i) => Some(i as usize),
+                    _ => None,
+                })
+            };
+            self.modp.draw(cv, f, &p, self.dark, dy, vt, vb, idx(self.hover), idx(self.pressed), self.animate);
         }
         for c in self.controls.iter().filter(|c| c.layer == Layer::Page) {
             let r = shift(c.rect, dy);
@@ -3356,6 +3483,11 @@ impl Ui {
             }
             Kind::Unit(_) => ring_r = (r, self.sc(3) as f32),
             Kind::Mon(_) => ring_r = (r, self.sc(5) as f32),
+            Kind::Mods(i) => {
+                let tk = crate::look::tokens(self.dark);
+                let rad = self.modp.ring_rad(i as usize, tk.r_card, tk.r_ctl);
+                ring_r = if self.modp.is_container(i as usize) { (r, rad) } else { (inflate(r, self.sc(3)), rad + self.sc(3) as f32) };
+            }
             Kind::Coin => ring_r = (r, r.w() as f32 / 2.0),
             Kind::Single(_) => {
                 if hover || pressed {
@@ -3615,6 +3747,8 @@ fn merge(dst: &mut Settings, src: &Settings) {
     dst.insights = src.insights;
     dst.insight_toasts = src.insight_toasts;
     dst.bag_guard = src.bag_guard;
+    dst.mod_bluetooth = src.mod_bluetooth;
+    dst.mod_bt_extras = src.mod_bt_extras;
 }
 
 /// Validate, apply to the app, save. Returns false if the app is gone.
@@ -4117,6 +4251,54 @@ fn activate(hwnd: HWND, id: i32) {
             }
             None => {}
         },
+        Kind::Mods(i) => match u.modp.hits.get(i as usize).map(|h| h.1) {
+            Some(ModHit::Select(m)) => {
+                if u.modp.sel != m {
+                    u.modp.sel = m;
+                    u.layout();
+                    u.refresh_hover();
+                }
+                invalidate(hwnd);
+            }
+            Some(ModHit::Toggle(m)) => {
+                use crate::modules::Id;
+                match m {
+                    Id::Bluetooth => u.draft.mod_bluetooth = !u.draft.mod_bluetooth,
+                    Id::BtExtras => u.draft.mod_bt_extras = !u.draft.mod_bt_extras,
+                    Id::Admin => return,
+                }
+                u.modp.sel = m;
+                changed(hwnd);
+            }
+            Some(ModHit::Act(m, crate::modules::Act::Get)) => {
+                u.modp.start_get(m);
+                let (bt, ex) = (u.draft.mod_bluetooth, u.draft.mod_bt_extras);
+                u.modp.refresh(app().map(|a| &*a), bt, ex);
+                u.layout();
+                u.refresh_hover();
+                invalidate(hwnd);
+            }
+            Some(ModHit::Act(_, crate::modules::Act::Admin)) => {
+                // Save pending edits first; the new instance reads the file.
+                flush(hwnd);
+                crate::app::restart_elevated_on("--modules");
+            }
+            Some(ModHit::Act(_, crate::modules::Act::Later)) => {
+                u.modp.admin_later = true;
+                u.layout();
+                u.refresh_hover();
+                invalidate(hwnd);
+            }
+            // Keyboard: Space / Enter held (the key going up cancels); the mouse starts it on press.
+            Some(ModHit::Hold(_)) => {
+                if u.modp.hold.is_none() {
+                    u.modp.hold = Some((Instant::now(), true));
+                    u.kick();
+                }
+                invalidate(hwnd);
+            }
+            None => {}
+        },
         Kind::Coin => {
             u.room.coin.flip_over();
             u.kick();
@@ -4173,6 +4355,7 @@ fn activate(hwnd: HWND, id: i32) {
                 run(Cmd::EditSettings);
             }
             ID_DATADIR => run(Cmd::DataFolder),
+            ID_OPENMODS => go(Page::Modules),
             ID_BIG | ID_BIG_HEAD => {
                 let st = u.ach.clone();
                 if st.is_some_and(|st| u.room.open_big(&st)) {
@@ -4220,6 +4403,30 @@ fn activate(hwnd: HWND, id: i32) {
             _ => {}
         },
         Kind::Slider | Kind::Stepper => {}
+    }
+}
+
+/// The Modules page's 300 ms beat: blink the LEDs (repainting only them), and follow a
+/// running download.
+fn mods_beat(hwnd: HWND) {
+    let Some(u) = ui() else { return };
+    if u.page != Page::Modules || u.minimized {
+        u.sync_mod_timer();
+        return;
+    }
+    if u.modp.downloading() {
+        let (bt, ex) = (u.draft.mod_bluetooth, u.draft.mod_bt_extras);
+        if u.modp.refresh(app().map(|a| &*a), bt, ex) {
+            u.layout();
+            u.refresh_hover();
+            invalidate(hwnd);
+            return;
+        }
+    }
+    if u.animate && u.modp.blinking() {
+        u.modp.blink = !u.modp.blink;
+        BLINK.with(|f| f.set(true));
+        invalidate_scroll(hwnd);
     }
 }
 
@@ -4582,6 +4789,10 @@ fn on_button_down(hwnd: HWND, x: i32, y: i32) {
             u.room.coin.press(x, y);
             u.kick();
         }
+        (Some(Kind::Mods(i)), _) if matches!(u.modp.hits.get(i as usize), Some((_, ModHit::Hold(_)))) => {
+            u.modp.hold = Some((Instant::now(), false));
+            u.kick();
+        }
         (Some(Kind::Stepper), Part::Minus | Part::Plus) => {
             u.repeat_n = 0;
             let dir = if part == Part::Plus { 1 } else { -1 };
@@ -4597,6 +4808,11 @@ fn on_button_down(hwnd: HWND, x: i32, y: i32) {
 
 fn on_button_up(hwnd: HWND, x: i32, y: i32) {
     let Some(u) = ui() else { return };
+    // "Hold to pull out" let go early: nothing happens (a full hold acts in the frame tick).
+    let held = u.modp.hold.is_some_and(|h| !h.1);
+    if held {
+        u.modp.hold = None;
+    }
     let was = u.pressed.take();
     if u.drag == Drag::Coin {
         // a short press turns the coin over, a drag lets it spin down (not a click on the control)
@@ -4619,7 +4835,8 @@ fn on_button_up(hwnd: HWND, x: i32, y: i32) {
         return;
     }
     if let (Some((id, Part::Body)), Some(h)) = (was, hit) {
-        if h == (id, Part::Body) {
+        let hold = u.control(id).is_some_and(|c| matches!(c.kind, Kind::Mods(i) if matches!(u.modp.hits.get(i as usize), Some((_, ModHit::Hold(_))))));
+        if h == (id, Part::Body) && !hold && !held {
             activate(hwnd, id);
         }
     }
@@ -4925,6 +5142,15 @@ pub fn insights_tick(a: &crate::app::App) {
         return;
     }
     u.mon_hidden(a);
+    if u.page == Page::Modules {
+        let (bt, ex) = (u.draft.mod_bluetooth, u.draft.mod_bt_extras);
+        if u.modp.refresh(Some(a), bt, ex) {
+            u.layout();
+            u.refresh_hover();
+            invalidate(u.hwnd);
+        }
+        return;
+    }
     if !(u.page.shows_insights() || u.page == Page::Achievements) {
         return;
     }
@@ -5186,6 +5412,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             on_key(hwnd, w as u16);
             0
         }
+        WM_KEYUP => {
+            // A keyboard "Hold to pull out" ends when Space / Enter goes up.
+            if matches!(w as u16, VK_SPACE | VK_RETURN) {
+                if let Some(u) = ui() {
+                    if u.modp.hold.is_some_and(|h| h.1) {
+                        u.modp.hold = None;
+                        invalidate(hwnd);
+                    }
+                }
+            }
+            0
+        }
         WM_SYSKEYDOWN => {
             // Alt+Left: back. Everything else (Alt+F4, Alt+Space) is the system's.
             if w as u16 == VK_LEFT {
@@ -5219,6 +5457,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                     }
                 }
                 T_REPEAT => on_repeat(hwnd),
+                T_BLINK => mods_beat(hwnd),
                 T_LIVE => {
                     KillTimer(hwnd, T_LIVE);
                     commit(hwnd);
@@ -5273,6 +5512,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             crate::vsync::stop();
             crate::util::interactive(false);
             KillTimer(hwnd, T_REPEAT);
+            KillTimer(hwnd, T_BLINK);
             if let Some(a) = app() {
                 a.settings_win = std::ptr::null_mut();
             }

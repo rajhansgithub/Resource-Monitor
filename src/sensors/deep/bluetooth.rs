@@ -1776,7 +1776,10 @@ fn spawn() -> Shared {
                         continue;
                     }
                     drop(st);
-                    if asked.elapsed() >= IDLE_STOP {
+                    if helper.running() && !super::btmod::allowed() {
+                        // Switched off or removed on the Modules page: stop it now.
+                        helper.tick(false);
+                    } else if asked.elapsed() >= IDLE_STOP {
                         // Nobody looked for a while (Monitor closed): stop the helper's BLE scan
                         // and close Sony's channels.
                         helper.tick(false);

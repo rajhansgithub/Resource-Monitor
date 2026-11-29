@@ -200,6 +200,8 @@ pub struct Settings {
     pub proc_groups: bool,
     /// Bluetooth module (built in): paired devices and their batteries on the Monitor page.
     pub mod_bluetooth: bool,
+    /// AirPods and Beats add-on (`mod_bluetooth.exe`): may run when installed.
+    pub mod_bt_extras: bool,
     /// Bluetooth page layout: 0 list, 1 rack, 2 hero.
     pub bt_layout: u8,
     /// The user picked `bt_layout`; until then the look's own layout is used.
@@ -272,6 +274,7 @@ impl Default for Settings {
             window_page: String::new(),
             proc_groups: true,
             mod_bluetooth: true,
+            mod_bt_extras: true,
             bt_layout: 1,
             bt_layout_set: false,
             tile_icons: false,
@@ -471,6 +474,7 @@ impl Settings {
                 "window_page" => self.window_page = v.to_string(),
                 "proc_groups" => self.proc_groups = parse_bool(v).unwrap_or(self.proc_groups),
                 "mod_bluetooth" => self.mod_bluetooth = parse_bool(v).unwrap_or(self.mod_bluetooth),
+                "mod_bt_extras" => self.mod_bt_extras = parse_bool(v).unwrap_or(self.mod_bt_extras),
                 "bt_layout" => {
                     if let Ok(x) = v.parse::<u8>() {
                         self.bt_layout = x.min(2);
@@ -572,6 +576,11 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        let _ = crate::util::write_atomic(&Self::path(), self.to_text().as_bytes());
+    }
+
+    /// The settings file's text (what `save` writes and `apply` reads back).
+    fn to_text(&self) -> String {
         let mut o = String::with_capacity(1024);
         o.push_str("# Resource Monitor settings. Edit freely; changes apply within a few seconds.\n");
         o.push_str("# Booleans: 1/0. Delete this file to reset everything.\n\n");
@@ -676,8 +685,9 @@ impl Settings {
             o.push_str(&format!("\n# Look of every window: lime | tactile | bento\nlook = {}\n", l.key()));
         }
         o.push_str(&format!(
-            "\n# Modules: 1 = Bluetooth devices on the Monitor page\nmod_bluetooth = {}\n",
-            b(self.mod_bluetooth)
+            "\n# Modules (Settings > Modules): 1 = Bluetooth devices on the Monitor page;\n# 1 = the AirPods and Beats add-on may run once installed\nmod_bluetooth = {}\nmod_bt_extras = {}\n",
+            b(self.mod_bluetooth),
+            b(self.mod_bt_extras)
         ));
         // Written only once picked; otherwise each look opens its own layout.
         if self.bt_layout_set {
@@ -708,7 +718,7 @@ impl Settings {
                 o.push_str(&format!("window_page = {}\n", self.window_page));
             }
         }
-        let _ = crate::util::write_atomic(&Self::path(), o.as_bytes());
+        o
     }
 
     /// The Bluetooth layout to show: the user's pick, else the look's own
@@ -762,6 +772,27 @@ mod tests {
         // Garbage keeps the last good value.
         s.apply("window = nonsense\n");
         assert!(s.window.is_some());
+    }
+
+    #[test]
+    fn module_switches_save_and_parse() {
+        let mut s = Settings::default();
+        assert!(s.mod_bluetooth && s.mod_bt_extras, "both modules on by default");
+        s.apply("mod_bt_extras = 0\n");
+        assert!(!s.mod_bt_extras && s.mod_bluetooth);
+        s.apply("mod_bt_extras = nonsense\n");
+        assert!(!s.mod_bt_extras, "garbage keeps the last good value");
+        // What save writes comes back the same.
+        let txt = s.to_text();
+        assert!(txt.contains("mod_bt_extras = 0"), "{txt}");
+        let mut back = Settings::default();
+        back.apply(&txt);
+        assert!(!back.mod_bt_extras && back.mod_bluetooth);
+        s.mod_bt_extras = true;
+        s.mod_bluetooth = false;
+        let mut back = Settings::default();
+        back.apply(&s.to_text());
+        assert!(back.mod_bt_extras && !back.mod_bluetooth);
     }
 
     #[test]

@@ -47,7 +47,8 @@ fn installed_paths() -> Vec<PathBuf> {
     v
 }
 
-fn download_path() -> PathBuf {
+/// Where a download goes (`%LOCALAPPDATA%\ResourceMonitor\modules\bluetooth\`).
+pub fn download_path() -> PathBuf {
     crate::util::data_dir().join("modules").join("bluetooth").join(EXE)
 }
 
@@ -65,32 +66,196 @@ pub fn find() -> Option<PathBuf> {
 }
 
 /// Some helper file exists (maybe from an older version).
-fn any_installed() -> bool {
+pub fn any_installed() -> bool {
     installed_paths().iter().any(|p| p.exists())
+}
+
+/// The SHA-256 pinned in this build (None in local builds).
+pub fn pinned() -> Option<&'static str> {
+    PINNED.map(str::trim)
+}
+
+/// Error text of a build with no pinned hash (local builds).
+pub const ERR_NO_PIN: &str = "This build has no pinned module hash (local build).";
+/// Error text of a download whose SHA-256 did not match the pinned one.
+pub const ERR_HASH: &str = "The download did not match this version's checksum.";
+
+/// What is on disk, for the Modules page.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileStatus {
+    /// The file found first (the installer's copy wins, as in `find`).
+    pub path: Option<PathBuf>,
+    /// It matches this build's pinned hash (any file in a local build).
+    pub trusted: bool,
+    /// It is the installer's copy under `<app>\modules` (a standard user cannot delete it).
+    pub installer: bool,
+    pub size: u64,
+    /// Its SHA-256 (lowercase hex).
+    pub sha256: String,
+}
+
+/// The helper file's status. A file's hash is only computed again when its size or time
+/// changed, so this is cheap to call every second while the Modules page is open.
+pub fn file_status() -> FileStatus {
+    type Key = (u64, Option<std::time::SystemTime>);
+    static CACHE: Mutex<Vec<(PathBuf, Key, bool, String)>> = Mutex::new(Vec::new());
+    let dl = download_path();
+    let mut stale: Option<FileStatus> = None;
+    for p in installed_paths() {
+        let Ok(m) = std::fs::metadata(&p) else { continue };
+        if !m.is_file() {
+            continue;
+        }
+        let key: Key = (m.len(), m.modified().ok());
+        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let (ok, sha) = match c.iter().find(|x| x.0 == p && x.1 == key) {
+            Some(x) => (x.2, x.3.clone()),
+            None => {
+                let bytes = std::fs::read(&p).unwrap_or_default();
+                let v = (trusted(&bytes), crate::update::sha256_hex(&bytes).to_lowercase());
+                c.retain(|x| x.0 != p);
+                c.push((p.clone(), key, v.0, v.1.clone()));
+                v
+            }
+        };
+        let st = FileStatus { installer: p != dl, path: Some(p), trusted: ok, size: m.len(), sha256: sha };
+        if st.trusted {
+            return st;
+        }
+        stale.get_or_insert(st);
+    }
+    stale.unwrap_or_default()
+}
+
+/// Download progress 0..=1000 (per mille), and the phase: 0 idle, 1 downloading, 2 checking.
+static PROGRESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static PHASE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The running download: (fraction 0..1 when the size is known, checking the hash now).
+pub fn progress() -> (Option<f32>, bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let p = PROGRESS.load(Relaxed);
+    let frac = (p > 0).then(|| (p.min(1000) as f32) / 1000.0);
+    (frac, PHASE.load(Relaxed) == 2)
 }
 
 /// Downloads the helper of this exact version from its GitHub release, checks the pinned
 /// hash and saves it. Blocking (a few hundred KB): call off the UI thread.
 pub fn download() -> Result<PathBuf, String> {
+    use std::sync::atomic::Ordering::Relaxed;
     if PINNED.is_none() {
-        return Err("This build has no pinned module hash (local build).".into());
+        return Err(ERR_NO_PIN.into());
     }
     let url = format!("https://github.com/{}/releases/download/v{}/{EXE}", crate::update::REPO, env!("CARGO_PKG_VERSION"));
-    let bytes = crate::update::get(&url, "application/octet-stream", &|_, _| {})?;
+    PROGRESS.store(0, Relaxed);
+    PHASE.store(1, Relaxed);
+    let got = crate::update::get(&url, "application/octet-stream", &|done, total| {
+        if let Some(pm) = (done.min(total) * 1000).checked_div(total) {
+            PROGRESS.store(pm.max(1) as u32, Relaxed);
+        }
+    });
+    PHASE.store(2, Relaxed);
+    let done = |r| {
+        PHASE.store(0, Relaxed);
+        PROGRESS.store(0, Relaxed);
+        r
+    };
+    let bytes = match got {
+        Ok(b) => b,
+        Err(e) => return done(Err(e)),
+    };
     if !trusted(&bytes) {
-        return Err("The download did not match this version's checksum.".into());
+        // Never written to disk, so it never runs.
+        return done(Err(ERR_HASH.into()));
     }
+    let r = save(&bytes);
+    if r.is_ok() {
+        HOLD.store(false, Relaxed);
+    }
+    done(r)
+}
+
+fn save(bytes: &[u8]) -> Result<PathBuf, String> {
     let dst = download_path();
     if let Some(d) = dst.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     let tmp = dst.with_extension("part");
-    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
     // A running old helper keeps its file open: move it aside first.
     let _ = std::fs::remove_file(dst.with_extension("old"));
     let _ = std::fs::rename(&dst, dst.with_extension("old"));
     std::fs::rename(&tmp, &dst).map_err(|e| e.to_string())?;
     Ok(dst)
+}
+
+/// Why the helper could not be removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoveErr {
+    /// Only the installer's copy is there (under Program Files: needs admin, and the
+    /// installer owns it). Remove "Bluetooth extras" in Settings > Apps instead.
+    Installer,
+    /// Nothing to remove.
+    Missing,
+    /// The file system refused.
+    Failed,
+}
+
+/// Stops the helper and deletes the downloaded copy. The installer's copy is left alone.
+/// A running helper keeps its exe open, so the file is moved aside first (Windows allows
+/// that) and deleted once the helper has quit.
+pub fn remove() -> Result<(), RemoveErr> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let dst = download_path();
+    if !dst.exists() {
+        return Err(if any_installed() { RemoveErr::Installer } else { RemoveErr::Missing });
+    }
+    let app_copy = installed_paths().into_iter().any(|p| p != dst && p.exists());
+    // The reader thread stops the helper on its next beat (at most HELPER_POLL); with the
+    // installer's copy still there, that one may keep running.
+    HOLD.store(!app_copy, Relaxed);
+    let old = dst.with_extension("old");
+    let _ = std::fs::remove_file(&old);
+    if std::fs::remove_file(&dst).is_err() {
+        std::fs::rename(&dst, &old).map_err(|_| RemoveErr::Failed)?;
+        let _ = std::thread::Builder::new().name("mod-remove".into()).spawn(move || {
+            for _ in 0..40 {
+                if std::fs::remove_file(&old).is_ok() || !old.exists() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+    }
+    set_available(find().is_some());
+    Ok(())
+}
+
+/// The user's switch for the helper (`mod_bt_extras`); set from the settings.
+static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Set by `remove` until the next download: the helper must not start again.
+static HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The helper process is running (kept by the reader thread; cheap to read).
+static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_enabled(on: bool) {
+    ENABLED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The user's switch (`mod_bt_extras`).
+pub fn enabled() -> bool {
+    ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The helper may run: switched on and not just removed.
+pub fn allowed() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    ENABLED.load(Relaxed) && !HOLD.load(Relaxed)
+}
+
+/// The helper process is running now.
+pub fn running() -> bool {
+    RUNNING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Download state for the page.
@@ -161,9 +326,10 @@ pub struct Helper {
 }
 
 impl Helper {
-    /// Runs the helper while `wanted` (an Apple device is paired), stops it otherwise.
+    /// Runs the helper while `wanted` (an Apple device is paired) and allowed (switched
+    /// on in Settings > Modules, not just removed), stops it otherwise.
     pub fn tick(&mut self, wanted: bool) {
-        if !wanted {
+        if !wanted || !allowed() {
             self.stop();
             return;
         }
@@ -172,6 +338,7 @@ impl Helper {
                 return;
             }
             self.child = None;
+            RUNNING.store(false, std::sync::atomic::Ordering::Relaxed);
         }
         if self.last_start.is_some_and(|t| t.elapsed() < RESTART) {
             return;
@@ -236,6 +403,7 @@ impl Helper {
             });
         }
         self.child = Some(child);
+        RUNNING.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn stop(&mut self) {
@@ -244,6 +412,7 @@ impl Helper {
             let _ = c.kill();
             let _ = c.wait();
         }
+        RUNNING.store(false, std::sync::atomic::Ordering::Relaxed);
         if let Ok(mut m) = self.readings.lock() {
             m.clear();
         }

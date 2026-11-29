@@ -290,7 +290,7 @@ jobs:
           $env:RESMON_INSIGHTS_DEMO = "1"
           $fails = @()
           # RESMON_PAGE (demo mode only) opens each page directly.
-          $pages = @("overview", "incidents", "sleep", "heldback", "ghost", "general", "alerts", "metrics", "about")
+          $pages = @("overview", "incidents", "sleep", "heldback", "ghost", "general", "modules", "alerts", "metrics", "about")
           foreach ($mode in "default", "maximized") {
             $n = 0
             foreach ($pg in $pages) {
@@ -831,7 +831,7 @@ jobs:
           $env:RESMON_BT_DEMO = "1"
           $log = "$dir/diagnostics.log"
           $fails = @()
-          foreach ($pg in "monitor", "monitor-icons", "monitor:bt", "monitor:cpu", "monitor:gpu", "monitor:disk0", "monitor:net", "overview", "incidents", "achievements", "general", "colours") {
+          foreach ($pg in "monitor", "monitor-icons", "monitor:bt", "monitor:cpu", "monitor:gpu", "monitor:disk0", "monitor:net", "overview", "incidents", "achievements", "general", "modules", "colours") {
             # monitor-icons: the Monitor page with lit part icon tiles (they repaint ~30 times a second).
             if ($pg -eq "monitor-icons") { $env:RESMON_TILES = "icons"; $env:RESMON_PAGE = "monitor" } else { Remove-Item Env:RESMON_TILES -ErrorAction SilentlyContinue; $env:RESMON_PAGE = $pg.Split(":")[0] }
             if ($pg.Contains(":")) { $env:RESMON_DEV = $pg.Split(":")[1] } else { Remove-Item Env:RESMON_DEV -ErrorAction SilentlyContinue }
