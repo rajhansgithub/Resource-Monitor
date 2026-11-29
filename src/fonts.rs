@@ -74,6 +74,21 @@ pub fn is_bundled(face: &str) -> bool {
     FACES.iter().any(|&(_, _, f, _)| f.eq_ignore_ascii_case(face))
 }
 
+/// The family and weight behind a GDI face name `pick` handed out
+/// ("Inter SemiBold" -> Inter 600). DirectWrite groups the files by family.
+pub fn family_of(face: &str, weight: i32) -> Option<(&'static str, i32)> {
+    FACES
+        .iter()
+        .filter(|&&(_, _, f, _)| f.eq_ignore_ascii_case(face))
+        .min_by_key(|&&(_, w, _, _)| (w - weight).abs())
+        .map(|&(fam, w, _, _)| (fam, w))
+}
+
+/// Every bundled font file.
+pub fn files() -> impl Iterator<Item = &'static [u8]> {
+    FACES.iter().map(|&(_, _, _, d)| d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

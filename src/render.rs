@@ -442,9 +442,10 @@ impl Canvas {
                     }
                 }
             }
-            // ClearType coverage is already gamma-boosted by GDI; only
-            // grayscale coverage gets the sharpening curve.
-            let lut = if g.cleartype { linear_lut() } else { sharpen_lut() };
+            // DirectWrite coverage is linear: its curve depends on the ink
+            // (see `ink_lut`). ClearType coverage is already gamma-boosted
+            // by GDI; GDI grayscale gets the sharpening curve.
+            let lut = if g.dw { ink_lut(c) } else if g.cleartype { linear_lut() } else { sharpen_lut() };
             for yy in ct..cb {
                 let src = &g.cov[((yy - gt) * g.w + (cl - gl)) as usize..((yy - gt) * g.w + (cr - gl)) as usize];
                 let dst = &mut buf[(yy * w + cl) as usize..(yy * w + cr) as usize];
@@ -967,6 +968,29 @@ fn sharpen_lut() -> &'static [u8; 256] {
     })
 }
 
+/// Coverage curve for linear (DirectWrite) coverage, by ink brightness.
+/// The canvas blends in sRGB, which on its own thins light text on dark
+/// and thickens dark text on light; browsers correct for that, so do we:
+/// light ink gets its edges lifted, dark ink gets them eased.
+fn ink_lut(c: Rgba) -> &'static [u8; 256] {
+    use std::sync::OnceLock;
+    const STEPS: usize = 8;
+    static LUTS: OnceLock<[[u8; 256]; STEPS + 1]> = OnceLock::new();
+    let luts = LUTS.get_or_init(|| {
+        std::array::from_fn(|k| {
+            let lum = k as f32 / STEPS as f32;
+            let e = INK_DARK + (INK_LIGHT - INK_DARK) * lum;
+            std::array::from_fn(|i| ((i as f32 / 255.0).powf(e) * 255.0).round() as u8)
+        })
+    });
+    let lum = (0.2126 * c.0 as f32 + 0.7152 * c.1 as f32 + 0.0722 * c.2 as f32) / 255.0;
+    &luts[(lum * STEPS as f32).round() as usize]
+}
+
+/// `ink_lut` exponents for black and white ink (1.0 = linear).
+const INK_DARK: f32 = 1.12;
+const INK_LIGHT: f32 = 0.80;
+
 fn linear_lut() -> &'static [u8; 256] {
     use std::sync::OnceLock;
     static LUT: OnceLock<[u8; 256]> = OnceLock::new();
@@ -1154,7 +1178,26 @@ impl Painter {
         }
     }
 
+    /// GDI's ascent for `font`: DirectWrite text is placed so its baseline
+    /// lands where GDI's would (same rows as before).
+    fn ascent(&self, font: HFONT) -> i32 {
+        let mut tm: TEXTMETRICW = unsafe { std::mem::zeroed() };
+        unsafe {
+            let old = SelectObject(self.dc, font);
+            GetTextMetricsW(self.dc, &mut tm);
+            SelectObject(self.dc, old);
+        }
+        tm.tmAscent
+    }
+
     pub fn text(&self, font: HFONT, s: &str, x: i32, y: i32, c: Rgba) -> i32 {
+        if let Some(l) = crate::dwtext::layout(font, s) {
+            let top = y as f32 + self.ascent(font) as f32 - l.baseline;
+            unsafe { GdiFlush() };
+            if crate::dwtext::draw(self.dc, (0, 0, self.w, self.h), &l, x, top.round() as i32, (c.0, c.1, c.2)) {
+                return l.width.ceil() as i32;
+            }
+        }
         let ws: Vec<u16> = s.encode_utf16().collect();
         let font = glyph_font(self.dc, font, s);
         unsafe {
@@ -1169,6 +1212,14 @@ impl Painter {
     /// Word-wrapped text inside `r`: a word longer than the line, or text past
     /// the last line that fits, ends in "…" instead of running out of `r`.
     pub fn text_wrap(&self, font: HFONT, s: &str, r: Rect, c: Rgba) {
+        if let Some(l) = crate::dwtext::layout_wrapped(font, s, r.w().max(1) as f32) {
+            let top = r.t as f32 + self.ascent(font) as f32 - l.baseline;
+            unsafe { GdiFlush() };
+            let b = (r.l.max(0), r.t.max(0), r.r.min(self.w), r.b.min(self.h));
+            if b.0 < b.2 && b.1 < b.3 && crate::dwtext::draw(self.dc, b, &l, r.l, top.round() as i32, (c.0, c.1, c.2)) {
+                return;
+            }
+        }
         let mut ws: Vec<u16> = s.encode_utf16().collect();
         let font = glyph_font(self.dc, font, s);
         unsafe {
@@ -1181,12 +1232,12 @@ impl Painter {
     }
 
     pub fn text_right(&self, font: HFONT, s: &str, right: i32, y: i32, c: Rgba) {
-        let w = measure_dc(self.dc, font, s).0;
+        let w = self.measure(font, s).0;
         self.text(font, s, right - w, y, c);
     }
 
     pub fn measure(&self, font: HFONT, s: &str) -> (i32, i32) {
-        measure_dc(self.dc, font, s)
+        text_cache::measure(font, s)
     }
 }
 
@@ -1316,6 +1367,8 @@ mod text_cache {
         pub cov: Vec<u8>,
         /// Coverage came from the ClearType fallback (see `raster`).
         pub cleartype: bool,
+        /// Linear coverage from DirectWrite (see `crate::dwtext`).
+        pub dw: bool,
     }
 
     #[derive(Default)]
@@ -1406,7 +1459,12 @@ mod text_cache {
                 return *v;
             }
             let dc = self.scratch(1, 1).map_or(std::ptr::null_mut(), |d| d.dc);
-            let v = measure_dc(dc, font, s);
+            let mut v = measure_dc(dc, font, s);
+            // Width as DirectWrite lays it out (what `raster` draws); the
+            // height stays GDI's line height so layouts keep their rows.
+            if let Some(l) = crate::dwtext::layout(font, s) {
+                v.0 = l.width.ceil() as i32;
+            }
             if let Some(k) = key {
                 self.room(s.len() + 16);
                 self.fonts.entry(k).or_default().sizes.insert(s.to_string(), v);
@@ -1433,6 +1491,30 @@ mod text_cache {
             let stride = *sw as usize;
             let dc = d.dc;
             let bits = d.bits;
+            // DirectWrite first: real spacing, smooth both ways, any glyph
+            // (its own font fallback). The baseline sits where GDI's would.
+            if let Some(l) = crate::dwtext::layout(font, s) {
+                let mut tm: TEXTMETRICW = unsafe { std::mem::zeroed() };
+                unsafe {
+                    let old = SelectObject(dc, font);
+                    GetTextMetricsW(dc, &mut tm);
+                    SelectObject(dc, old);
+                    GdiFlush();
+                }
+                if crate::dwtext::coverage(dc, (0, 0, w, h), &l, PAD_L, PAD_T + tm.tmAscent) {
+                    let mut cov = vec![0u8; (w * h) as usize];
+                    unsafe {
+                        GdiFlush();
+                        for y in 0..h as usize {
+                            let row = std::slice::from_raw_parts(bits.add(y * stride), w as usize);
+                            for (o, &m) in cov[y * w as usize..(y + 1) * w as usize].iter_mut().zip(row) {
+                                *o = ((m >> 16) & 0xff).max((m >> 8) & 0xff).max(m & 0xff) as u8;
+                            }
+                        }
+                    }
+                    return Some(Glyphs { w, h, tw, cov, cleartype: false, dw: true });
+                }
+            }
             let font = super::glyph_font(dc, font, s);
             let ws: Vec<u16> = s.encode_utf16().collect();
             // White on black into the scratch; `px` turns one pixel into coverage.
@@ -1458,7 +1540,7 @@ mod text_cache {
             };
             let cov = draw(font, |m| ((m >> 16) & 0xff).max((m >> 8) & 0xff).max(m & 0xff) as u8);
             if !is_aliased(&cov) {
-                return Some(Glyphs { w, h, tw, cov, cleartype: false });
+                return Some(Glyphs { w, h, tw, cov, cleartype: false, dw: false });
             }
             // Jagged: draw it again with ClearType and average the three
             // subpixels into one grey coverage (same advance widths, so the
@@ -1468,13 +1550,13 @@ mod text_cache {
                 None => twin(font),
             };
             if twin.is_null() {
-                return Some(Glyphs { w, h, tw, cov, cleartype: false });
+                return Some(Glyphs { w, h, tw, cov, cleartype: false, dw: false });
             }
             let ct = draw(twin, |m| ((((m >> 16) & 0xff) + ((m >> 8) & 0xff) + (m & 0xff) + 1) / 3) as u8);
             if key.is_none() {
                 unsafe { DeleteObject(twin) };
             }
-            Some(Glyphs { w, h, tw, cov: ct, cleartype: true })
+            Some(Glyphs { w, h, tw, cov: ct, cleartype: true, dw: false })
         }
     }
 
@@ -1869,8 +1951,8 @@ mod tests {
         lf.lfQuality = NONANTIALIASED_QUALITY as u8;
         let hard = unsafe { CreateFontIndirectW(&lf) };
         for w in ["Ethernet", "Full speed", "Try DisplayPort"] {
-            let (aliased, ct) = text_cache::with(hard, w, |g| (text_cache::is_aliased(&g.cov), g.cleartype)).unwrap();
-            assert!(ct, "'{w}' should use the ClearType fallback");
+            let (aliased, ct) = text_cache::with(hard, w, |g| (text_cache::is_aliased(&g.cov), g.cleartype || g.dw)).unwrap();
+            assert!(ct, "'{w}' should use DirectWrite or the ClearType fallback");
             assert!(!aliased, "'{w}' is still jagged");
         }
         unsafe { DeleteObject(hard) };
@@ -1890,5 +1972,140 @@ mod tests {
             DeleteDC(dc);
             DeleteObject(f);
         }
+    }
+
+    /// Every face and weight the looks draw with goes through DirectWrite
+    /// (the GDI path is only a fallback): this is what makes labels and
+    /// buttons match the browser previews.
+    #[test]
+    fn every_look_draws_text_with_directwrite() {
+        use crate::look::{faces_for, Look};
+        assert!(crate::fonts::ready());
+        assert!(crate::dwtext::has_bundled(), "bundled fonts did not load into DirectWrite");
+        for look in Look::ALL {
+            let fc = faces_for(look);
+            for (face, weight) in [(fc.mono, 600), (fc.mono, 400), (fc.mono, 300), (fc.ui, 400), (fc.ui, 600), (fc.num, fc.num_weight), (fc.display, fc.title_weight)] {
+                for px in [11, 14, 20] {
+                    let f = create_font(px, weight, face, true);
+                    for w in ["Run as administrator", "1m", "\u{2193} 2.1 MB/s", "\u{5fae}\u{4fe1}"] {
+                        let dw = text_cache::with(f, w, |g| g.dw).unwrap();
+                        assert!(dw, "{look:?}: '{w}' in {face} {weight} at {px}px fell back to GDI");
+                    }
+                    unsafe { DeleteObject(f) };
+                }
+            }
+            let fs = crate::settings_ui::Fonts::for_look(144, look);
+            let v = fs.view();
+            for f in [v.body, v.small, v.tiny, v.semi, v.cap, v.head] {
+                assert!(text_cache::with(f, "Run as administrator", |g| g.dw).unwrap(), "{look:?}: a UI font fell back to GDI");
+            }
+            fs.free();
+        }
+    }
+
+    /// DirectWrite text sits where GDI text sat: same baseline (so rows do
+    /// not move) and all ink inside the measured box.
+    #[test]
+    fn directwrite_text_keeps_gdi_baseline_and_box() {
+        use crate::look::{faces_for, Look};
+        // Bottom ink row and ink columns of `s` from this thread's cache.
+        fn ink(f: HFONT, s: &str) -> (i32, i32, i32, i32) {
+            text_cache::with(f, s, |g| {
+                let (mut l, mut r, mut b) = (i32::MAX, -1, -1);
+                for y in 0..g.h {
+                    for x in 0..g.w {
+                        if g.cov[(y * g.w + x) as usize] > 96 {
+                            l = l.min(x);
+                            r = r.max(x);
+                            b = b.max(y);
+                        }
+                    }
+                }
+                (l, r, b, g.tw)
+            })
+            .unwrap()
+        }
+        for look in Look::ALL {
+            let fc = faces_for(look);
+            for (face, weight) in [(fc.ui, 600), (fc.mono, 600), (fc.ui, 400)] {
+                for px in [11, 14, 19, 28] {
+                    let f = create_font(px, weight, face, true);
+                    let fa = f as usize;
+                    let gdi = std::thread::spawn(move || {
+                        crate::dwtext::OFF.set(true);
+                        ink(fa as HFONT, "xxxx")
+                    })
+                    .join()
+                    .unwrap();
+                    let dw = ink(f, "xxxx");
+                    let ctx = format!("{look:?} {face} {weight} {px}px: GDI {gdi:?}, DirectWrite {dw:?}");
+                    assert!((gdi.2 - dw.2).abs() <= 1, "{ctx}: baseline moved");
+                    for w in ["Run as administrator", "Wy", "1m"] {
+                        let (l, r, _, tw) = ink(f, w);
+                        assert!(l >= text_cache::PAD_L - 2 && r <= text_cache::PAD_L + tw + 2, "{ctx}: '{w}' ink {l}..{r} outside 0..{tw}");
+                    }
+                    unsafe { DeleteObject(f) };
+                }
+            }
+        }
+    }
+
+    /// Not a check: writes the Run as administrator pill and a few labels,
+    /// drawn the old (GDI) and new (DirectWrite) way, as pixels for the
+    /// comparison page. `RESMON_DUMP=out.json RESMON_DPI=144 cargo test dump_text -- --ignored`
+    #[test]
+    #[ignore]
+    fn dump_text() {
+        use crate::look::{tokens_for, Look};
+        let out = std::env::var("RESMON_DUMP").unwrap_or_else(|_| "text-dump.json".into());
+        let dpis: Vec<u32> = std::env::var("RESMON_DPI").unwrap_or_else(|_| "96,144".into()).split(',').filter_map(|v| v.trim().parse().ok()).collect();
+        let mut json = String::from("[");
+        for &dpi in &dpis {
+            for look in Look::ALL {
+                for old in [true, false] {
+                    let px = std::thread::spawn(move || {
+                        crate::dwtext::OFF.set(old);
+                        let s = |v: i32| (v * dpi as i32 + 48) / 96;
+                        let t = tokens_for(look, true);
+                        let fs = crate::settings_ui::Fonts::for_look(dpi, look);
+                        let v = fs.view();
+                        let (w, h) = (s(196), s(96));
+                        let mut cv = Canvas::new();
+                        cv.resize(w, h);
+                        cv.clear(t.panel);
+                        // The pill exactly as devpage::admin_button draws it.
+                        let b = Rect { l: s(12), t: s(10), r: s(12) + s(172), b: s(10) + s(28) };
+                        cv.fill_round(b, b.h() as f32 / 2.0, t.accent_fill);
+                        let ink = t.on(t.accent_fill);
+                        let (sx, cy) = (b.l + s(14), (b.t + b.b) / 2);
+                        let (hw, top, mid, bot) = (s(5), cy - s(6), cy + s(1), cy + s(7));
+                        cv.fill_round(Rect { l: sx - hw, t: top, r: sx + hw, b: mid }, 1.5 * dpi as f32 / 96.0, ink);
+                        for k in 0..(bot - mid) {
+                            let ww = hw - hw * k / (bot - mid).max(1);
+                            cv.fill_rect(Rect { l: sx - ww, t: mid + k, r: sx + ww, b: mid + k + 1 }, ink);
+                        }
+                        let (f, txt) = cv.fit_text(&[v.semi, v.small, v.tiny], "Run as administrator", b.r - s(4) - (b.l + s(26)));
+                        let th = cv.measure(f, &txt).1;
+                        cv.text(f, &txt, b.l + s(26), cy - th / 2, ink);
+                        // Body and small labels on the panel.
+                        cv.text(v.body, "Memory sticks \u{00B7} 4 slots", s(12), s(48), t.fg);
+                        cv.text(v.small, "1m   5m   1h   Ethernet 2.5G", s(12), s(70), t.dim);
+                        let px: Vec<u32> = cv.pixels().to_vec();
+                        fs.free();
+                        (w, h, px)
+                    })
+                    .join()
+                    .unwrap();
+                    let hex: Vec<String> = px.2.iter().map(|p| format!("{:06x}", p & 0xFF_FFFF)).collect();
+                    if json.len() > 1 {
+                        json.push(',');
+                    }
+                    json.push_str(&format!("{{\"dpi\":{dpi},\"look\":\"{look:?}\",\"engine\":\"{}\",\"w\":{},\"h\":{},\"px\":\"{}\"}}", if old { "gdi" } else { "dwrite" }, px.0, px.1, hex.concat()));
+                }
+            }
+        }
+        json.push(']');
+        std::fs::write(&out, json).unwrap();
+        println!("wrote {out}");
     }
 }
