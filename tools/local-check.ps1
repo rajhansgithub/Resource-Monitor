@@ -30,7 +30,10 @@ param(
   [string]$PortableDir
 )
 $ErrorActionPreference = 'Stop'
+# The main checkout (a .git folder, not a worktree's .git file), so this also works from a copy in .local\tools.
 $repo = Split-Path -Parent $PSScriptRoot
+while ($repo -and -not (Test-Path (Join-Path $repo '.git') -PathType Container)) { $repo = Split-Path -Parent $repo }
+if (-not $repo) { throw 'not inside the Resource Monitor repo' }
 Set-Location $repo
 if (-not $PortableDir) { $PortableDir = Join-Path $repo '.local\portable' }
 $exe = Join-Path $repo 'target\release\ResourceMonitor.exe'
