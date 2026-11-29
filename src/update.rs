@@ -13,7 +13,7 @@ use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
-const REPO: &str = "rajhansgithub/Windows_Resource_Monitoring_Tool";
+pub(crate) const REPO: &str = "rajhansgithub/Windows_Resource_Monitoring_Tool";
 const ASSET: &str = "ResourceMonitor.exe";
 const AGENT: &str = concat!("ResourceMonitor-Updater/", env!("CARGO_PKG_VERSION"));
 
@@ -191,7 +191,7 @@ fn asset(json: &str, name: &str) -> Option<(String, Option<String>)> {
     Some((url, digest))
 }
 
-fn sha256_hex(data: &[u8]) -> String {
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
     let mut out = [0u8; 32];
     let st = unsafe {
         BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null(), 0, data.as_ptr(), data.len() as u32, out.as_mut_ptr(), 32)
@@ -204,7 +204,7 @@ fn sha256_hex(data: &[u8]) -> String {
 
 /// HTTPS GET via WinHTTP (follows redirects, uses the system proxy).
 /// `progress(received, total)`; total is 0 when unknown.
-fn get(url: &str, accept: &str, progress: &dyn Fn(u64, u64)) -> Result<Vec<u8>, String> {
+pub(crate) fn get(url: &str, accept: &str, progress: &dyn Fn(u64, u64)) -> Result<Vec<u8>, String> {
     let net = |what: &str| format!("{}: no connection to GitHub (error {})", what, unsafe {
         windows_sys::Win32::Foundation::GetLastError()
     });

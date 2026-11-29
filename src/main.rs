@@ -57,6 +57,15 @@ fn main() {
             std::process::exit(driver::run_install(&driver::decode_ids(ids)));
         }
 
+        // Elevated helper of the Bluetooth page: Hands-Free on + headset mic off (or back on), then exit.
+        if let Some(i) = args.iter().position(|a| a.eq_ignore_ascii_case("--bt-fix")) {
+            let code = match sensors::deep::btaudio::parse_fix_args(&args[i + 1..]) {
+                Some((addr, cid, mic_on)) => sensors::deep::btaudio::fix(addr, cid, mic_on).code(),
+                None => 1,
+            };
+            std::process::exit(code as i32);
+        }
+
         // Write the Bluetooth debug report and exit (also run by CI).
         if args.iter().any(|a| a.eq_ignore_ascii_case("--bt-debug")) {
             std::process::exit(if sensors::deep::bluetooth::write_debug_report().is_some() { 0 } else { 1 });

@@ -23,8 +23,11 @@ pub struct Drag {
 
 pub struct Overlay {
     pub hwnd: HWND,
-    /// Taskbar that owns this widget (dock mode), or null (floating).
+    /// Taskbar this widget is a child window of, or null (floating, or
+    /// docked as a top-level strip because Windows refused the embedding).
     pub owner: HWND,
+    /// Created for dock mode (embedded in the taskbar or not).
+    pub docked: bool,
     pub tb: Taskbar,
     canvas: Canvas,
     /// [0] one-line layout (large), [1] stacked rows (fits two lines).
@@ -165,6 +168,43 @@ pub fn register(hinst: HINSTANCE, wndproc: WNDPROC) {
     }
 }
 
+/// Make `hwnd` a child of the taskbar `parent`. Verified afterwards: on
+/// failure the window is turned back into a plain topmost popup, never left
+/// as a parentless WS_CHILD (which would be positioned with taskbar-relative
+/// coordinates and land at the top-left of the screen).
+fn attach(hwnd: HWND, parent: HWND) -> bool {
+    use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
+    unsafe {
+        SetWindowLongW(hwnd, GWL_STYLE, (WS_CHILD | WS_CLIPSIBLINGS) as i32);
+        SetLastError(0);
+        SetParent(hwnd, parent);
+        let err = GetLastError();
+        if GetAncestor(hwnd, GA_PARENT) == parent {
+            return true;
+        }
+        SetWindowLongW(hwnd, GWL_STYLE, WS_POPUP as i32);
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+        let why = if crate::sensors::deep::reader::elevated() {
+            "running as administrator, Explorer is not"
+        } else {
+            "Windows refused"
+        };
+        crate::util::diag(&format!(
+            "could not embed the widget in the taskbar ({}, error {}); using an always-on-top strip over it",
+            why, err
+        ));
+        false
+    }
+}
+
 impl Overlay {
     /// Meter ring diameter for a line height.
     fn meter_d(line_h: i32) -> i32 {
@@ -181,21 +221,20 @@ impl Overlay {
         }
     }
 
-    /// `owned`: dock mode. The taskbar becomes the widget's owner window, so
-    /// Windows keeps the widget directly above the taskbar in the same z-order
-    /// step — clicking the taskbar can't cover it, so no flicker and no
-    /// topmost re-asserting. Floating widgets are plain topmost windows.
     /// `owned` (dock mode): the widget becomes a *child window of the
-    /// taskbar* — part of the taskbar, like a deskband. It moves with
-    /// auto-hide, goes behind full-screen apps with the taskbar, can never be
-    /// covered by clicking the taskbar, and focus changes elsewhere (e.g. on
-    /// another monitor) can't hide it. Floating widgets are topmost popups.
+    /// taskbar*, part of the taskbar like a deskband. It moves with auto-hide,
+    /// goes behind full-screen apps with the taskbar, can never be covered by
+    /// clicking the taskbar, and focus changes elsewhere can't hide it.
+    ///
+    /// Windows refuses that when this process runs at a different integrity
+    /// level than Explorer (e.g. after "Run as administrator"). Then the
+    /// widget stays a top-level, always-on-top strip placed over the taskbar
+    /// in screen coordinates, the way floating widgets work.
     pub fn new(tb: Taskbar, click_through: bool, owned: bool) -> Option<Overlay> {
         let cls = wide(CLASS);
         let title = wide("Resource Monitor");
-        let owner = if owned { tb.hwnd } else { std::ptr::null_mut() };
         let mut ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        if owner.is_null() {
+        if !owned {
             ex |= WS_EX_TOPMOST;
         }
         if click_through {
@@ -217,21 +256,17 @@ impl Overlay {
                 std::ptr::null(),
             )
         };
-        if !hwnd.is_null() && !owner.is_null() {
-            unsafe {
-                // Become a child of the taskbar (layered child windows: Win8+).
-                SetWindowLongW(hwnd, GWL_STYLE, (WS_CHILD | WS_CLIPSIBLINGS) as i32);
-                if SetParent(hwnd, owner).is_null() {
-                    crate::util::diag("could not attach the widget to the taskbar");
-                }
-            }
+        if hwnd.is_null() {
+            return None;
         }
+        let owner = if owned && attach(hwnd, tb.hwnd) { tb.hwnd } else { std::ptr::null_mut() };
         let mut canvas = Canvas::new();
         // Text can be measured before the first real layout.
         canvas.resize(1, 1);
-        (!hwnd.is_null()).then(|| Overlay {
+        Some(Overlay {
             hwnd,
             owner,
+            docked: owned,
             tb,
             canvas,
             faces: [Face::default(), Face::default()],

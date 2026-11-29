@@ -1,6 +1,6 @@
 [package]
 name = "resmon"
-version = "2.23.4"
+version = "2.24.1"
 edition = "2021"
 authors = ["Emulsion Labs"]
 description = "Ultra-light taskbar resource monitor for Windows 10/11"
@@ -10,6 +10,12 @@ build = "build.rs"
 [[bin]]
 name = "ResourceMonitor"
 path = "src/main.rs"
+
+# Optional Bluetooth helper module (AirPods / Beats per-bud levels over BLE advertisements).
+# Its own process so WinRT never loads into the taskbar app; see src/modbt/main.rs.
+[[bin]]
+name = "mod_bluetooth"
+path = "src/modbt/main.rs"
 
 [dependencies.windows-sys]
 version = "0.59"
@@ -51,12 +57,16 @@ features = [
   "Win32_Devices_Properties",
   "Win32_Devices_DeviceQuery",
   "Win32_Devices_Bluetooth",
+  # Logitech battery over HID++ (src/sensors/deep/logi.rs).
+  "Win32_Devices_HumanInterfaceDevice",
   "Win32_NetworkManagement_WiFi",
   "Win32_System_Diagnostics_Etw",
   "Win32_System_Pipes",
   # Copy the outage log.
   "Win32_System_DataExchange",
   "Win32_System_Memory",
+  # Helper modules die with the app (src/sensors/deep/btmod.rs).
+  "Win32_System_JobObjects",
 ]
 
 # COM bindings for UI Automation (locating taskbar app buttons). Shares
@@ -71,6 +81,10 @@ features = [
   "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
   # Full speed page: install missing drivers through Windows Update (src/driver.rs)
   "Win32_System_UpdateAgent", "Win32_System_Ole", "Win32_System_Variant",
+  # Bluetooth earbuds: battery on, mic off (src/sensors/deep/btaudio.rs)
+  "Win32_Media_Audio", "Win32_UI_Shell_PropertiesSystem",
+  # mod_bluetooth.exe only (src/modbt): BLE advertisement watcher
+  "Foundation", "Foundation_Collections", "Devices_Bluetooth_Advertisement", "Storage_Streams",
 ]
 
 [build-dependencies]

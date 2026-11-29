@@ -3825,6 +3825,16 @@ fn activate(hwnd: HWND, id: i32) {
                     }
                 });
             }
+            Some(MonHit::BtModule) => {
+                u.mon.bt_module_click();
+                u.layout();
+                invalidate(hwnd);
+            }
+            Some(MonHit::BtFix) => {
+                u.mon.bt_fix_click();
+                u.layout();
+                invalidate(hwnd);
+            }
             Some(MonHit::SpScan) => {
                 u.mon.speed_scan();
                 u.layout();
