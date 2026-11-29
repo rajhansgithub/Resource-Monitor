@@ -117,8 +117,24 @@ impl Engine {
             Some((fam, w)) => (fam, w, self.bundled.as_ref()?),
             None => (face.as_str(), lf.lfWeight, self.system.as_ref()?),
         };
+        // Files without a typographic family name group by their base name
+        // and tell widths apart by stretch: "Barlow Semi Condensed" is listed
+        // as "Barlow", semi-condensed.
+        let mut stretch = DWRITE_FONT_STRETCH_NORMAL;
+        let mut family = family;
         if !Self::has(coll, family) {
-            return None;
+            const WIDTHS: [(&str, DWRITE_FONT_STRETCH); 4] = [
+                (" Semi Condensed", DWRITE_FONT_STRETCH_SEMI_CONDENSED),
+                (" Extra Condensed", DWRITE_FONT_STRETCH_EXTRA_CONDENSED),
+                (" Condensed", DWRITE_FONT_STRETCH_CONDENSED),
+                (" Semi Expanded", DWRITE_FONT_STRETCH_SEMI_EXPANDED),
+            ];
+            let (base, st) = WIDTHS.iter().find_map(|&(w, st)| family.strip_suffix(w).map(|b| (b, st)))?;
+            if !Self::has(coll, base) {
+                return None;
+            }
+            family = base;
+            stretch = st;
         }
         let fam = wstr(family);
         let loc = wstr("en-us");
@@ -126,7 +142,7 @@ impl Engine {
         unsafe {
             let f = self
                 .dw
-                .CreateTextFormat(PCWSTR(fam.as_ptr()), coll, DWRITE_FONT_WEIGHT(weight.clamp(1, 999)), style, DWRITE_FONT_STRETCH_NORMAL, size, PCWSTR(loc.as_ptr()))
+                .CreateTextFormat(PCWSTR(fam.as_ptr()), coll, DWRITE_FONT_WEIGHT(weight.clamp(1, 999)), style, stretch, size, PCWSTR(loc.as_ptr()))
                 .ok()?;
             f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).ok()?;
             Some(f)
