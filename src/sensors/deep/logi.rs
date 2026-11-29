@@ -45,6 +45,8 @@ pub struct LogiDev {
     pub container: Option<u128>,
     /// Reached through a USB receiver, not Bluetooth.
     pub receiver: bool,
+    /// The battery reply as sent, for the debug report ("1004: 50 08 00 00 ...").
+    pub raw: String,
 }
 
 const VID_LOGITECH: &str = "046d";
@@ -151,7 +153,7 @@ impl Logi {
             self.known.insert(key.to_string(), k);
         }
         let k = self.known.get(key)?.clone();
-        let (battery, charging) = match k.battery {
+        let (battery, charging, raw) = match k.battery {
             // A second try: a device waking up can miss the first.
         Some((f, i)) => match read_battery(ch, idx, f, i).or_else(|| read_battery(ch, idx, f, i)) {
                 Some(b) => b,
@@ -172,6 +174,7 @@ impl Logi {
             charging,
             container: ch.container,
             receiver: ch.receiver,
+            raw,
         })
     }
 }
@@ -222,21 +225,16 @@ fn device_name(ch: &Channel, idx: u8, ni: u8) -> Option<String> {
 }
 
 /// (percent, charging) from whichever battery feature the device has.
-fn read_battery(ch: &Channel, idx: u8, f: u16, i: u8) -> Option<(Option<u8>, Option<bool>)> {
-    match f {
-        F_UNIFIED_BATTERY => {
-            let r = ch.call(idx, i, 1, &[])?;
-            Some(unified_status(&r))
-        }
-        F_BATTERY_STATUS => {
-            let r = ch.call(idx, i, 0, &[])?;
-            Some(battery_status(&r))
-        }
-        _ => {
-            let r = ch.call(idx, i, 0, &[])?;
-            Some(battery_voltage(&r))
-        }
-    }
+fn read_battery(ch: &Channel, idx: u8, f: u16, i: u8) -> Option<(Option<u8>, Option<bool>, String)> {
+    let func = if f == F_UNIFIED_BATTERY { 1 } else { 0 };
+    let r = ch.call(idx, i, func, &[])?;
+    let (pct, charging) = match f {
+        F_UNIFIED_BATTERY => unified_status(&r),
+        F_BATTERY_STATUS => battery_status(&r),
+        _ => battery_voltage(&r),
+    };
+    let raw = format!("{f:04x}: {}", r[..8].iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "));
+    Some((pct, charging, raw))
 }
 
 /// 0x1004 get_status: [state of charge %, level flags, charging status, external power].
@@ -253,11 +251,13 @@ fn unified_status(r: &[u8]) -> (Option<u8>, Option<bool>) {
             _ => None,
         }
     };
-    // 0 discharging, 1 charging, 2 slow charging, 3 full (on the cable), 4 error.
+    // 0 discharging, 1 charging, 2 slow charging, 3 full (on the cable), 4 error. External
+    // power (byte 3: 1 wired, 2 wireless) also counts as charging unless full: some
+    // devices keep "discharging" in byte 2 for a moment after the cable goes in.
     let charging = match r[2] {
-        0 => Some(false),
         1 | 2 => Some(true),
         3 => Some(false),
+        0 => Some(r[3] != 0),
         _ => None,
     };
     (pct, charging)
@@ -597,6 +597,8 @@ mod tests {
     fn unified() {
         assert_eq!(unified_status(&[55, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), (Some(55), Some(false)));
         assert_eq!(unified_status(&[0, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), (Some(20), Some(true)));
+        // Cable in, byte 2 still "discharging": external power counts.
+        assert_eq!(unified_status(&[80, 8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), (Some(80), Some(true)));
     }
 
     #[test]

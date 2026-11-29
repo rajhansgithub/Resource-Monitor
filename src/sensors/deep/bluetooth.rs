@@ -1254,7 +1254,7 @@ pub fn debug_report() -> String {
     let _ = writeln!(o, "\n== 7. Logitech HID collections (HID++ battery) ==");
     super::logi::report(&mut o);
     for d in super::logi::Logi::default().read() {
-        let _ = writeln!(o, "HID++ answer: {} | {:?} | battery {:?} | charging {:?} | receiver {} | container {}", d.name, d.kind, d.battery, d.charging, d.receiver, d.container.map(guid_string).unwrap_or_default());
+        let _ = writeln!(o, "HID++ answer: {} | {:?} | battery {:?} | charging {:?} | receiver {} | container {} | {}", d.name, d.kind, d.battery, d.charging, d.receiver, d.container.map(guid_string).unwrap_or_default(), d.raw);
     }
     let _ = writeln!(o, "\n== 8. Sony channel (left / right / case) ==");
     let sonys: Vec<&BtDevice> = shown.iter().filter(|d| d.sony.is_some()).collect();
@@ -1710,7 +1710,7 @@ fn spawn() -> Shared {
                 load_cache()
                     .into_iter()
                     .filter(|d| d.receiver && d.battery.is_some())
-                    .map(|d| super::logi::LogiDev { key: String::new(), name: d.name, kind: d.kind, battery: d.battery, charging: d.charging, container: None, receiver: true })
+                    .map(|d| super::logi::LogiDev { key: String::new(), name: d.name, kind: d.kind, battery: d.battery, charging: d.charging, container: None, receiver: true, raw: String::new() })
                     .collect(),
             );
         }
