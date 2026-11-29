@@ -1258,7 +1258,15 @@ impl Monitor {
                 v.push((label, slot as u8, i as u8, p[slot] as usize == i));
             }
         }
-        let det_name = |t: &[(&str, &str)], i: u8| if i == 0 { "detecting".to_string() } else { t[(i as usize).min(t.len() - 1)].1.to_string() };
+        // "Soldered (LPDDR on the board)" -> "Soldered": no nested brackets in "Auto (...)".
+        let det_name = |t: &[(&str, &str)], i: u8| {
+            if i == 0 {
+                "detecting".to_string()
+            } else {
+                let n = t[(i as usize).min(t.len() - 1)].1;
+                n.split(" (").next().unwrap_or(n).to_string()
+            }
+        };
         match k {
             0 => list(&mut v, p, 0, &liticon::MEM_CHOICES, Some(&det_name(&liticon::MEM_CHOICES, seen[0]))),
             1 => list(&mut v, p, 1, &liticon::GPU_CHOICES, Some(&det_name(&liticon::GPU_CHOICES, seen[1]))),
@@ -1982,6 +1990,10 @@ impl Draw<'_> {
     /// shifts as the values change.
     #[allow(clippy::too_many_arguments)]
     fn icon_tall(&self, cv: &mut Canvas, r: Rect, g: Glyph, lv: &Live, tk: &crate::look::Tokens, a: &str, b: &str) {
+        // A wide tile (Network alone on a row): lay out in a centred column the
+        // width of a normal tile, so plug and numbers stay together like A and B.
+        let cw = self.s(220);
+        let r = if r.w() > cw { Rect { l: r.l + (r.w() - cw) / 2, r: r.l + (r.w() - cw) / 2 + cw, ..r } } else { r };
         // Placed from a typical width ("88.8 KB/s"; wider values use the margin).
         let tw = cv.measure(self.f.semi, "\u{2193} 88.8 KB/s").0;
         let gap = self.s(8);

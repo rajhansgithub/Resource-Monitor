@@ -63,7 +63,7 @@ impl Glyph {
     /// an idle page draws once per sample.
     pub fn moves(self, v: &Live) -> bool {
         match self {
-            Glyph::GpuCard => v.v > 2.0,
+            Glyph::GpuCard => v.v > GPU_IDLE,
             Glyph::Temp => v.v >= 70.0,
             Glyph::Nvme | Glyph::Ssd | Glyph::Hdd | Glyph::Usb => v.v > DISK_IDLE,
             Glyph::EthLanes | Glyph::EthPins | Glyph::EthCable | Glyph::WifiPackets | Glyph::WifiRipple => net_busy(v),
@@ -73,12 +73,16 @@ impl Glyph {
     }
 }
 
+// Idle thresholds: a desktop at rest still shows ~10% GPU (compositor, apps)
+// and a few KB/s of background traffic; that must not keep the page animating.
+/// GPU load (%) at or under which the card's fans stand still.
+const GPU_IDLE: f32 = 20.0;
 /// Disk activity (%) at or under which a drive glyph stands still.
-const DISK_IDLE: f32 = 0.5;
+const DISK_IDLE: f32 = 2.0;
 
-/// Traffic over ~2 KB/s either way (0.05 on the log scale) moves the network glyphs.
+/// Traffic over ~32 KB/s either way (0.25 on the log scale) moves the network glyphs.
 fn net_busy(v: &Live) -> bool {
-    v.down > 0.05 || v.up > 0.05
+    v.down > 0.25 || v.up > 0.25
 }
 
 /// Memory icon choice: 0 auto, then the form factors.
@@ -1180,6 +1184,10 @@ mod tests {
         assert!(!Glyph::Battery.moves(&Live { v: 50.0, ..Live::default() }));
         assert!(Glyph::EthLanes.moves(&Live { down: 0.3, ..Live::default() }));
         assert!(Glyph::GpuCard.moves(&Live { v: 40.0, ..Live::default() }));
+        // A desktop at rest: ~12% GPU, a few KB/s of background traffic.
+        assert!(!Glyph::GpuCard.moves(&Live { v: 12.0, ..Live::default() }));
+        let kbs = |b: f64| crate::popup::log_frac(b * 1024.0);
+        assert!(!Glyph::EthLanes.moves(&Live { down: kbs(6.0), up: kbs(16.0), ..Live::default() }));
     }
 
     #[test]
