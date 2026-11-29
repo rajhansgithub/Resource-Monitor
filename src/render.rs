@@ -1220,6 +1220,34 @@ pub fn ellipsize(font: HFONT, s: &str, max_w: i32) -> Cow<'_, str> {
     Cow::Owned(format!("{}\u{2026}", s[..cut].trim_end()))
 }
 
+/// `s` word-wrapped into at most `max_lines` lines no wider than `max_w` in
+/// `font` (greedy, breaking at spaces). Whatever does not fit in the last line
+/// is ellipsized into it, as is a single word wider than a line.
+pub fn wrap_lines(font: HFONT, s: &str, max_w: i32, max_lines: usize) -> Vec<String> {
+    let max_lines = max_lines.max(1);
+    let mut lines: Vec<String> = Vec::new();
+    let mut rest = s.trim();
+    while !rest.is_empty() {
+        if lines.len() + 1 == max_lines || text_cache::measure(font, rest).0 <= max_w {
+            lines.push(ellipsize(font, rest, max_w).into_owned());
+            break;
+        }
+        // The longest run of whole words that fits; at least one word.
+        let mut cut = None;
+        for (i, _) in rest.match_indices(' ') {
+            if text_cache::measure(font, rest[..i].trim_end()).0 <= max_w {
+                cut = Some(i);
+            } else {
+                break;
+            }
+        }
+        let end = cut.unwrap_or_else(|| rest.find(' ').unwrap_or(rest.len()));
+        lines.push(ellipsize(font, rest[..end].trim_end(), max_w).into_owned());
+        rest = rest[end..].trim_start();
+    }
+    lines
+}
+
 /// `s` in the first of `fonts` (largest first) that fits it in `max_w`;
 /// when none does, `s` ellipsized in the last one. See `Canvas::fit_text`.
 pub fn fit_text<'a>(fonts: &[HFONT], s: &'a str, max_w: i32) -> (HFONT, Cow<'a, str>) {

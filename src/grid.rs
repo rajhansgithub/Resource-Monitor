@@ -14,8 +14,11 @@
 //!   then left to right (`place_down`), so the order reads like newspaper columns;
 //! * Insights pages: 60 / 40 split from 1300 (headline, visual and chart on
 //!   the left, the items list on the right);
-//! * a card alone in its row (the last odd card) spans the whole row; columns
-//!   never get narrower than they were at the first breakpoint of their page.
+//! * on Overview a summary card alone in its row (the last odd card) spans
+//!   the whole row; a setting card alone in (or short of) its last row keeps
+//!   the cell width of its siblings, left-aligned (`place_cells`);
+//! * columns never get narrower than they were at the first breakpoint of
+//!   their page.
 //!
 //! Layout runs on resize, navigation and data change only, never per frame.
 
@@ -151,7 +154,17 @@ pub type Cell = (i32, i32, i32, i32);
 /// the tallest. Returns the cells in item order (which is the reading order,
 /// so the order controls are added in is the keyboard focus order) and the
 /// bottom of the last row (no trailing gap).
+/// A last row with fewer items than columns spans the row (the Overview
+/// summaries; see `place_cells` for the Settings grid, where it does not).
 pub fn place(l: i32, r: i32, n: usize, gap: i32, y: i32, heights: &[i32]) -> (Vec<Cell>, i32) {
+    place_cells(l, r, n, gap, y, heights, true)
+}
+
+/// `place`, with `stretch` choosing what a short last row does: true spreads
+/// its items over the whole row; false keeps them the width of a full row's
+/// cells, left-aligned under the columns above (setting cards: a lone "Font"
+/// card is one cell wide like its siblings, not a band across the page).
+pub fn place_cells(l: i32, r: i32, n: usize, gap: i32, y: i32, heights: &[i32], stretch: bool) -> (Vec<Cell>, i32) {
     let n = n.max(1);
     let cols = columns(l, r, n, gap);
     let mut cells = Vec::with_capacity(heights.len());
@@ -159,7 +172,7 @@ pub fn place(l: i32, r: i32, n: usize, gap: i32, y: i32, heights: &[i32]) -> (Ve
     let mut bottom = y;
     for row in heights.chunks(n) {
         let h = row.iter().copied().max().unwrap_or(0);
-        let spans = if row.len() < n { columns(l, r, row.len(), gap) } else { cols.clone() };
+        let spans = if row.len() < n && stretch { columns(l, r, row.len(), gap) } else { cols[..row.len()].to_vec() };
         for sp in spans {
             cells.push((sp.0, top, sp.1, top + h));
         }
@@ -265,7 +278,11 @@ mod tests {
                 for (class, items) in [(Class::Overview, 5usize), (Class::Settings, 7), (Class::Settings, 12), (Class::Insights, 1), (Class::List, 9)] {
                     let n = card_cols(class, r - l, dpi);
                     let g = gap(n, dpi);
-                    let (cells, _) = if class == Class::List { place_down(l, r, n, g, 0, items, 64) } else { place(l, r, n, g, 0, &vec![64; items]) };
+                    let (cells, _) = match class {
+                        Class::List => place_down(l, r, n, g, 0, items, 64),
+                        Class::Settings => place_cells(l, r, n, g, 0, &vec![64; items], false),
+                        _ => place(l, r, n, g, 0, &vec![64; items]),
+                    };
                     let ctx = format!("{class:?} {items} cards, {d} DIP at {dpi} dpi");
                     let right = cells.iter().map(|c| c.2).max().unwrap();
                     let left = cells.iter().map(|c| c.0).min().unwrap();
@@ -277,13 +294,22 @@ mod tests {
                             assert!(a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1, "{ctx}: {a:?} overlaps {b:?}");
                         }
                     }
-                    // every row is filled edge to edge (a lone card spans it)
+                    // every row is filled edge to edge (a lone summary card spans it);
+                    // a short last row of setting cards keeps the cell width of the rows above
                     let mut tops: Vec<i32> = cells.iter().map(|c| c.1).collect();
                     tops.sort_unstable();
                     tops.dedup();
+                    let last = tops.last().copied();
                     if class != Class::List {
                         for t in tops {
-                            assert_eq!(cells.iter().filter(|c| c.1 == t).map(|c| c.2).max(), Some(r), "{ctx}: row at {t}");
+                            let row: Vec<&Cell> = cells.iter().filter(|c| c.1 == t).collect();
+                            if class == Class::Settings && Some(t) == last && row.len() < n {
+                                for (c, full) in row.iter().zip(&cells[..n]) {
+                                    assert_eq!((c.0, c.2), (full.0, full.2), "{ctx}: last row cell under its column");
+                                }
+                            } else {
+                                assert_eq!(row.iter().map(|c| c.2).max(), Some(r), "{ctx}: row at {t}");
+                            }
                         }
                     }
                 }
@@ -407,6 +433,32 @@ mod tests {
         assert!(c.iter().all(|x| (x.2 - x.0 - 328).abs() <= 1));
         // the shorter last row keeps the row height and the gap
         assert_eq!(c[3].1 - c[0].3, 8);
+    }
+
+    /// Settings: a lone (or short) last row keeps the cell width of its
+    /// siblings, left-aligned under the columns above, at every width and scale.
+    #[test]
+    fn lone_last_setting_card_keeps_the_cell_width() {
+        let w = |c: &Cell| c.2 - c.0;
+        let (c, _) = place_cells(0, 1000, 2, 8, 0, &[64; 3], false);
+        assert_eq!(c[2], (0, 72, 496, 136));
+        assert_eq!(w(&c[2]), w(&c[0]));
+        let (c, _) = place_cells(0, 1000, 3, 8, 0, &[92; 5], false);
+        assert_eq!((c[3].0, c[3].2, c[4].0, c[4].2), (c[0].0, c[0].2, c[1].0, c[1].2));
+        for dpi in [96u32, 120, 144, 192] {
+            for d in (624..=3600).step_by(2) {
+                let (l, r) = (sc(24, dpi), sc(24 + d, dpi));
+                let n = card_cols(Class::Settings, r - l, dpi);
+                let g = gap(n, dpi);
+                for items in 1..=13usize {
+                    let (cells, _) = place_cells(l, r, n, g, 0, &vec![64; items], false);
+                    let cols = columns(l, r, n, g);
+                    for (i, c) in cells.iter().enumerate() {
+                        assert_eq!((c.0, c.2), cols[i % n], "{d} DIP at {dpi} dpi, {items} cards: card {i}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
