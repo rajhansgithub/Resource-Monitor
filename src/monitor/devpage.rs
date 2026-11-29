@@ -63,6 +63,8 @@ pub(super) enum Card {
     Health,
     DriveFacts,
     Volumes,
+    /// One volume's space and live activity (a volume page).
+    VolFacts,
     /// What fills the drive: biggest folders, on demand.
     Space,
     Signal,
@@ -198,6 +200,7 @@ fn dev_label(m: &Monitor, d: Dev) -> String {
                 format!("Disk {n} \u{00B7} {}", letters)
             }
         }
+        Dev::Vol(c) => format!("Drive {}:", c as char),
         Dev::Display(i) => format!("Display {}", i + 1),
         Dev::Net => "Network".into(),
         Dev::Battery => "Battery".into(),
@@ -257,6 +260,7 @@ pub(super) fn kit_speed(part: &str) -> Option<u32> {
 impl Monitor {
     /// Open a device page (from a tile or a tab).
     pub fn open_dev(&mut self, d: Dev) {
+        let d = self.page_of(d);
         if self.view != Some(d) {
             self.view = Some(d);
             let keep = std::mem::take(&mut self.dp.tops);
@@ -276,6 +280,50 @@ impl Monitor {
 
     fn st(&self) -> &DeepStatic {
         &self.det.deep.st
+    }
+
+    /// Drive letters on PhysicalDrive `n` (b'C'), in order.
+    fn disk_letters(&self, n: u32) -> Vec<u8> {
+        let mut v: Vec<u8> = match self.det.disks.iter().find(|x| x.num == Some(n)) {
+            Some(x) => x.letters.split_whitespace().filter(|t| crate::sensors::detail::is_letter(t)).map(|t| t.as_bytes()[0].to_ascii_uppercase()).collect(),
+            None => self.det.hw.vols.iter().filter(|v| v.disk == Some(n) && crate::sensors::detail::is_letter(&v.letter)).map(|v| v.letter.as_bytes()[0].to_ascii_uppercase()).collect(),
+        };
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// The physical drive volume `c` lives on.
+    fn vol_disk(&self, c: u8) -> Option<u32> {
+        let t = format!("{}:", c as char);
+        self.det
+            .disks
+            .iter()
+            .find(|x| x.letters.split_whitespace().any(|w| w.eq_ignore_ascii_case(&t)))
+            .and_then(|x| x.num)
+            .or_else(|| self.det.hw.vols.iter().find(|v| v.letter.eq_ignore_ascii_case(&t)).and_then(|v| v.disk))
+    }
+
+    /// The physical drive of the open disk or volume page.
+    fn view_disk(&self) -> Option<u32> {
+        match self.view {
+            Some(Dev::Disk(n)) => Some(n),
+            Some(Dev::Vol(c)) => self.vol_disk(c),
+            _ => None,
+        }
+    }
+
+    /// A lettered disk has a page per volume: its first volume stands in for it.
+    fn page_of(&self, d: Dev) -> Dev {
+        match d {
+            Dev::Disk(n) => self.disk_letters(n).first().map_or(d, |c| Dev::Vol(*c)),
+            _ => d,
+        }
+    }
+
+    /// Live counters of volume `c`.
+    fn vol_stat(&self, c: u8) -> Option<&crate::sensors::detail::DiskStat> {
+        self.det.vols.iter().find(|x| x.name.as_bytes().first() == Some(&c))
     }
 
     fn live(&self) -> &DeepLive {
@@ -360,6 +408,13 @@ impl Monitor {
         self.dp.tops.push_back(t);
 
         self.scan_poll();
+        // A disk page opened before its letters were known (or from RESMON_DEV) moves to its first volume.
+        if let Some(d @ Dev::Disk(_)) = self.view {
+            let p = self.page_of(d);
+            if p != d {
+                self.open_dev(p);
+            }
+        }
         let Some(dev) = self.view else { return };
         let lv = self.det.deep.clone();
         match dev {
@@ -386,7 +441,7 @@ impl Monitor {
                 let hz = if lv.measured_hz > 0.0 { lv.measured_hz } else { f32::NAN };
                 self.dp.push("hz", hz);
             }
-            Dev::Net | Dev::Bluetooth => {}
+            Dev::Net | Dev::Vol(_) | Dev::Bluetooth => {}
             Dev::Battery => {
                 let b = lv.batteries.first();
                 let w = b.and_then(|b| b.rate_mw).map_or(f32::NAN, |r| r as f32 / 1000.0);
@@ -403,9 +458,14 @@ impl Monitor {
         if self.has_gpu() {
             v.push(Dev::Gpu);
         }
+        // One page per drive letter; a disk without letters keeps a page of its own.
         for x in &self.det.disks {
             if let Some(n) = x.num {
-                v.push(Dev::Disk(n));
+                let ls = self.disk_letters(n);
+                if ls.is_empty() {
+                    v.push(Dev::Disk(n));
+                }
+                v.extend(ls.into_iter().map(Dev::Vol));
             }
         }
         let screens = self.st().screens.len().max(self.det.hw.displays.len());
@@ -433,8 +493,13 @@ impl Monitor {
                 }
                 v
             }
-            Dev::Disk(n) => {
-                let mut v = vec![Card::Health, Card::DriveFacts, Card::Apps(2), Card::Volumes, Card::Space];
+            Dev::Disk(_) | Dev::Vol(_) => {
+                let mut v = if matches!(d, Dev::Vol(_)) {
+                    vec![Card::VolFacts, Card::Apps(2), Card::Space, Card::Health, Card::DriveFacts]
+                } else {
+                    vec![Card::Health, Card::DriveFacts, Card::Apps(2), Card::Volumes, Card::Space]
+                };
+                let n = self.view_disk().unwrap_or(u32::MAX);
                 let nvme = self.st().disk(n).is_some_and(|x| x.extra.nvme);
                 if !nvme && !self.st().admin && self.st().disk(n).is_none_or(|x| x.health.is_none()) {
                     v.push(Card::Admin);
@@ -477,6 +542,7 @@ impl Monitor {
             Card::Health => s(120) + s(8),
             Card::DriveFacts => kv_rows(self.drive_facts().len(), w),
             Card::Volumes => self.dev_vols().len().max(1) as i32 * s(28),
+            Card::VolFacts => s(36) + kv_rows(self.vol_facts().len(), w),
             Card::Space => s(34) + SPACE_ROWS as i32 * s(30),
             Card::Signal => s(72),
             Card::Link => kv_rows(self.link_facts().len(), w),
@@ -794,6 +860,7 @@ impl Monitor {
     fn dev_vols(&self) -> Vec<&crate::sensors::hw::Vol> {
         match self.view {
             Some(Dev::Disk(n)) => self.det.hw.vols.iter().filter(|v| v.disk == Some(n)).collect(),
+            Some(Dev::Vol(c)) => self.det.hw.vols.iter().filter(|v| v.letter.as_bytes().first().map(u8::to_ascii_uppercase) == Some(c)).collect(),
             _ => Vec::new(),
         }
     }
@@ -945,8 +1012,40 @@ impl Monitor {
         crate::sensors::deep::gpu::wrong_gpu(&self.live().gpu_3d, &self.st().gpus)
     }
 
+    /// Other drive letters on the open volume's physical drive ("D: E:").
+    fn sibling_letters(&self) -> String {
+        let (Some(Dev::Vol(c)), Some(n)) = (self.view, self.view_disk()) else { return String::new() };
+        self.disk_letters(n).into_iter().filter(|x| *x != c).map(|x| format!("{}:", x as char)).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The open volume's space and live counters.
+    fn vol_facts(&self) -> Vec<(&'static str, String)> {
+        let Some(Dev::Vol(c)) = self.view else { return Vec::new() };
+        let mut v: Vec<(&'static str, String)> = Vec::new();
+        if let Some(x) = self.dev_vols().first() {
+            let used = x.total.saturating_sub(x.free);
+            v.push(("USED", format!("{} \u{00B7} {:.0}%", fmt::bytes(used), used as f64 / x.total.max(1) as f64 * 100.0)));
+            v.push(("FREE", fmt::bytes(x.free)));
+            if !x.label.is_empty() {
+                v.push(("NAME", x.label.clone()));
+            }
+            if !x.fs.is_empty() {
+                v.push(("FORMAT", x.fs.clone()));
+            }
+        }
+        if let Some(x) = self.vol_stat(c) {
+            v.push(("ACTIVE", format!("{:.0}%", x.active)));
+            v.push(("RESPONSE", format!("{:.1} ms", x.latency_ms)));
+        }
+        let sib = self.sibling_letters();
+        if !sib.is_empty() {
+            v.push(("SAME DRIVE AS", sib));
+        }
+        v
+    }
+
     fn drive_facts(&self) -> Vec<(&'static str, String)> {
-        let Some(Dev::Disk(n)) = self.view else { return Vec::new() };
+        let Some(n) = self.view_disk() else { return Vec::new() };
         let mut v: Vec<(&'static str, String)> = Vec::new();
         if let Some(d) = self.det.hw.drive(n) {
             if !d.model.is_empty() {
@@ -1251,6 +1350,7 @@ impl Monitor {
                 }
                 (Tone::Info, format!("Active {:.0}% of the time.", act), if self.st().admin { "This drive does not share health data.".to_string() } else { "Health needs admin rights on this drive. Unlock it below.".to_string() })
             }
+            Some(Dev::Vol(c)) => self.vol_verdict(c),
             Some(Dev::Display(_)) => match self.screen() {
                 Some(sc) => {
                     let bits = sc.bits.map_or(String::new(), |b| format!("{b}-bit "));
@@ -1313,6 +1413,48 @@ impl Monitor {
         }
     }
 
+    /// Verdict of a volume page: room first, then the drive it shares.
+    fn vol_verdict(&self, c: u8) -> (Tone, String, String) {
+        let letter = format!("{}:", c as char);
+        let n = self.view_disk();
+        let x = n.and_then(|n| self.st().disk(n));
+        let h = x.and_then(|x| x.health.as_ref());
+        let act = self.vol_stat(c).map_or(0.0, |x| x.active);
+        let model = n.and_then(|n| self.det.hw.drive(n)).map(|d| d.model.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| "this drive".into());
+        let sib = self.sibling_letters();
+        let on = if sib.is_empty() { format!("On {model}.") } else { format!("Shares {model} with {sib}.") };
+        if let Some(h) = h {
+            if h.critical_warning != 0 || h.media_errors > 0 && h.life_left < 50 {
+                return (Tone::Bad, "This drive reports a problem.".into(), format!("Back up what matters on {letter} now. {on}"));
+            }
+            if h.life_left < 10 {
+                return (Tone::Warn, format!("The drive has {}% life left.", h.life_left), format!("Plan a replacement and keep backups. {on}"));
+            }
+        }
+        let vol = self.dev_vols().first().copied();
+        if let Some(v) = vol.filter(|v| v.total > 0 && (v.free < v.total / 10 || v.free < 10 << 30)) {
+            return (Tone::Warn, format!("Almost full: {} left.", fmt::bytes(v.free)), "Scan below to see what fills it.".into());
+        }
+        if act >= 90.0 {
+            let top = self.app_rows(2).into_iter().next().map_or(String::new(), |r| format!(" {} is the busiest app at {}.", r.1, r.2));
+            return (Tone::Warn, format!("Busy: {:.0}% of the time.", act), format!("{on}{top}"));
+        }
+        let health = match h {
+            Some(h) => {
+                let days = (h.power_on_hours as f64 / 24.0).max(1.0);
+                match crate::sensors::deep::disk::forecast(h, h.written_bytes as f64 / days) {
+                    Some(y) if y >= 1.0 => format!(" Drive healthy, about {:.0} years left.", y.min(99.0)),
+                    _ => format!(" Drive healthy, {}% life left.", h.life_left),
+                }
+            }
+            None => String::new(),
+        };
+        match vol {
+            Some(v) => (Tone::Good, format!("{} free of {}.", fmt::bytes(v.free), fmt::bytes(v.total)), format!("{on}{health}")),
+            None => (Tone::Info, format!("Drive {letter}"), format!("{on}{health}")),
+        }
+    }
+
     // ------------------------------------------------------------------ hover
 
     /// Sample index from the newest (0) under the chart pointer.
@@ -1338,7 +1480,7 @@ impl Monitor {
         let t = self.dp.tops.get(i)?;
         match self.view {
             Some(Dev::Mem) => t.mem.as_ref(),
-            Some(Dev::Disk(_)) => t.io.as_ref(),
+            Some(Dev::Disk(_) | Dev::Vol(_)) => t.io.as_ref(),
             Some(Dev::Gpu) => t.gpu.as_ref(),
             _ => t.cpu.as_ref(),
         }
@@ -1379,6 +1521,14 @@ impl Monitor {
             Some(Dev::Disk(n0)) => {
                 let key = format!("Disk {n0}");
                 let s = self.disks.iter().find(|s| s.key == key).or_else(|| self.det.disks.iter().position(|x| x.num == Some(n0)).and_then(|i| self.disks.get(i)));
+                let a: Vec<f32> = s.map_or(Vec::new(), |s| s.a.iter().copied().collect());
+                let b: Vec<f32> = s.map_or(Vec::new(), |s| s.b.iter().copied().collect());
+                let peak = a[a.len().saturating_sub(n)..].iter().chain(b[b.len().saturating_sub(n)..].iter()).copied().fold(1024.0 * 1024.0, f32::max);
+                (vec![ser("Read", acc(Metric::DiskRead), a, true), ser("Write", acc(Metric::DiskWrite).mix(Rgba::rgb(255, 120, 60), 0.4), b, false)], nice_max(peak), Axis::Rate, "Read and write")
+            }
+            Some(Dev::Vol(c)) => {
+                let key = format!("{}:", c as char);
+                let s = self.disks.iter().find(|s| s.key == key);
                 let a: Vec<f32> = s.map_or(Vec::new(), |s| s.a.iter().copied().collect());
                 let b: Vec<f32> = s.map_or(Vec::new(), |s| s.b.iter().copied().collect());
                 let peak = a[a.len().saturating_sub(n)..].iter().chain(b[b.len().saturating_sub(n)..].iter()).copied().fold(1024.0 * 1024.0, f32::max);
@@ -1623,10 +1773,10 @@ impl Draw<'_> {
             }
         }
         let app = match m.view {
-            Some(Dev::Cpu | Dev::Mem | Dev::Gpu | Dev::Disk(_)) => m.top_at(back).map(|t| {
+            Some(Dev::Cpu | Dev::Mem | Dev::Gpu | Dev::Disk(_) | Dev::Vol(_)) => m.top_at(back).map(|t| {
                 let v = match m.view {
                     Some(Dev::Mem) => fmt::bytes(t.2 as u64),
-                    Some(Dev::Disk(_)) => fmt::rate(t.2),
+                    Some(Dev::Disk(_) | Dev::Vol(_)) => fmt::rate(t.2),
                     _ => format!("{:.0}%", t.2),
                 };
                 format!("Busiest: {} {}", t.1, v)
@@ -1750,8 +1900,30 @@ impl Draw<'_> {
             }
             Card::Health => self.health_card(cv, r),
             Card::DriveFacts => {
-                let y = self.card_head(cv, r, "Drive", "");
+                let sib = m.sibling_letters();
+                let sub = if sib.is_empty() { String::new() } else { format!("also holds {sib}") };
+                let y = self.card_head(cv, r, "Drive", &sub);
                 self.facts(cv, r, y, &m.drive_facts());
+            }
+            Card::VolFacts => {
+                let v = m.dev_vols().first().copied();
+                let sub = v.map_or(String::new(), |v| if v.label.is_empty() { v.letter.clone() } else { format!("{} \u{00B7} {}", v.letter, v.label) });
+                let y = self.card_head(cv, r, "Space", &sub);
+                let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
+                let cy = y + self.s(12);
+                match v {
+                    Some(v) => {
+                        let t = format!("{} free of {}", fmt::bytes(v.free), fmt::bytes(v.total));
+                        let tw = cv.measure(self.f.small, &t).0;
+                        text_mid(cv, self.f.small, &t, rr - tw, cy, self.col.dim);
+                        let used = 1.0 - v.free as f32 / v.total.max(1) as f32;
+                        if rr - tw - self.s(12) - l > self.s(40) {
+                            self.cells(cv, l, rr - tw - self.s(12), cy, used, self.heat(self.acc(Metric::DiskFree), used * 100.0));
+                        }
+                    }
+                    None => self.note_line(cv, "Reading the volume\u{2026}", l, cy, rr),
+                }
+                self.facts(cv, r, y + self.s(36), &m.vol_facts());
             }
             Card::Volumes => {
                 let mut y = self.card_head(cv, r, "Volumes", "");
@@ -2019,10 +2191,16 @@ impl Draw<'_> {
 
     fn health_card(&self, cv: &mut Canvas, r: Rect) {
         let m = self.m;
-        let Some(Dev::Disk(n)) = m.view else { return };
+        let Some(n) = m.view_disk() else { return };
         let x = m.st().disk(n);
         let h = x.and_then(|x| x.health.as_ref());
-        let y = self.card_head(cv, r, "Health", h.map_or("", |h| h.source));
+        let sib = m.sibling_letters();
+        let sub = match (h.map_or("", |h| h.source), sib.is_empty()) {
+            (src, true) => src.to_string(),
+            ("", false) => format!("whole drive, also {sib}"),
+            (src, false) => format!("{src} \u{00B7} whole drive, also {sib}"),
+        };
+        let y = self.card_head(cv, r, "Health", &sub);
         let l = r.l + self.s(16);
         let Some(h) = h else {
             let msg = if m.st().disks.is_empty() { "Reading the drive\u{2026}" } else { if m.st().admin { "This drive does not share health data (virtual, RAID or USB bridge)." } else { "This drive does not report health without admin rights." } };
@@ -3093,10 +3271,29 @@ mod tests {
         m.det.engines = vec![("3D".into(), 1.0), ("Copy".into(), 0.0), ("Video Decode".into(), 0.0)];
         m.snap.gpu = Some(1.0);
         m.det.disks = (0..2).map(|i| crate::sensors::detail::DiskStat { name: format!("Disk {i}"), num: Some(i), ..Default::default() }).collect();
+        m.det.disks[1].letters = "C: D:".into();
         m.det.adapters = vec![Default::default(); 2];
         let hw = std::sync::Arc::make_mut(&mut m.det.hw);
         hw.dimms = lpddr(4);
         m
+    }
+
+    /// A disk with letters gets one page per letter; one without keeps its disk page.
+    #[test]
+    fn one_page_per_drive_letter() {
+        let mut m = Monitor::new();
+        m.det.disks = (0..2).map(|i| crate::sensors::detail::DiskStat { name: format!("Disk {i}"), num: Some(i), ..Default::default() }).collect();
+        m.det.disks[1].letters = "C: D:".into();
+        let devs = m.devices();
+        let disk: Vec<Dev> = devs.into_iter().filter(|d| matches!(d, Dev::Disk(_) | Dev::Vol(_))).collect();
+        assert_eq!(disk, vec![Dev::Disk(0), Dev::Vol(b'C'), Dev::Vol(b'D')]);
+        m.open_dev(Dev::Disk(1));
+        assert_eq!(m.view, Some(Dev::Vol(b'C')));
+        assert_eq!(m.view_disk(), Some(1));
+        assert_eq!(m.sibling_letters(), "D:");
+        assert_eq!(dev_label(&m, Dev::Vol(b'D')), "Drive D:");
+        m.open_dev(Dev::Disk(0));
+        assert_eq!(m.view, Some(Dev::Disk(0)));
     }
 
     /// The reported case: the Monitor page maximized on a 3456 px wide window
@@ -3112,7 +3309,7 @@ mod tests {
             let fs = crate::settings_ui::Fonts::for_look(dpi, Look::Lime);
             let f = fs.view();
             let mut m = full_machine(dpi, &f);
-            let pages = [Dev::Cpu, Dev::Mem, Dev::Gpu, Dev::Disk(0), Dev::Display(0), Dev::Net, Dev::Battery];
+            let pages = [Dev::Cpu, Dev::Mem, Dev::Gpu, Dev::Disk(0), Dev::Vol(b'C'), Dev::Display(0), Dev::Net, Dev::Battery];
             for dip in (624..=3600).step_by(4).chain(WIDTHS) {
                 let w = s(dip);
                 let ctx = |what: &str| format!("{what}, {dip} DIP at {dpi} dpi");

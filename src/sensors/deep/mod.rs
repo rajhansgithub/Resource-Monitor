@@ -32,6 +32,9 @@ mod tests {
         assert_eq!(Dev::from_key("cpu"), Some(Dev::Cpu));
         assert_eq!(Dev::from_key("diskx"), None);
         assert_eq!(Dev::from_key("bt"), Some(Dev::Bluetooth));
+        assert_eq!(Dev::from_key("volc"), Some(Dev::Vol(b'C')));
+        assert_eq!(Dev::from_key("d:"), Some(Dev::Vol(b'D')));
+        assert_eq!(Dev::from_key("volcd"), None);
     }
 }
 
@@ -55,8 +58,10 @@ pub enum Dev {
     Cpu,
     Mem,
     Gpu,
-    /// PhysicalDrive number.
+    /// PhysicalDrive number: a disk with no drive letter (a lettered disk has one page per volume).
     Disk(u32),
+    /// One drive letter (b'C' = C:), on whatever physical disk it lives.
+    Vol(u8),
     /// Index into `DeepStatic::screens`.
     Display(u32),
     Net,
@@ -66,7 +71,7 @@ pub enum Dev {
 }
 
 impl Dev {
-    /// From a short key ("cpu", "mem", "gpu", "disk0", "display1", "net", "battery", "bt"): CI runs
+    /// From a short key ("cpu", "mem", "gpu", "disk0", "volc" or "c:", "display1", "net", "battery", "bt"): CI runs
     /// open a page with `RESMON_DEV`.
     pub fn from_key(k: &str) -> Option<Dev> {
         let k = k.trim().to_ascii_lowercase();
@@ -78,7 +83,13 @@ impl Dev {
             "battery" => Dev::Battery,
             "bluetooth" | "bt" => Dev::Bluetooth,
             _ => {
-                if let Some(n) = k.strip_prefix("disk") {
+                if let Some(c) = k.strip_prefix("vol").or_else(|| k.strip_suffix(':').filter(|c| c.len() == 1)) {
+                    let b = *c.as_bytes().first()?;
+                    if c.len() != 1 || !b.is_ascii_alphabetic() {
+                        return None;
+                    }
+                    Dev::Vol(b.to_ascii_uppercase())
+                } else if let Some(n) = k.strip_prefix("disk") {
                     Dev::Disk(n.parse().ok()?)
                 } else {
                     Dev::Display(k.strip_prefix("display")?.parse().ok()?)

@@ -216,7 +216,7 @@ impl LiveSensors {
                 }
                 out.batteries = self.bat.clone();
             }
-            Dev::Mem | Dev::Disk(_) | Dev::Bluetooth => {}
+            Dev::Mem | Dev::Disk(_) | Dev::Vol(_) | Dev::Bluetooth => {}
         }
     }
 

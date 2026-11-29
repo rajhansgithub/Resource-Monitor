@@ -246,9 +246,10 @@ fn push_detail(
     for (s, e) in engines.iter_mut().zip(&d.engines) {
         s.push(e.1, 0.0);
     }
-    let keys: Vec<&str> = d.disks.iter().map(|x| x.name.as_str()).collect();
+    // Physical disks ("Disk 0") then lettered volumes ("C:") share one list.
+    let keys: Vec<&str> = d.disks.iter().chain(&d.vols).map(|x| x.name.as_str()).collect();
     sync_series(disks, &keys);
-    for (s, x) in disks.iter_mut().zip(&d.disks) {
+    for (s, x) in disks.iter_mut().zip(d.disks.iter().chain(&d.vols)) {
         s.push(x.read as f32, x.write as f32);
     }
     let keys: Vec<&str> = d.adapters.iter().map(|x| x.alias.as_str()).collect();
