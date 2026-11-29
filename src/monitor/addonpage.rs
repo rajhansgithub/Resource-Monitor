@@ -545,7 +545,7 @@ impl Draw<'_> {
             self.addon_viz(cv, a, x, viz, true);
             let t = cv.ellipsize(self.f.small, a.reads(), r.r - p - (viz.r + self.s(16)));
             text_mid(cv, self.f.small, &t, viz.r + self.s(16), by + bh / 2 - self.s(9), self.col.dim);
-            text_mid(cv, self.f.tiny, "BUILT IN \u{00B7} USES NOTHING WHILE OFF", viz.r + self.s(16), by + bh / 2 + self.s(11), self.col.off);
+            text_mid(cv, self.f.tiny, "BUILT IN \u{00B7} USES NOTHING WHILE OFF", viz.r + self.s(16), by + bh / 2 + self.s(11), self.col.dim);
             return;
         }
         self.addon_viz(cv, a, x, viz, false);
