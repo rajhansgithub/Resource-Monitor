@@ -3,6 +3,7 @@
 //! (`reader`); live values are cheap and read only while that device's page is on screen
 //! (`live`).
 
+pub mod addons;
 pub mod battery;
 pub mod bluetooth;
 pub mod btaudio;
@@ -34,6 +35,7 @@ mod tests {
         assert_eq!(Dev::from_key("cpu"), Some(Dev::Cpu));
         assert_eq!(Dev::from_key("diskx"), None);
         assert_eq!(Dev::from_key("bt"), Some(Dev::Bluetooth));
+        assert_eq!(Dev::from_key("addons"), Some(Dev::Addons));
         assert_eq!(Dev::from_key("drives"), Some(Dev::Disk(0)));
     }
 }
@@ -66,6 +68,8 @@ pub enum Dev {
     Battery,
     /// Paired Bluetooth devices (the Bluetooth module).
     Bluetooth,
+    /// The Add-ons shelf (USB, mic and camera, thermal zones, restart needed).
+    Addons,
 }
 
 impl Dev {
@@ -80,6 +84,7 @@ impl Dev {
             "net" | "network" => Dev::Net,
             "battery" => Dev::Battery,
             "bluetooth" | "bt" => Dev::Bluetooth,
+            "addons" | "add-ons" => Dev::Addons,
             "drives" => Dev::Disk(0),
             _ => {
                 if let Some(n) = k.strip_prefix("disk") {
@@ -160,4 +165,6 @@ pub struct DeepLive {
     // ---- Bluetooth (read while the Monitor page is on screen and the module is on)
     /// Paired Bluetooth devices, connected first. Shared: the page copies it every tick.
     pub bt: Arc<Vec<bluetooth::BtDevice>>,
+    // ---- Add-ons (read while the Monitor page is on screen and an add-on is on)
+    pub addons: Arc<addons::Addons>,
 }

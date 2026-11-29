@@ -200,6 +200,9 @@ pub struct Settings {
     pub proc_groups: bool,
     /// Bluetooth module (built in): paired devices and their batteries on the Monitor page.
     pub mod_bluetooth: bool,
+    /// Add-ons (built in) on the Monitor page's Add-ons tab, by `addons::Addon::idx`:
+    /// USB, mic and camera, thermal zones, restart needed. `addon_<key> = 0|1`.
+    pub addons: [bool; crate::sensors::deep::addons::ALL.len()],
     /// Bluetooth page layout: 0 list, 1 rack, 2 hero.
     pub bt_layout: u8,
     /// The user picked `bt_layout`; until then the look's own layout is used.
@@ -272,6 +275,7 @@ impl Default for Settings {
             window_page: String::new(),
             proc_groups: true,
             mod_bluetooth: true,
+            addons: [true; crate::sensors::deep::addons::ALL.len()],
             bt_layout: 1,
             bt_layout_set: false,
             tile_icons: false,
@@ -471,6 +475,11 @@ impl Settings {
                 "window_page" => self.window_page = v.to_string(),
                 "proc_groups" => self.proc_groups = parse_bool(v).unwrap_or(self.proc_groups),
                 "mod_bluetooth" => self.mod_bluetooth = parse_bool(v).unwrap_or(self.mod_bluetooth),
+                k if k.starts_with("addon_") => {
+                    if let Some(a) = crate::sensors::deep::addons::ALL.iter().find(|a| k == format!("addon_{}", a.key())) {
+                        self.addons[a.idx()] = parse_bool(v).unwrap_or(self.addons[a.idx()]);
+                    }
+                }
                 "bt_layout" => {
                     if let Ok(x) = v.parse::<u8>() {
                         self.bt_layout = x.min(2);
@@ -679,6 +688,10 @@ impl Settings {
             "\n# Modules: 1 = Bluetooth devices on the Monitor page\nmod_bluetooth = {}\n",
             b(self.mod_bluetooth)
         ));
+        o.push_str("# Add-ons on the Monitor page's Add-ons tab: 1 = on\n");
+        for a in crate::sensors::deep::addons::ALL {
+            o.push_str(&format!("addon_{} = {}\n", a.key(), b(self.addons[a.idx()])));
+        }
         // Written only once picked; otherwise each look opens its own layout.
         if self.bt_layout_set {
             o.push_str(&format!("# Bluetooth page layout: 0 list, 1 rack, 2 hero\nbt_layout = {}\n", self.bt_layout));
@@ -713,6 +726,11 @@ impl Settings {
 
     /// The Bluetooth layout to show: the user's pick, else the look's own
     /// (Lime list, Tactile rack, Bento hero).
+    /// The add-ons that are on.
+    pub fn addons_on(&self) -> crate::sensors::deep::addons::On {
+        crate::sensors::deep::addons::On(self.addons)
+    }
+
     pub fn bt_layout_now(&self) -> u8 {
         if self.bt_layout_set {
             self.bt_layout.min(2)
@@ -757,6 +775,11 @@ mod tests {
         assert!(s.mod_bluetooth, "Bluetooth module on by default");
         s.apply("mod_bluetooth = 0\nbt_layout = 9\n");
         assert!(!s.mod_bluetooth);
+        assert!(s.addons_on().any(), "add-ons on by default");
+        s.apply("addon_usb = 0\naddon_reboot = 0\naddon_nonsense = 1\n");
+        let on = s.addons_on();
+        use crate::sensors::deep::addons::Addon;
+        assert!(!on.has(Addon::Usb) && !on.has(Addon::Reboot) && on.has(Addon::Privacy) && on.has(Addon::Thermal));
         assert_eq!(s.bt_layout, 2, "clamped");
         assert!(s.bt_layout_set, "picked once it is in the file");
         // Garbage keeps the last good value.

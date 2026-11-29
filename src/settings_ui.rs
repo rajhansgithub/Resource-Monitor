@@ -4082,6 +4082,28 @@ fn activate(hwnd: HWND, id: i32) {
                 }
                 invalidate(hwnd);
             }
+            Some(MonHit::AddonOpen(i)) => {
+                u.mon.addon_click(i);
+                u.layout();
+                u.refresh_hover();
+                invalidate(hwnd);
+            }
+            Some(MonHit::AddonSwitch(i)) => {
+                if let Some(a) = app() {
+                    let i = i as usize;
+                    if i < a.m.s.addons.len() {
+                        a.m.s.addons[i] = !a.m.s.addons[i];
+                        u.draft.addons[i] = a.m.s.addons[i];
+                        u.mon.addons_on = a.m.s.addons_on();
+                        a.save_settings();
+                        // Read the add-on now instead of on the next tick.
+                        a.request_sample();
+                    }
+                }
+                u.layout();
+                u.refresh_hover();
+                invalidate(hwnd);
+            }
             Some(MonHit::BtLayout(k)) => {
                 u.mon.bt_layout = k;
                 u.layout();

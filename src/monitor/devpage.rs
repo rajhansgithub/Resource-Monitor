@@ -100,6 +100,8 @@ pub(super) struct DevPage {
     tabs: Vec<(Dev, Rect)>,
     /// Bluetooth page pieces.
     pub(super) bt: btpage::BtLayout,
+    /// Add-ons page pieces.
+    pub(super) addons: addonpage::AddonLayout,
     verdict: Rect,
     /// The part itself (icon, number, name, key facts), left of the chart.
     pub(super) part: Rect,
@@ -126,12 +128,12 @@ impl DevPage {
         self.scan_dir = 0;
     }
 
-    fn push(&mut self, key: &str, v: f32) {
+    pub(super) fn push(&mut self, key: &str, v: f32) {
         let q = self.hist.entry(key.to_string()).or_default();
         push(q, v);
     }
 
-    fn get(&self, key: &str) -> Vec<f32> {
+    pub(super) fn get(&self, key: &str) -> Vec<f32> {
         self.hist.get(key).map_or(Vec::new(), |q| q.iter().copied().collect())
     }
 }
@@ -204,6 +206,7 @@ fn dev_label(_m: &Monitor, d: Dev) -> String {
         Dev::Net => "Network".into(),
         Dev::Battery => "Battery".into(),
         Dev::Bluetooth => "Bluetooth".into(),
+        Dev::Addons => "Add-ons".into(),
     }
 }
 
@@ -469,6 +472,10 @@ impl Monitor {
                 self.dp.push("hz", hz);
             }
             Dev::Net | Dev::Bluetooth => {}
+            Dev::Addons => {
+                let t = self.addons().hottest().map_or(f32::NAN, |z| z.celsius);
+                self.dp.push(addonpage::ZONE_KEY, t);
+            }
             Dev::Battery => {
                 let b = lv.batteries.first();
                 let w = b.and_then(|b| b.rate_mw).map_or(f32::NAN, |r| r as f32 / 1000.0);
@@ -503,6 +510,8 @@ impl Monitor {
         if self.has_bt() || self.view == Some(Dev::Bluetooth) {
             v.push(Dev::Bluetooth);
         }
+        // Always there: add-ons that are off wait on its shelf to be switched on.
+        v.push(Dev::Addons);
         v
     }
 
@@ -529,7 +538,7 @@ impl Monitor {
             Dev::Display(_) => vec![Card::Signal, Card::Link, Card::Hdr, Card::Panel],
             Dev::Net => vec![Card::Path, Card::Outages, Card::AdapterFacts, Card::Wifi, Card::AppTraffic, Card::Conns, Card::Traffic],
             Dev::Battery => vec![Card::Capacity, Card::BatLive],
-            Dev::Bluetooth => Vec::new(),
+            Dev::Bluetooth | Dev::Addons => Vec::new(),
         }
     }
 
@@ -592,9 +601,11 @@ impl Monitor {
         // Tabs row: Overview, then every device; the range control on the right.
         let th = self.sc(30);
         let bt = dev == Dev::Bluetooth;
+        let ad = dev == Dev::Addons;
         // The Bluetooth page has no chart: its layout switch takes the range control's place.
+        // The Add-ons page has neither.
         let segw = self.sc(if bt { 54 } else { 40 });
-        let nseg = if bt { btpage::BT_LAYOUTS.len() } else { RANGES.len() } as i32;
+        let nseg = if bt { btpage::BT_LAYOUTS.len() } else if ad { 0 } else { RANGES.len() } as i32;
         let rx = r - segw * nseg - self.sc(4);
         let mut x = rx;
         let segs: Vec<Hit> = if bt { (0..nseg as u8).map(Hit::BtLayout).collect() } else { RANGES.iter().map(|x| Hit::Range(x.1)).collect() };
@@ -636,6 +647,14 @@ impl Monitor {
         self.dp.verdict = Rect { l, t: y, r, b: y + self.sc(78) };
         y += self.dp.verdict.h() + gap;
         self.dp.bt = btpage::BtLayout::default();
+        self.dp.addons = addonpage::AddonLayout::default();
+        if ad {
+            self.dp.chart = Rect::default();
+            self.dp.cards.clear();
+            self.dp.units.clear();
+            self.dp.part = Rect::default();
+            return self.layout_addons(l, r, y);
+        }
         if bt {
             self.dp.chart = Rect::default();
             self.dp.cards.clear();
@@ -1391,6 +1410,7 @@ impl Monitor {
         let d = &self.det;
         match self.view {
             Some(Dev::Bluetooth) => self.bt_verdict(),
+            Some(Dev::Addons) => self.addons_verdict(),
             Some(Dev::Cpu) => {
                 let mhz = cur_mhz(s, d);
                 let parked = self.live().parked.len();
@@ -1749,7 +1769,7 @@ impl Monitor {
                 let peak = w.iter().copied().filter(|v| v.is_finite()).fold(10.0, f32::max);
                 (vec![ser("Power", Rgba::rgb(108, 203, 95), w, true)], nice_max(peak), Axis::Watts, "Battery power")
             }
-            None | Some(Dev::Bluetooth) => (Vec::new(), 1.0, Axis::Pct, ""),
+            None | Some(Dev::Bluetooth) | Some(Dev::Addons) => (Vec::new(), 1.0, Axis::Pct, ""),
         }
     }
 
@@ -1766,6 +1786,10 @@ impl Monitor {
         }
         if self.view == Some(Dev::Bluetooth) {
             d.draw_bt(cv, &vis);
+            return;
+        }
+        if self.view == Some(Dev::Addons) {
+            d.draw_addons(cv, &vis);
             return;
         }
         if vis(self.dp.part) && !self.dp.part.is_empty() {
@@ -2953,7 +2977,7 @@ impl Monitor {
                     extra: 0,
                 }
             }
-            Dev::Bluetooth => return None,
+            Dev::Bluetooth | Dev::Addons => return None,
         })
     }
 
@@ -3810,6 +3834,46 @@ mod tests {
                         cards.extend(b.hero.map(|h| h.1));
                         assert_fills(&ctx(&format!("Bluetooth layout {lay}, {n} devices")), &cards, w, true);
                     }
+                }
+                // Add-ons: the shelf fills every row, an open tile spans the page and holds its
+                // device cards; the Overview's Add-ons card keeps the cards filling.
+                {
+                    use crate::sensors::deep::addons::{Addon, Addons, On, Reboot, Zone, ALL};
+                    m.addons_on = On([true; ALL.len()]);
+                    m.det.deep.addons = std::sync::Arc::new(Addons {
+                        on: m.addons_on,
+                        usb: (0..5).map(|i| crate::sensors::deep::speed::UsbDev { name: format!("USB {i}"), ..Default::default() }).collect(),
+                        zones: vec![Zone { name: "TZ00".into(), celsius: 60.0, ..Default::default() }; 2],
+                        reboot: Some(Reboot::default()),
+                        ..Default::default()
+                    });
+                    m.view = Some(Dev::Addons);
+                    for open in [None, Some(Addon::Usb), Some(Addon::Privacy), Some(Addon::Thermal), Some(Addon::Reboot)] {
+                        m.addon_open = open;
+                        m.layout(dpi, 0, w, 0);
+                        let a = &m.dp.addons;
+                        let tiles: Vec<Rect> = a.tiles.iter().map(|t| t.1).collect();
+                        assert_eq!(tiles.len(), ALL.len(), "{}", ctx("one tile per add-on"));
+                        assert_fills(&ctx(&format!("Add-on tiles, {open:?} open")), &tiles, w, true);
+                        if let Some(o) = open {
+                            let t = a.tiles.iter().find(|t| t.0 == o).unwrap().1;
+                            assert_eq!((t.l, t.r), (0, w), "{}", ctx("open tile spans the page"));
+                            for (_, c) in &a.cards {
+                                assert!(c.l > t.l && c.r < t.r && c.t > t.t && c.b < t.b, "{}", ctx(&format!("{o:?} card {c:?} inside {t:?}")));
+                            }
+                            for (i, (_, c)) in a.cards.iter().enumerate() {
+                                for (_, d) in &a.cards[i + 1..] {
+                                    assert!(!overlaps(c, d), "{}", ctx("device cards overlap"));
+                                }
+                            }
+                        }
+                    }
+                    m.view = None;
+                    m.layout(dpi, 0, w, 0);
+                    assert!(m.boxes.iter().any(|b| b.0 == Sec::Addons), "{}", ctx("Add-ons card on the Overview"));
+                    let boxes: Vec<Rect> = m.boxes.iter().map(|b| b.1).collect();
+                    assert_fills(&ctx("Overview cards with add-ons"), &boxes, w, true);
+                    m.addons_on = On::default();
                 }
             }
             fs.free();
