@@ -204,6 +204,14 @@ pub struct Settings {
     pub bt_layout: u8,
     /// The user picked `bt_layout`; until then the look's own layout is used.
     pub bt_layout_set: bool,
+    /// Monitor and popup tiles: false = ring gauges, true = lit part icons.
+    pub tile_icons: bool,
+    /// Icon picks, indexes into `liticon::*_CHOICES` (0 = auto where offered).
+    pub icon_mem: u8,
+    pub icon_gpu: u8,
+    pub icon_disk: u8,
+    pub icon_eth: u8,
+    pub icon_wifi: u8,
 }
 
 impl Default for Settings {
@@ -264,8 +272,19 @@ impl Default for Settings {
             mod_bluetooth: true,
             bt_layout: 1,
             bt_layout_set: false,
+            tile_icons: false,
+            icon_mem: 0,
+            icon_gpu: 0,
+            icon_disk: 0,
+            icon_eth: 0,
+            icon_wifi: 0,
         }
     }
+}
+
+/// Index of the choice whose key is `v` (case-insensitive).
+fn choice(t: &[(&str, &str)], v: &str) -> Option<u8> {
+    t.iter().position(|(k, _)| k.eq_ignore_ascii_case(v)).map(|i| i as u8)
 }
 
 /// UTF-8 (with or without BOM), UTF-16 LE (Notepad "Unicode"), or ANSI.
@@ -453,6 +472,12 @@ impl Settings {
                         self.bt_layout_set = true;
                     }
                 }
+                "tile_style" => self.tile_icons = v.eq_ignore_ascii_case("icons"),
+                "icon_memory" => self.icon_mem = choice(&crate::liticon::MEM_CHOICES, v).unwrap_or(self.icon_mem),
+                "icon_gpu" => self.icon_gpu = choice(&crate::liticon::GPU_CHOICES, v).unwrap_or(self.icon_gpu),
+                "icon_disk" => self.icon_disk = choice(&crate::liticon::DISK_CHOICES, v).unwrap_or(self.icon_disk),
+                "icon_ethernet" => self.icon_eth = choice(&crate::liticon::ETH_CHOICES, v).unwrap_or(self.icon_eth),
+                "icon_wifi" => self.icon_wifi = choice(&crate::liticon::WIFI_CHOICES, v).unwrap_or(self.icon_wifi),
                 "max_width_pct" => {
                     self.max_width_pct = v.parse().map(|x: u32| x.min(90)).unwrap_or(self.max_width_pct)
                 }
@@ -652,6 +677,21 @@ impl Settings {
         if self.bt_layout_set {
             o.push_str(&format!("# Bluetooth page layout: 0 list, 1 rack, 2 hero\nbt_layout = {}\n", self.bt_layout));
         }
+        {
+            use crate::liticon::*;
+            fn k<'a>(t: &[(&'a str, &'a str)], i: u8) -> &'a str {
+                t[(i as usize).min(t.len() - 1)].0
+            }
+            o.push_str(&format!(
+                "\n# Tiles: gauges | icons; icon picks (auto = detected)\ntile_style = {}\nicon_memory = {}\nicon_gpu = {}\nicon_disk = {}\nicon_ethernet = {}\nicon_wifi = {}\n",
+                if self.tile_icons { "icons" } else { "gauges" },
+                k(&MEM_CHOICES, self.icon_mem),
+                k(&GPU_CHOICES, self.icon_gpu),
+                k(&DISK_CHOICES, self.icon_disk),
+                k(&ETH_CHOICES, self.icon_eth),
+                k(&WIFI_CHOICES, self.icon_wifi),
+            ));
+        }
         if self.window.is_some() || !self.window_page.is_empty() {
             o.push_str("\n# Main window: x,y,width,height,maximized (screen pixels) and the last page\n");
             if let Some(w) = &self.window {
@@ -715,6 +755,18 @@ mod tests {
         // Garbage keeps the last good value.
         s.apply("window = nonsense\n");
         assert!(s.window.is_some());
+    }
+
+    #[test]
+    fn tile_icon_keys() {
+        let mut s = Settings::default();
+        assert!(!s.tile_icons, "gauges until picked");
+        assert_eq!((s.icon_mem, s.icon_gpu, s.icon_disk, s.icon_eth, s.icon_wifi), (0, 0, 0, 0, 0));
+        s.apply("tile_style = Icons\nicon_memory = camm\nicon_gpu = chip\nicon_disk = HDD\nicon_ethernet = cable\nicon_wifi = fan\n");
+        assert!(s.tile_icons);
+        assert_eq!((s.icon_mem, s.icon_gpu, s.icon_disk, s.icon_eth, s.icon_wifi), (3, 3, 3, 2, 2));
+        s.apply("icon_memory = floppy\n");
+        assert_eq!(s.icon_mem, 3, "unknown word keeps the pick");
     }
 }
 

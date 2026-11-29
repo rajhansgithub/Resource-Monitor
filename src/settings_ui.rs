@@ -894,6 +894,8 @@ fn invalidate_scroll(hwnd: HWND) {
 thread_local! {
     /// Something other than the scroll offset changed since the last paint.
     static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// The Monitor icon tiles moved: draw their band again.
+    static ICONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Everything besides the scroll offset that decides the pixels of a frame;
@@ -982,6 +984,8 @@ struct Ui {
     wheel: Option<(Instant, i32, f32)>,
     /// Time of the last animation frame (frame-rate-independent motion).
     last_frame: Option<Instant>,
+    /// Time since the Monitor icon tiles were last repainted (they move at ~30 fps).
+    icon_acc: f32,
     /// What the canvas holds: lets a pure scroll shift pixels instead of redrawing.
     drawn: Option<Drawn>,
     hover: Option<(i32, Part)>,
@@ -1093,6 +1097,7 @@ impl Ui {
             scroll_tau: SCROLL_TAU,
             wheel: None,
             last_frame: None,
+            icon_acc: 0.0,
             drawn: None,
             target: 0,
             hover: None,
@@ -2038,7 +2043,7 @@ impl Ui {
                     self.mon.num_sm_font = self.fonts.num_sm;
                     self.mon.semi_font = self.fonts.semi;
                     y = self.mon.layout(self.dpi, l, r, y);
-                    if self.mon.animating() {
+                    if self.mon.animating() || self.mon.icons_moving() {
                         mon_anim = true;
                     }
                     mon_on = true;
@@ -2361,7 +2366,19 @@ impl Ui {
                 }
             }
         }
-        if !(scrolling || other) {
+        // Icon tiles: their moving parts step every frame, the tiles repaint
+        // at ~30 fps, and only the tiles band is drawn again.
+        let icons_live = self.mon_on && self.mon.icons_moving();
+        let mut icons = false;
+        if icons_live {
+            self.mon.step_icons(dt);
+            self.icon_acc += dt;
+            if self.icon_acc >= 1.0 / 30.0 - 0.004 {
+                self.icon_acc = 0.0;
+                icons = true;
+            }
+        }
+        if !(scrolling || other || icons_live) {
             self.stop_timer();
         }
         let hover = (self.hover, self.chart_hover);
@@ -2374,7 +2391,10 @@ impl Ui {
             // Something besides the scroll offset moved (or the mouse now
             // points at another control): draw the whole frame.
             invalidate(self.hwnd);
-        } else {
+        } else if scrolling || icons {
+            if icons {
+                ICONS.with(|f| f.set(true));
+            }
             invalidate_scroll(self.hwnd);
         }
     }
@@ -2670,6 +2690,7 @@ impl Ui {
     fn paint(&mut self, dc: HDC) {
         let _p = crate::perf::span("paint");
         let full = FULL.with(|f| f.replace(false));
+        let icons = ICONS.with(|f| f.replace(false));
         if crate::perf::on() {
             // Time between frames while something animates (scroll, transitions).
             thread_local!(static LAST: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) });
@@ -2709,6 +2730,19 @@ impl Ui {
             _ => {
                 let _d = crate::perf::span(self.page.perf_key());
                 self.draw(&mut cv);
+            }
+        }
+        // Moving icon tiles over an otherwise still (or shifted) frame: draw just their band.
+        if icons && matches!(shift, Some(d) if d.abs() < (vb - vt) / 2) && self.mon_on {
+            if let Some(b) = self.mon.tiles_band() {
+                let _i = crate::perf::span("icon_tiles");
+                let dy = vt - self.scroll_px();
+                let band = Rect { l: b.l, t: (b.t + dy).max(vt), r: b.r, b: (b.b + dy).min(vb) };
+                if band.b > band.t {
+                    cv.set_limit(Some(band));
+                    self.draw(&mut cv);
+                    cv.set_limit(None);
+                }
             }
         }
         if let Some(tr) = self.trans.as_mut() {
@@ -3660,6 +3694,89 @@ fn open_dropdown(hwnd: HWND, id: i32) {
     }
 }
 
+/// The icon style menu (`Monitor::icon_menu` items) right-aligned under `pt`
+/// (screen). Returns the picked (setting slot, value).
+pub(crate) fn icon_pick_menu(owner: HWND, items: &[(String, u8, u8, bool)], pt: POINT) -> Option<(u8, u8)> {
+    if items.is_empty() {
+        return None;
+    }
+    let cmd = unsafe {
+        let menu = CreatePopupMenu();
+        for (i, (label, slot, _, on)) in items.iter().enumerate() {
+            let w = wide(&label.replace('&', "&&"));
+            if *slot == 255 {
+                if i > 0 {
+                    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+                }
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w.as_ptr());
+            } else {
+                AppendMenuW(menu, MF_STRING, i + 1, w.as_ptr());
+                if *on {
+                    CheckMenuRadioItem(menu, (i + 1) as u32, (i + 1) as u32, (i + 1) as u32, MF_BYCOMMAND);
+                }
+            }
+        }
+        if let Some(a) = app() {
+            a.menu_open = true;
+        }
+        SetForegroundWindow(owner);
+        let cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN, pt.x, pt.y, owner, std::ptr::null());
+        DestroyMenu(menu);
+        if let Some(a) = app() {
+            a.menu_open = false;
+        }
+        cmd
+    };
+    let (_, slot, val, _) = items.get((cmd as usize).checked_sub(1)?)?;
+    (*slot != 255).then_some((*slot, *val))
+}
+
+/// The tile style changed outside this window (the details panel): follow it.
+pub(crate) fn tiles_changed(on: bool) {
+    if let Some(u) = ui() {
+        u.draft.tile_icons = on;
+        if u.mon.icons != on {
+            u.mon.icons = on;
+            if u.mon_on {
+                u.layout();
+                invalidate(u.hwnd);
+                if u.mon.icons_moving() {
+                    u.kick();
+                }
+            }
+        }
+    }
+}
+
+/// Save an icon pick (slot 0 memory, 1 GPU, 2 disk, 3 Ethernet style, 4 Wi-Fi style).
+pub(crate) fn set_icon_pick(slot: u8, val: u8) {
+    if let Some(a) = app() {
+        let s = &mut a.m.s;
+        let f = match slot {
+            0 => &mut s.icon_mem,
+            1 => &mut s.icon_gpu,
+            2 => &mut s.icon_disk,
+            3 => &mut s.icon_eth,
+            _ => &mut s.icon_wifi,
+        };
+        if *f != val {
+            *f = val;
+            a.save_settings();
+        }
+    }
+    if let Some(u) = ui() {
+        let d = &mut u.draft;
+        match slot {
+            0 => d.icon_mem = val,
+            1 => d.icon_gpu = val,
+            2 => d.icon_disk = val,
+            3 => d.icon_eth = val,
+            _ => d.icon_wifi = val,
+        }
+    }
+    crate::popup::refresh();
+}
+
 /// Ask the app to do something. May pump messages: no `ui()` borrow is held across it.
 fn run(cmd: Cmd) {
     if let Some(a) = app() {
@@ -3872,6 +3989,38 @@ fn activate(hwnd: HWND, id: i32) {
             Some(MonHit::SpAct) => {
                 u.mon.speed_act();
                 u.layout();
+                invalidate(hwnd);
+            }
+            Some(MonHit::TileStyle(on)) => {
+                if u.mon.icons != on {
+                    u.mon.icons = on;
+                    u.draft.tile_icons = on;
+                    u.layout();
+                    u.refresh_hover();
+                    invalidate(hwnd);
+                    if u.mon.icons_moving() {
+                        u.kick();
+                    }
+                    if let Some(a) = app() {
+                        a.m.s.tile_icons = on;
+                        a.save_settings();
+                        crate::popup::refresh();
+                    }
+                }
+            }
+            Some(MonHit::IconPick(k)) => {
+                let items = u.mon.icon_menu(k);
+                let r = u.control(id).map(|c| u.client_rect(c)).unwrap_or_default();
+                let mut pt = POINT { x: r.r, y: r.b };
+                unsafe { ClientToScreen(hwnd, &mut pt) };
+                // Nested message loop: `u` is not used again below.
+                if let Some((slot, val)) = icon_pick_menu(hwnd, &items, pt) {
+                    set_icon_pick(slot, val);
+                    if let Some(u) = ui() {
+                        u.mon.icon_picks[slot as usize] = val;
+                        u.refresh_hover();
+                    }
+                }
                 invalidate(hwnd);
             }
             Some(MonHit::BtLayout(k)) => {

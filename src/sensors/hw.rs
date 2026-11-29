@@ -34,6 +34,8 @@ pub struct Dimm {
     /// Rated (maximum) speed of the stick, MT/s (0 = unknown). Above `speed` usually
     /// means the fast memory profile (XMP / EXPO) is off.
     pub rated: u32,
+    /// SMBIOS form factor byte (0x09 DIMM, 0x0D SO-DIMM, 0x11 CAMM, 0x0B row of chips...).
+    pub form: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -305,7 +307,7 @@ pub(crate) fn parse_smbios(data: &[u8], h: &mut Hw) {
                 let clean = |x: String| if junk(&x) { String::new() } else { x };
                 // Offset 0x15 is the stick's rated speed (MHz in old tables, MT/s since 3.x).
                 let rated = if flen > 0x16 { w(0x15) } else { 0 };
-                h.dimms.push(Dimm { slot, size, maker: clean(s(0x17)), part: clean(s(0x1A)), speed: u32::from(speed), rated: u32::from(rated) });
+                h.dimms.push(Dimm { slot, size, maker: clean(s(0x17)), part: clean(s(0x1A)), speed: u32::from(speed), rated: u32::from(rated), form: f.get(0x0E).copied().unwrap_or(0) });
             }
             127 => break,
             _ => {}
@@ -634,6 +636,7 @@ mod tests {
         let mut m = vec![0u8; 0x22 - 4];
         let put = |m: &mut Vec<u8>, off: usize, b: &[u8]| m[off - 4..off - 4 + b.len()].copy_from_slice(b);
         put(&mut m, 0x0C, &16384u16.to_le_bytes());
+        put(&mut m, 0x0E, &[0x09]);
         put(&mut m, 0x10, &[1]);
         put(&mut m, 0x12, &[0x1A]);
         put(&mut m, 0x15, &3200u16.to_le_bytes());
@@ -652,7 +655,7 @@ mod tests {
         assert_eq!(h.board, "ASUSTeK ROG STRIX B550-F");
         assert_eq!(h.mem_type, "DDR4");
         assert_eq!(h.dimms.len(), 2);
-        assert_eq!(h.dimms[0], Dimm { slot: "DIMM_A1".into(), size: 16 << 30, maker: "G.Skill".into(), part: "F4-3200C16".into(), rated: 3200, speed: 3200 });
+        assert_eq!(h.dimms[0], Dimm { slot: "DIMM_A1".into(), size: 16 << 30, maker: "G.Skill".into(), part: "F4-3200C16".into(), rated: 3200, speed: 3200, form: 0x09 });
         assert_eq!(h.slots(), (1, 2));
     }
 }

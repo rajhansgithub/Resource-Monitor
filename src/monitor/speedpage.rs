@@ -1036,7 +1036,7 @@ mod tests {
 
     #[test]
     fn memory() {
-        let st = |slot: &str, size: u64, speed: u32, rated: u32, part: &str| Dimm { slot: slot.into(), size, speed, rated, part: part.into(), maker: String::new() };
+        let st = |slot: &str, size: u64, speed: u32, rated: u32, part: &str| Dimm { slot: slot.into(), size, speed, rated, part: part.into(), maker: String::new(), form: 0x09 };
         let mut f = Facts::default();
         f.hw.dimms = vec![st("A1", 16 << 30, 2133, 2133, "CMK32GX4M2D3600C18"), st("A2", 0, 0, 0, ""), st("B1", 0, 0, 0, ""), st("B2", 0, 0, 0, "")];
         let c = checks(&f);
