@@ -205,7 +205,7 @@ impl Monitor {
         }
         let b = self.bt();
         let classic = |d: &&BtDevice| is_audio(d) && d.classic && d.addr.is_some();
-        if let Some(i) = b.iter().position(|d| classic(&d) && (d.hands_free_off || d.hands_free_idle)) {
+        if let Some(i) = b.iter().position(|d| classic(&d) && (d.hands_free_off || d.hands_free_idle) && level(d).is_none()) {
             return Some(Action { dev: i, mic_on: false, label: "Fix battery" });
         }
         let i = b.iter().position(|d| classic(&d) && d.connected).or_else(|| b.iter().position(|d| classic(&d)))?;

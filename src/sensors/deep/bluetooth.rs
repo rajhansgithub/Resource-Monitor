@@ -94,6 +94,8 @@ pub struct BtDevice {
     /// Hands-Free is on but never connected (its endpoints are all unplugged): no level
     /// until Windows sets the link up again.
     pub hands_free_idle: bool,
+    /// Sony's own channel (its RFCOMM service id), for left / right / case levels.
+    pub sony: Option<u128>,
 }
 
 // ---- property keys (from the Windows SDK headers: devpkey.h, devpropdef.h, BluetoothAEP) ----
@@ -626,12 +628,34 @@ fn merge(aeps: Vec<Aep>, bat: &Batteries, services: &HashMap<u64, Classic>) -> V
         }
         acc.dev.kind = kind_from(acc.major, acc.minor, acc.appearance, &acc.dev.name);
         let audio = matches!(acc.dev.kind, Kind::Earbuds | Kind::Headphones | Kind::Headset);
+        acc.dev.sony = acc
+            .addrs
+            .iter()
+            .filter_map(|x| services.get(x))
+            .find_map(|c| [super::sony::SVC_V2, super::sony::SVC_V1].into_iter().find(|s| c.services.contains(s)));
         acc.dev.hands_free_off = audio
             && acc.dev.battery.is_none()
             && acc.addrs.iter().filter_map(|x| services.get(x)).any(|c| !c.services.is_empty() && !c.has(SVC_HANDS_FREE));
         out.push(acc.dev);
     }
     out
+}
+
+/// Fills levels from Sony's own channel: left, right and case, or one battery.
+fn apply_sony(list: &mut [BtDevice], levels: &HashMap<u64, super::sony::Level>) {
+    for d in list.iter_mut() {
+        let Some(l) = d.addr.and_then(|a| levels.get(&a)) else { continue };
+        if l.left.is_some() || l.right.is_some() {
+            d.left = l.left;
+            d.right = l.right;
+            d.case = l.case;
+        } else if d.battery.is_none() {
+            d.battery = l.single;
+        }
+        if d.charging.is_none() {
+            d.charging = l.charging;
+        }
+    }
 }
 
 /// Adds what Logitech devices report over HID++: the level (and charging) for a paired
@@ -1089,18 +1113,19 @@ pub fn debug_report() -> String {
     let _ = writeln!(o, "paired device nodes: {}", time(&|| format!("{} address(es)", paired_addrs().len())));
     let _ = writeln!(o, "endpoints one by one: {}", time(&|| format!("{} found", direct_aeps().len())));
     let _ = writeln!(o, "endpoint query, paired + protocol: {}", time(&|| format!("{:?} found", query_aeps(Filter::PairedBluetooth).map(|v| v.len()))));
-    let _ = writeln!(o, "endpoint query, protocol only: {}", time(&|| format!("{:?} found", query_aeps(Filter::Bluetooth).map(|v| v.len()))));
+    // "Protocol only" is left out: on some PCs it waits 30 s for network discovery.
     let _ = writeln!(o, "battery nodes: {}", time(&|| format!("{} found", battery_nodes().len())));
     let _ = writeln!(o, "classic services: {}", time(&|| format!("{} device(s)", classic_services().len())));
     let _ = writeln!(o, "audio endpoints: {}", time(&|| format!("{} endpoint(s)", super::btaudio::endpoints().len())));
     let _ = writeln!(o, "logitech hid++: {}", time(&|| format!("{} answered", super::logi::Logi::default().read().len())));
 
     let _ = writeln!(o, "\n== 1. What the Bluetooth page shows ==");
-    for d in read() {
+    let shown = read();
+    for d in &shown {
         let _ = writeln!(
             o,
-            "{} | kind {:?} | connected {} | battery {:?} | classic {} le {} | hands-free off {} | hands-free idle {} | mic off {} | receiver {} | container {}",
-            d.name, d.kind, d.connected, d.battery, d.classic, d.le, d.hands_free_off, d.hands_free_idle, d.mic_off, d.receiver, d.id
+            "{} | kind {:?} | connected {} | battery {:?} | classic {} le {} | hands-free off {} | hands-free idle {} | mic off {} | receiver {} | sony {} | container {}",
+            d.name, d.kind, d.connected, d.battery, d.classic, d.le, d.hands_free_off, d.hands_free_idle, d.mic_off, d.receiver, d.sony.is_some(), d.id
         );
     }
 
@@ -1210,6 +1235,20 @@ pub fn debug_report() -> String {
     super::logi::report(&mut o);
     for d in super::logi::Logi::default().read() {
         let _ = writeln!(o, "HID++ answer: {} | {:?} | battery {:?} | charging {:?} | receiver {} | container {}", d.name, d.kind, d.battery, d.charging, d.receiver, d.container.map(guid_string).unwrap_or_default());
+    }
+    let _ = writeln!(o, "\n== 8. Sony channel (left / right / case) ==");
+    let sonys: Vec<&BtDevice> = shown.iter().filter(|d| d.sony.is_some()).collect();
+    if sonys.is_empty() {
+        let _ = writeln!(o, "No paired device lists Sony's service.");
+    }
+    for d in sonys {
+        let (Some(addr), Some(svc)) = (d.addr, d.sony) else { continue };
+        if !d.connected {
+            let _ = writeln!(o, "{} | not connected, not asked", d.name);
+            continue;
+        }
+        let _ = writeln!(o, "{} | {addr:012x} | service {}", d.name, guid_string(svc));
+        o.push_str(&super::sony::probe(addr, svc));
     }
     o
 }
@@ -1517,6 +1556,7 @@ fn to_line(d: &BtDevice) -> String {
         d.addr.map_or(String::new(), |v| format!("{v:x}")),
         b(d.mic_off).into(),
         b(d.hands_free_idle).into(),
+        d.sony.map_or(String::new(), |v| format!("{v:032x}")),
     ]
     .join("\t")
 }
@@ -1546,6 +1586,7 @@ fn from_line(l: &str) -> Option<BtDevice> {
         addr: u64::from_str_radix(f[14], 16).ok(),
         mic_off: b(f[15]),
         hands_free_idle: b(f[16]),
+        sony: f.get(17).and_then(|v| u128::from_str_radix(v, 16).ok()),
     })
 }
 
@@ -1641,6 +1682,7 @@ fn spawn() -> Shared {
         let (m, cv) = &*t;
         let mut logi = super::logi::Logi::default();
         let mut helper = super::btmod::Helper::default();
+        let mut sony = super::sony::Sony::default();
         let demo_env = std::env::var_os("RESMON_BT_DEMO").is_some();
         // The last read before the helper's levels went in, and what was published from it:
         // new AirPods levels go out within seconds instead of waiting for the next read.
@@ -1651,19 +1693,23 @@ fn spawn() -> Shared {
             {
                 let mut st = m.lock().unwrap_or_else(|e| e.into_inner());
                 while !st.job {
-                    let wait = if helper.running() { HELPER_POLL } else { IDLE_STOP };
+                    let live = helper.running() || sony.running();
+                    let wait = if live { HELPER_POLL } else { IDLE_STOP };
                     let (g, _) = cv.wait_timeout(st, wait).unwrap_or_else(|e| e.into_inner());
                     st = g;
-                    if st.job || !helper.running() {
+                    if st.job || !live {
                         continue;
                     }
                     drop(st);
                     if asked.elapsed() >= IDLE_STOP {
-                        // Nobody looked for a while (Monitor closed): stop the helper's BLE scan.
+                        // Nobody looked for a while (Monitor closed): stop the helper's BLE scan
+                        // and close Sony's channels.
                         helper.tick(false);
+                        sony.tick(&[]);
                     } else {
                         let mut list = base.clone();
                         super::btmod::apply(&mut list, &helper.readings());
+                        apply_sony(&mut list, &sony.levels());
                         if list != shown {
                             shown = list.clone();
                             m.lock().unwrap_or_else(|e| e.into_inner()).done = Some(Arc::new(list));
@@ -1687,12 +1733,16 @@ fn spawn() -> Shared {
             } else {
                 let mut list = read_with(&mut logi);
                 helper.tick(list.iter().any(super::btmod::is_apple));
+                let wanted: Vec<(u64, u128)> =
+                    list.iter().filter(|d| d.connected && d.battery.is_none()).filter_map(|d| Some((d.addr?, d.sony?))).collect();
+                sony.tick(&wanted);
                 // An empty read can be the radio still starting: keep the last list then.
                 if !list.is_empty() && list != base {
                     save_cache(&list);
                 }
                 base = list.clone();
                 super::btmod::apply(&mut list, &helper.readings());
+                apply_sony(&mut list, &sony.levels());
                 shown = list.clone();
                 list
             };
