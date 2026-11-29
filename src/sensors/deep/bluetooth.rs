@@ -1703,6 +1703,17 @@ fn spawn() -> Shared {
         let mut logi = super::logi::Logi::default();
         let mut helper = super::btmod::Helper::default();
         let mut sony = super::sony::Sony::default();
+        // Receiver devices' levels from the last run, if it was recent.
+        let recent = std::fs::metadata(cache_path()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() < 6 * 3600);
+        if recent {
+            logi.seed(
+                load_cache()
+                    .into_iter()
+                    .filter(|d| d.receiver && d.battery.is_some())
+                    .map(|d| super::logi::LogiDev { key: String::new(), name: d.name, kind: d.kind, battery: d.battery, charging: d.charging, container: None, receiver: true })
+                    .collect(),
+            );
+        }
         let demo_env = std::env::var_os("RESMON_BT_DEMO").is_some();
         // The last read before the helper's levels went in, and what was published from it:
         // new AirPods levels go out within seconds instead of waiting for the next read.
@@ -1756,13 +1767,13 @@ fn spawn() -> Shared {
                 let wanted: Vec<(u64, u128)> =
                     list.iter().filter(|d| d.connected && d.battery.is_none()).filter_map(|d| Some((d.addr?, d.sony?))).collect();
                 sony.tick(&wanted);
-                // An empty read can be the radio still starting: keep the last list then.
-                if !list.is_empty() && list != base {
-                    save_cache(&list);
-                }
                 base = list.clone();
                 super::btmod::apply(&mut list, &helper.readings());
                 apply_sony(&mut list, &sony.levels());
+                // An empty read can be the radio still starting: keep the last list then.
+                if !list.is_empty() && list != shown {
+                    save_cache(&list);
+                }
                 shown = list.clone();
                 list
             };

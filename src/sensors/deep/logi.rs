@@ -56,12 +56,15 @@ const LONG_LEN: usize = 20;
 /// Logi Options+'s (it uses other ids).
 const SWID: u8 = 0x0E;
 /// One request's wait for its reply. A sleeping wireless device does not answer at all.
-const REPLY_MS: u64 = 160;
+const REPLY_MS: u64 = 250;
 /// A receiver slot that gave no answer is asked again only after this long.
 const SLOT_RETRY: Duration = Duration::from_secs(120);
-/// A device that answered within this long is asked on every read (a cable plugged in, a
-/// moment asleep), and its last level is kept meanwhile instead of vanishing.
-const KEEP: Duration = Duration::from_secs(180);
+/// A device that answered within this long is asked on every read (a cable plugged in,
+/// asleep), and its last level is kept meanwhile instead of vanishing.
+/// Wireless Logitech mice sleep within seconds of not being moved and then answer nothing
+/// (seen on Rajhans's MX Master 4 on its cable): the level a sleeping device last gave
+/// stays, as Logi Options+ shows it.
+const KEEP: Duration = Duration::from_secs(2 * 3600);
 /// USB device index of a device on a cable (not through a receiver slot).
 const WIRED: u8 = 0xFF;
 
@@ -92,6 +95,14 @@ pub struct Logi {
 }
 
 impl Logi {
+    /// Start from the levels the last run saw (a sleeping mouse answers nothing at start).
+    pub fn seed(&mut self, devs: Vec<LogiDev>) {
+        for d in devs {
+            let key = format!("seed#{}", d.name);
+            self.last.insert(key, (d, Instant::now()));
+        }
+    }
+
     /// Every Logitech device that answers right now.
     pub fn read(&mut self) -> Vec<LogiDev> {
         let mut out = Vec::new();
@@ -141,7 +152,8 @@ impl Logi {
         }
         let k = self.known.get(key)?.clone();
         let (battery, charging) = match k.battery {
-            Some((f, i)) => match read_battery(ch, idx, f, i) {
+            // A second try: a device waking up can miss the first.
+        Some((f, i)) => match read_battery(ch, idx, f, i).or_else(|| read_battery(ch, idx, f, i)) {
                 Some(b) => b,
                 None => {
                     // No reply: asleep, switched off or moved to another host.
