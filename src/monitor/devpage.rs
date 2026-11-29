@@ -3229,17 +3229,17 @@ mod tests {
             }
             assert!(tw(f.small, "Bluetooth settings") + s(8) <= s(150), "{}", ctx("Bluetooth settings"));
             assert!(tw(f.small, "Debug report") + s(8) <= s(120), "{}", ctx("Debug report"));
-            assert!(whole(&[f.cap, f.tiny], "Run as administrator", s(172) - s(26) - s(4)), "{}", ctx("Run as administrator"));
-            assert!(whole(&[f.cap, f.tiny], "Restart as administrator", s(200) - s(12)), "{}", ctx("Restart as administrator"));
+            assert!(whole(&[f.semi, f.small, f.tiny], "Run as administrator", s(172) - s(26) - s(4)), "{}", ctx("Run as administrator"));
+            assert!(whole(&[f.semi, f.small, f.tiny], "Restart as administrator", s(200) - s(12)), "{}", ctx("Restart as administrator"));
             assert!(whole(&[f.small, f.tiny], "Copy for my ISP", s(120) - s(12)), "{}", ctx("Copy for my ISP"));
-            assert!(whole(&[f.cap, f.tiny], "Scan again", s(96) - s(12)), "{}", ctx("Scan again"));
+            assert!(whole(&[f.semi, f.small, f.tiny], "Scan again", s(96) - s(12)), "{}", ctx("Scan again"));
             // Full speed page buttons (labels upper case outside Bento).
-            assert!(whole(&[f.cap, f.tiny], &up("Scan"), s(96) - s(16)), "{}", ctx("Scan"));
+            assert!(whole(&[f.semi, f.small, f.tiny], &up("Scan"), s(96) - s(16)), "{}", ctx("Scan"));
             for t in ["Get driver", "Working\u{2026}", "Scan again", "Windows Update", "Open NVIDIA app", "Open Intel app"] {
-                assert!(whole(&[f.cap, f.tiny], &up(t), s(150) - s(16)), "{}", ctx(t));
+                assert!(whole(&[f.semi, f.small, f.tiny], &up(t), s(150) - s(16)), "{}", ctx(t));
             }
             for t in ["Get driver", "Set 144 Hz", "Set 240 Hz"] {
-                assert!(whole(&[f.cap, f.tiny], &up(t), s(148) - s(16)), "{}", ctx(t));
+                assert!(whole(&[f.semi, f.small, f.tiny], &up(t), s(148) - s(16)), "{}", ctx(t));
             }
             // GPU engine names in their column, on the narrowest GPU card
             // (one of two columns at 720 DIP) and the page's Engines card.
