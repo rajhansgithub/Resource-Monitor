@@ -4,11 +4,11 @@
   a portable copy to try, and optionally the installer. Never touches the installed app or its data.
 
 .EXAMPLE
-  .\tools\local-check.ps1                 # test + build + startup guard + portable copy
-  .\tools\local-check.ps1 -Try            # same, then open the portable copy
+  .\tools\local-check.ps1                 # test + build + portable copy (no windows open)
+  .\tools\local-check.ps1 -Gui            # + startup guard: opens and closes the app for ~1 min
+  .\tools\local-check.ps1 -Try            # then open the portable copy
   .\tools\local-check.ps1 -Ref claude/x   # on a branch (or -Ref 57 for a pull request)
   .\tools\local-check.ps1 -Installer      # + dist\Setup_ResourceMonitor.exe (built, not run)
-  .\tools\local-check.ps1 -NoGui          # test + build + portable copy only
 
 .NOTES
   Portable copy: an exe whose name contains "portable" keeps its data in "<name>-data" beside it,
@@ -25,7 +25,7 @@ param(
   [string]$Ref,
   [switch]$Installer,
   [switch]$Try,
-  [switch]$NoGui,
+  [switch]$Gui,
   [switch]$NoTest,
   [string]$PortableDir
 )
@@ -145,7 +145,7 @@ function Get-InstalledExe {
 }
 
 # ---- 3. Startup + live data guard (CI's "Live data guard", shortened) ---------
-if (-not $NoGui) {
+if ($Gui) {
   $runBefore = (Get-ItemProperty $runKey -Name ResourceMonitor -ErrorAction SilentlyContinue).ResourceMonitor
   $installedExe = Get-InstalledExe
   $stopped = $false
