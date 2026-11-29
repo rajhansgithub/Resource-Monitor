@@ -4,7 +4,7 @@
 //! Every page has the same shape, because that is what people asked for: a row of device
 //! tabs, a one-line verdict in plain words, a big chart with a real scale and min / average
 //! / max, where hovering shows the app that was busiest at that second (click it for the
-//! app's menu), then cards of facts that reflow into 1 to 4 columns.
+//! app's menu), then cards of facts that reflow into 1 to 6 columns.
 //!
 //! A child module of `monitor`, so it draws with the same `Draw` helpers and palette.
 //! Extra history is kept only for the open device; the sensors read the device's deep
@@ -18,6 +18,8 @@ use crate::sensors::deep::{battery, display, net, space, AppNet, DeepLive, DeepS
 const TOPS: usize = HIST;
 /// Chart height, unscaled.
 const CHART_H: i32 = 250;
+/// Tallest the chart grows on a wide window, unscaled.
+const CHART_MAX_H: i32 = 380;
 /// Folder rows in the space card.
 const SPACE_ROWS: usize = 8;
 /// Rows in an apps card.
@@ -565,20 +567,13 @@ impl Monitor {
             return self.layout_bt(l, r, y);
         }
         // Chart.
-        let ch = if w < self.sc(560) { self.sc(200) } else { self.sc(CHART_H) };
+        // The chart grows taller on a wide window (11 % of the width, to 380 DIP).
+        let ch = if w < self.sc(560) { self.sc(200) } else { self.sc(CHART_H).max((w * 11 / 100).min(self.sc(CHART_MAX_H))) };
         self.dp.chart = Rect { l, t: y, r, b: y + ch };
         self.hits.push((self.dp.chart, Hit::Spike));
         y += ch + gap;
-        // Cards: masonry into 1-4 columns (each card goes to the shortest column).
-        let cols: i32 = if w < self.sc(720) {
-            1
-        } else if w < self.sc(1240) {
-            2
-        } else if w < self.sc(1720) {
-            3
-        } else {
-            4
-        };
+        // Cards: masonry into 1-4 columns, 6 on a wide window (each card goes to the shortest column).
+        let cols = sec_cols(w, self.dpi);
         let colw = (w - gap * (cols - 1)) / cols;
         let mut tops = vec![y; cols as usize];
         self.dp.cards.clear();
@@ -2503,7 +2498,15 @@ mod tests {
 
     /// Content widths of the Monitor page (DIP): the narrowest (720 DIP window,
     /// compact pane), both sides of every column break, and the widest.
-    const WIDTHS: [i32; 15] = [624, 640, 660, 700, 719, 720, 760, 840, 1000, 1239, 1240, 1500, 1719, 1720, 2400];
+    /// 3112 DIP is the owner's maximized 3456 px window at 100 % (less the pane and margins).
+    const WIDTHS: [i32; 19] = [624, 640, 660, 700, 719, 720, 760, 840, 1000, 1239, 1240, 1500, 1719, 1720, 2400, 2599, 2600, 3112, 3600];
+
+    /// Every window width a live resize passes through (2 DIP apart, plus the
+    /// layout breakpoints on both sides), from the narrowest window to 3600 DIP
+    /// (a maximized window on an ultrawide screen).
+    fn resize_sweep() -> impl Iterator<Item = i32> {
+        (624..=3600).step_by(2).chain(WIDTHS)
+    }
 
     /// A laptop with soldered LPDDR5: eight "slots" that differ only in the middle.
     fn lpddr(n: usize) -> Vec<Dimm> {
@@ -2521,6 +2524,9 @@ mod tests {
         assert_eq!(slot_labels(&["ChannelA-DIMM0", "ChannelB-DIMM0"]), ["A", "B"]);
         assert_eq!(slot_labels(&["DIMM 0", "DIMM 1"]), ["0", "1"]);
         assert_eq!(slot_labels(&["DIMM_A1"]), ["A1"]);
+        // Soldered LPDDR: every device locator "DIMM 0", told apart by bank or number (hw::unique_slots).
+        assert_eq!(slot_labels(&["P0 CHANNEL A DIMM 0", "P0 CHANNEL B DIMM 0", "P0 CHANNEL C DIMM 0"]), ["A", "B", "C"]);
+        assert_eq!(slot_labels(&["DIMM 0 #1", "DIMM 0 #2", "DIMM 0 #3"]), ["1", "2", "3"]);
         assert_eq!(size_short("12.0 GB"), ("12 GB".to_string(), "12G".to_string()));
         assert_eq!(size_short("1.00 TB"), ("1 TB".to_string(), "1T".to_string()));
     }
@@ -2542,7 +2548,7 @@ mod tests {
                 hw.mem_type = "LPDDR5".into();
                 let slots: Vec<&str> = m.det.hw.dimms.iter().map(|d| d.slot.as_str()).collect();
                 let short = slot_labels(&slots);
-                for dip in WIDTHS {
+                for dip in resize_sweep() {
                     let w = s(dip);
                     let mut cols_w = Vec::new();
                     m.view = None;
@@ -2633,7 +2639,7 @@ mod tests {
             let s = |v: i32| (v * dpi as i32 + 48) / 96;
             let mut m = Monitor::new();
             m.det.core_pct = vec![1.0; 16];
-            for dip in WIDTHS {
+            for dip in resize_sweep() {
                 m.view = None;
                 m.layout(dpi, 0, s(dip), 0);
                 let bx = |k: Sec| m.boxes.iter().find(|b| b.0 == k).map(|b| b.1).expect("card");
@@ -2665,5 +2671,107 @@ mod tests {
             }
         });
     }
-}
 
+    // ---- wide windows: every Monitor page fills the width it is given
+
+    fn overlaps(a: &Rect, b: &Rect) -> bool {
+        a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b
+    }
+
+    /// Cards that tile `0..w`: inside it, reaching both edges, every row ending
+    /// at the right edge (no empty band beside the last card), never overlapping.
+    fn assert_fills(ctx: &str, cards: &[Rect], w: i32, rows_full: bool) {
+        assert!(!cards.is_empty(), "{ctx}: no cards");
+        for c in cards {
+            assert!(c.l >= 0 && c.r <= w && c.r > c.l && c.b > c.t, "{ctx}: card {c:?} outside 0..{w}");
+        }
+        assert_eq!(cards.iter().map(|c| c.l).min(), Some(0), "{ctx}: left edge");
+        assert_eq!(cards.iter().map(|c| c.r).max(), Some(w), "{ctx}: right edge");
+        if rows_full {
+            for c in cards {
+                let right = cards.iter().filter(|o| o.t == c.t).map(|o| o.r).max().unwrap();
+                assert_eq!(right, w, "{ctx}: row at y {} ends at {right}", c.t);
+            }
+        }
+        for (i, a) in cards.iter().enumerate() {
+            for b in &cards[i + 1..] {
+                assert!(!overlaps(a, b), "{ctx}: {a:?} overlaps {b:?}");
+            }
+        }
+    }
+
+    /// A machine with a bit of everything, so every page has its cards.
+    fn full_machine(dpi: u32, f: &ViewFonts) -> Monitor {
+        let mut m = Monitor::new();
+        m.tab_font = f.small;
+        m.semi_font = f.semi;
+        m.num_font = f.small;
+        m.num_sm_font = f.small;
+        m.dpi = dpi;
+        m.det.core_pct = vec![1.0; 16];
+        m.det.engines = vec![("3D".into(), 1.0), ("Copy".into(), 0.0), ("Video Decode".into(), 0.0)];
+        m.snap.gpu = Some(1.0);
+        m.det.disks = (0..2).map(|i| crate::sensors::detail::DiskStat { name: format!("Disk {i}"), num: Some(i), ..Default::default() }).collect();
+        m.det.adapters = vec![Default::default(); 2];
+        let hw = std::sync::Arc::make_mut(&mut m.det.hw);
+        hw.dimms = lpddr(4);
+        m
+    }
+
+    /// The reported case: the Monitor page maximized on a 3456 px wide window
+    /// (and every other width to 3600 DIP, at 100 / 150 / 200 %): the
+    /// Overview's tiles and cards, every device page's chart and cards, and the
+    /// Bluetooth page in each layout reach the right edge of the content, with
+    /// no card overlapping another.
+    #[test]
+    fn monitor_pages_fill_wide_windows() {
+        assert!(crate::fonts::ready(), "bundled fonts did not load");
+        for dpi in [96u32, 144, 192] {
+            let s = |v: i32| (v * dpi as i32 + 48) / 96;
+            let fs = crate::settings_ui::Fonts::for_look(dpi, Look::Lime);
+            let f = fs.view();
+            let mut m = full_machine(dpi, &f);
+            let pages = [Dev::Cpu, Dev::Mem, Dev::Gpu, Dev::Disk(0), Dev::Display(0), Dev::Net, Dev::Battery];
+            for dip in (624..=3600).step_by(4).chain(WIDTHS) {
+                let w = s(dip);
+                let ctx = |what: &str| format!("{what}, {dip} DIP at {dpi} dpi");
+                m.view = None;
+                m.det.deep.bt = Default::default();
+                m.layout(dpi, 0, w, 0);
+                let vits: Vec<Rect> = m.vits.iter().map(|v| v.1).collect();
+                assert_fills(&ctx("Overview tiles"), &vits, w, true);
+                let boxes: Vec<Rect> = m.boxes.iter().map(|b| b.1).collect();
+                assert_fills(&ctx("Overview cards"), &boxes, w, true);
+                if dip >= 2600 {
+                    // CPU, memory, GPU, disks and network side by side
+                    let t = m.boxes.iter().find(|b| b.0 == Sec::Cpu).unwrap().1.t;
+                    assert_eq!(m.boxes.iter().filter(|b| b.1.t == t).count(), 5, "{}", ctx("one row of devices"));
+                }
+                for d in pages {
+                    m.view = Some(d);
+                    m.layout(dpi, 0, w, 0);
+                    let c = m.dp.chart;
+                    assert_eq!((c.l, c.r), (0, w), "{}", ctx(&format!("{d:?} chart")));
+                    let cards: Vec<Rect> = m.dp.cards.iter().map(|c| c.1).collect();
+                    assert_fills(&ctx(&format!("{d:?} cards")), &cards, w, false);
+                    assert!(cards.iter().all(|r| r.t >= c.b), "{}", ctx(&format!("{d:?} cards under the chart")));
+                }
+                for n in [1usize, 3, 7] {
+                    let devs = (0..n).map(|i| crate::sensors::deep::bluetooth::BtDevice { name: format!("Device {i}"), battery: Some(50), connected: true, ..Default::default() });
+                    m.det.deep.bt = std::sync::Arc::new(devs.collect());
+                    m.view = Some(Dev::Bluetooth);
+                    for lay in 0..btpage::BT_LAYOUTS.len() as u8 {
+                        m.bt_layout = lay;
+                        m.layout(dpi, 0, w, 0);
+                        let b = &m.dp.bt;
+                        let mut cards: Vec<Rect> = b.tiles.iter().map(|t| t.1).collect();
+                        cards.extend(b.list);
+                        cards.extend(b.hero.map(|h| h.1));
+                        assert_fills(&ctx(&format!("Bluetooth layout {lay}, {n} devices")), &cards, w, true);
+                    }
+                }
+            }
+            fs.free();
+        }
+    }
+}
