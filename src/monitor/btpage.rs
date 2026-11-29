@@ -115,7 +115,9 @@ fn note(d: &BtDevice) -> String {
         return state(d);
     }
     if crate::sensors::deep::btmod::is_apple(d) {
-        return if !crate::sensors::deep::btmod::available() {
+        return if !crate::sensors::deep::btmod::enabled() {
+            "No level \u{00B7} AirPods add-on is off in Settings > Modules".into()
+        } else if !crate::sensors::deep::btmod::available() {
             "No level \u{00B7} get AirPods L / R levels above".into()
         } else if d.connected {
             "Waiting for the AirPods signal".into()
@@ -251,7 +253,8 @@ impl Monitor {
     /// The module button's label, when it has something to offer.
     pub(super) fn bt_module_label(&self) -> Option<&'static str> {
         use crate::sensors::deep::btmod::{available, is_apple, Get};
-        if !self.bt().iter().any(is_apple) || available() {
+        // Switched off on the Modules page: nothing to offer here.
+        if !self.bt().iter().any(is_apple) || available() || !crate::sensors::deep::btmod::enabled() {
             return None;
         }
         match self.bt_get.lock().map(|g| g.clone()).unwrap_or_default() {

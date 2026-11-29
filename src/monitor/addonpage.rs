@@ -789,7 +789,7 @@ impl Draw<'_> {
 }
 
 /// Microphone outline (capsule, cradle, stem); filled when in use.
-fn mic_glyph(cv: &mut Canvas, cx: f32, cy: f32, r: f32, c: Rgba, on: bool, th: f32) {
+pub(crate) fn mic_glyph(cv: &mut Canvas, cx: f32, cy: f32, r: f32, c: Rgba, on: bool, th: f32) {
     let cap = crate::util::Rect { l: (cx - r * 0.3) as i32, t: (cy - r * 0.8) as i32, r: (cx + r * 0.3) as i32, b: (cy + r * 0.3) as i32 };
     if on {
         cv.fill_round(cap, r * 0.3, c);

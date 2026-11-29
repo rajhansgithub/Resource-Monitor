@@ -509,6 +509,7 @@ pub fn create(hinst: HINSTANCE, after_update: bool) -> Option<()> {
         let dark = effective_dark(s.theme);
         crate::look::set_dark(dark);
         set_accents(&s);
+        crate::sensors::deep::btmod::set_enabled(s.mod_bt_extras);
         let mut a = Box::new(App {
             hwnd,
             popup: std::ptr::null_mut(),
@@ -1192,6 +1193,7 @@ impl App {
     fn apply_settings(&mut self) {
         crate::look::set(self.m.s.look.unwrap_or(crate::look::Look::Lime));
         set_accents(&self.m.s);
+        crate::sensors::deep::btmod::set_enabled(self.m.s.mod_bt_extras);
         crate::settings_ui::apply_menu_theme(self.m.s.theme, self.hwnd);
         self.need_locate = true;
         self.m.dark = effective_dark(self.m.s.theme);
@@ -1844,6 +1846,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 crate::settings_ui::open(a, crate::nav::Page::Monitor);
                 return 0;
             }
+            if w == 5 {
+                crate::settings_ui::open(a, crate::nav::Page::Modules);
+                return 0;
+            }
             if w == 3 {
                 a.open_insights();
                 return 0;
@@ -2028,9 +2034,14 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 /// elevated process can read (SATA SMART, per-app network bytes). This instance closes once
 /// the new one has started; if the prompt is declined nothing changes.
 pub fn restart_elevated() {
+    restart_elevated_on("--monitor");
+}
+
+/// Restart as administrator and open the page `page_arg` names (`--monitor`, `--modules`).
+pub fn restart_elevated_on(page_arg: &str) {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     let Ok(exe) = std::env::current_exe() else { return };
-    let (verb, file, args) = (wide("runas"), wide(&exe.display().to_string()), wide("--elevated --monitor"));
+    let (verb, file, args) = (wide("runas"), wide(&exe.display().to_string()), wide(&format!("--elevated {page_arg}")));
     // SAFETY: NUL-terminated strings that outlive the call.
     let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), args.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) };
     if r as isize > 32 {

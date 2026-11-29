@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use windows_sys::Win32::Graphics::Gdi::HFONT;
 
 mod addonpage;
+pub(crate) use addonpage::mic_glyph;
 mod btpage;
 mod devpage;
 mod speedpage;
@@ -379,7 +380,7 @@ pub struct Monitor {
     /// Earbud "battery on, mic off" fix in progress / its outcome.
     bt_fix: btpage::FixState,
     /// Download of the Bluetooth helper module (AirPods per-bud levels).
-    bt_get: crate::sensors::deep::btmod::GetState,
+    pub(crate) bt_get: crate::sensors::deep::btmod::GetState,
     /// Full speed page.
     sp: speedpage::SpeedState,
     /// Laid out and drawn as the Full speed page instead of the Monitor page.
