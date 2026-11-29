@@ -39,7 +39,8 @@ pub fn show(a: &mut App, text: &str, pct: Option<f32>, activate: bool) {
     unsafe {
         if a.upd.is_null() {
             let tb = a.primary_taskbar();
-            let dpi = tb.map_or(96, |t| t.dpi);
+            // Sized for the monitor of the strip it sits above (like the hover popup).
+            let dpi = a.anchor().map_or(tb.map_or(96, |t| t.dpi), |x| (x.2 * 96.0).round() as u32);
             let sc = |v: i32| v * dpi as i32 / 96;
             let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
             let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
@@ -47,6 +48,7 @@ pub fn show(a: &mut App, text: &str, pct: Option<f32>, activate: bool) {
             AdjustWindowRectExForDpi(&mut rc, style, 0, ex, dpi);
             let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
             let work = tb.map(|t| t.work).unwrap_or(Rect { l: 0, t: 0, r: 1280, b: 720 });
+            let (x, y) = crate::popup::place(a, w, h).unwrap_or((work.r - w - sc(16), work.b - h - sc(16)));
             let cls = wide(CLASS);
             let title = wide("Resource Monitor \u{2014} Update");
             a.upd = CreateWindowExW(
@@ -54,8 +56,8 @@ pub fn show(a: &mut App, text: &str, pct: Option<f32>, activate: bool) {
                 cls.as_ptr(),
                 title.as_ptr(),
                 style,
-                work.r - w - sc(16),
-                work.b - h - sc(16),
+                x,
+                y,
                 w,
                 h,
                 std::ptr::null_mut(),
@@ -67,16 +69,43 @@ pub fn show(a: &mut App, text: &str, pct: Option<f32>, activate: bool) {
                 return;
             }
             style_window(a.upd, a.dark);
+            snap(a);
             ShowWindow(a.upd, if activate { SW_SHOWNORMAL } else { SW_SHOWNOACTIVATE });
         } else {
             InvalidateRect(a.upd, std::ptr::null(), 0);
             if activate {
+                // User asked again: back to its spot above the strip.
+                snap(a);
                 ShowWindow(a.upd, SW_SHOWNORMAL);
             }
         }
         if activate {
             SetForegroundWindow(a.upd);
         }
+    }
+}
+
+/// Put the window where the hover popup goes: same gap to the taskbar, right
+/// above the strip. Measured on the visible frame (DWM bounds), so invisible
+/// borders don't widen the gap.
+fn snap(a: &App) {
+    let Some(outer) = window_rect(a.upd) else {
+        return;
+    };
+    let vis = crate::taskbar::visible_bounds(a.upd).unwrap_or(outer);
+    let Some((x, y)) = crate::popup::place(a, vis.w(), vis.h()) else {
+        return;
+    };
+    unsafe {
+        SetWindowPos(
+            a.upd,
+            std::ptr::null_mut(),
+            x - (vis.l - outer.l),
+            y - (vis.t - outer.t),
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
 }
 
