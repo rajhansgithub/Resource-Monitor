@@ -827,6 +827,16 @@ impl Monitor {
         self.slot_short.borrow()
     }
 
+    /// Name drawn under memory slot tile `i`, `avail` px wide in `font`: the
+    /// short form (`slot_labels`, "P0 CHANNEL A DIMM 0" -> "A") in every
+    /// layout, wide or narrow, so the tiles read alike everywhere; ellipsized
+    /// only when even that does not fit.
+    pub(crate) fn slot_label(&self, i: usize, font: HFONT, avail: i32) -> String {
+        let short = self.slot_short();
+        let name = short.1.get(i).map(String::as_str).or_else(|| self.det.hw.dimms.get(i).map(|d| d.slot.as_str())).unwrap_or("");
+        crate::render::ellipsize(font, name, avail).into_owned()
+    }
+
     /// Height of the memory slots block (caption, tiles, maker line) at width `w`.
     pub(crate) fn dimm_h(&self, w: i32) -> i32 {
         let (_, rows, _) = self.dimm_grid(w);
@@ -2188,9 +2198,6 @@ impl Draw<'_> {
         let th = self.s(DIMM_H);
         let (cols, rows, bw) = self.m.dimm_grid(r - l);
         let avail = bw - self.s(8);
-        // Slot names: in full when every one fits, else the part that tells
-        // them apart ("ChannelA-DIMM0" -> "A0") for all of them alike.
-        let short = hw.dimms.iter().any(|d| cv.measure(self.f.tiny, &d.slot).0 > avail).then(|| self.m.slot_short());
         let ram = self.acc(Metric::Ram);
         for (i, dm) in hw.dimms.iter().enumerate() {
             let (cx, cy) = (i as i32 % cols, i as i32 / cols);
@@ -2221,8 +2228,7 @@ impl Draw<'_> {
                 let (f, e) = cv.fit_text(&[self.f.tiny], "Empty", avail);
                 self.text_c(cv, f, &e, (b.l + b.r) / 2, b.t + self.s(18), self.col.dim);
             }
-            let name = short.as_ref().and_then(|v| v.1.get(i)).map_or(dm.slot.as_str(), |s| s.as_str());
-            let sl = cv.ellipsize(self.f.tiny, name, avail);
+            let sl = self.m.slot_label(i, self.f.tiny, avail);
             self.text_c(cv, self.f.tiny, &sl, (b.l + b.r) / 2, b.t + self.s(36), self.col.dim);
         }
         // Maker and part number of the sticks (they usually match).

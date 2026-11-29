@@ -572,6 +572,18 @@ pub(crate) struct Fonts {
 }
 
 
+/// Width of the headline of an Overview summary card `w` px wide at `dpi`:
+/// right of the glyph, left of the chevron (the tone pill sits on the title line).
+pub(crate) fn summary_text_w(w: i32, dpi: u32) -> i32 {
+    w - ((CARD_PAD + 36 + 48) * dpi as i32 + 48) / 96
+}
+
+/// An Overview headline in `font` across `w` px: whole on one or two lines
+/// (ellipsized only past the second).
+pub(crate) fn summary_lines(font: HFONT, headline: &str, w: i32) -> Vec<String> {
+    crate::render::wrap_lines(font, headline, w, 2)
+}
+
 /// `want` if the system has it, else `fallback`.
 pub(crate) fn pick_face(want: &'static str, fallback: &'static str) -> &'static str {
     unsafe {
@@ -1964,7 +1976,7 @@ impl Ui {
             }
             // The cards above the first heading of Overview (Insights switch) stay full width.
             let n_cols = if class == grid::Class::Overview && !seen_head { 1 } else { cols_n };
-            y = self.flow(&mut run, l, r, y, n_cols, class == grid::Class::List, &mut controls, &mut blocks);
+            y = self.flow(&mut run, l, r, y, n_cols, class, &mut controls, &mut blocks);
             match d {
                 Def::Heading(t) => {
                     seen_head = true;
@@ -2083,7 +2095,7 @@ impl Ui {
             }
         }
         let n_cols = if class == grid::Class::Overview && !seen_head { 1 } else { cols_n };
-        y = self.flow(&mut run, l, r, y, n_cols, class == grid::Class::List, &mut controls, &mut blocks);
+        y = self.flow(&mut run, l, r, y, n_cols, class, &mut controls, &mut blocks);
         self.content_h = y + self.sc(24);
         self.controls = controls;
         self.blocks = blocks;
@@ -2151,26 +2163,46 @@ impl Ui {
     /// follows the reading order. Returns the y for what comes next.
     /// On the Metrics page (`list`) the cards of the ordered list fill the
     /// columns top to bottom (`grid::place_down`), so up and down still mean up
-    /// and down; any other card goes in the grid.
+    /// and down; any other card goes in the grid. A short last row of the
+    /// grid keeps its cells one column wide (`grid::place_cells`), except on
+    /// Overview, where the summaries spread over the row.
     #[allow(clippy::too_many_arguments)]
-    fn flow(&self, run: &mut Vec<Def>, l: i32, r: i32, mut y: i32, n: usize, list: bool, controls: &mut Vec<Control>, blocks: &mut Vec<Block>) -> i32 {
+    fn flow(&self, run: &mut Vec<Def>, l: i32, r: i32, mut y: i32, n: usize, class: grid::Class, controls: &mut Vec<Control>, blocks: &mut Vec<Block>) -> i32 {
+        let list = class == grid::Class::List;
+        let stretch = class == grid::Class::Overview;
         let is_list = |d: &Def| list && matches!(d, Def::Card { cells, .. } if cells.iter().any(|c| matches!(c, Cell::Ctl { id, .. } if (ID_MTOG..ID_MDN + 20).contains(id))));
         while !run.is_empty() {
             let first = is_list(&run[0]);
             let len = run.iter().take_while(|d| is_list(d) == first).count();
             let mut seg: Vec<Def> = run.drain(..len).collect();
-            y = self.flow_seg(&mut seg, l, r, y, n, first, controls, blocks);
+            y = self.flow_seg(&mut seg, l, r, y, n, first, stretch, controls, blocks);
         }
         y
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn flow_seg(&self, run: &mut Vec<Def>, l: i32, r: i32, y: i32, n: usize, down: bool, controls: &mut Vec<Control>, blocks: &mut Vec<Block>) -> i32 {
+    fn flow_seg(&self, run: &mut Vec<Def>, l: i32, r: i32, y: i32, n: usize, down: bool, stretch: bool, controls: &mut Vec<Control>, blocks: &mut Vec<Block>) -> i32 {
+        let g = grid::gap(n, self.dpi);
         let (cells, bottom) = if down {
-            grid::place_down(l, r, n, grid::gap(n, self.dpi), y, run.len(), self.sc(ROW_H))
+            grid::place_down(l, r, n, g, y, run.len(), self.sc(ROW_H))
         } else {
             let heights: Vec<i32> = run.iter().map(|d| if matches!(d, Def::Summary(_)) { self.sc(SUMMARY_H) } else { self.sc(ROW_H) }).collect();
-            grid::place(l, r, n, grid::gap(n, self.dpi), y, &heights)
+            let (cells, bottom) = grid::place_cells(l, r, n, g, y, &heights, stretch);
+            // A summary whose headline needs two lines at its width grows by
+            // one line, and its row with it (every card of a row alike).
+            if run.iter().any(|d| matches!(d, Def::Summary(_))) {
+                let heights: Vec<i32> = run
+                    .iter()
+                    .zip(&cells)
+                    .map(|(d, c)| match d {
+                        Def::Summary(i) => self.summary_h(Page::of_panel(*i), c.2 - c.0),
+                        _ => self.sc(ROW_H),
+                    })
+                    .collect();
+                grid::place_cells(l, r, n, g, y, &heights, stretch)
+            } else {
+                (cells, bottom)
+            }
         };
         for (d, c) in run.drain(..).zip(cells) {
             let rect = Rect { l: c.0, t: c.1, r: c.2, b: c.3 };
@@ -3200,22 +3232,38 @@ impl Ui {
             let (tw, _) = cv.measure(f.small, view::tone_label(pn.tone));
             let pw = self.sc(10 + 8 + 6 + 12) + tw;
             let px = right - pw;
-            // Centred on the card, in line with the chevron.
-            view::draw_pill(cv, &f.view(), &p.view(), self.dpi, px, cy - self.sc(12), pn.tone);
+            // In line with the title, so the headline below has the card's width.
+            view::draw_pill(cv, &f.view(), &p.view(), self.dpi, px, ty + sh / 2 - self.sc(12), pn.tone);
             title_r = px - self.sc(12);
         }
         let t = cv.ellipsize(f.semi, panel.map_or(pg.title(), |pn| pn.title), title_r - tx);
         cv.text(f.semi, &t, tx, ty, c_main);
-        let (headline, fact) = match panel {
+        let (headline, fact) = self.summary_text(Some(pg));
+        let bh = cv.measure(f.body, "Ag").1;
+        let mut hy = ty + sh + self.sc(6);
+        // The headline whole, on up to two lines (the layout made the card tall enough).
+        for line in summary_lines(f.body, headline, summary_text_w(r.r - r.l, self.dpi)) {
+            cv.text(f.body, &line, tx, hy, c_main);
+            hy += bh;
+        }
+        let s = cv.ellipsize(f.small, fact, right - tx);
+        cv.text(f.small, &s, tx, hy + self.sc(2), c_dim);
+    }
+
+    /// Headline and first fact of the Overview card for `pg` (an Insights page).
+    fn summary_text(&self, pg: Option<Page>) -> (&str, &str) {
+        match pg.and_then(|pg| pg.panel()).filter(|_| self.ins_on).and_then(|i| self.panels.get(i)) {
             Some(pn) => (pn.headline.as_str(), pn.lines.first().map_or("", |s| s.as_str())),
             None => ("Insights is off", "Turn on Insights above to see this."),
-        };
-        let bh = cv.measure(f.body, "Ag").1;
-        let hy = ty + sh + self.sc(6);
-        let h = cv.ellipsize(f.body, headline, title_r - tx);
-        cv.text(f.body, &h, tx, hy, c_main);
-        let s = cv.ellipsize(f.small, fact, title_r - tx);
-        cv.text(f.small, &s, tx, hy + bh + self.sc(2), c_dim);
+        }
+    }
+
+    /// Height of the Overview card for `pg` at width `w`: one body line more
+    /// when its headline wraps to two.
+    fn summary_h(&self, pg: Option<Page>, w: i32) -> i32 {
+        let (headline, _) = self.summary_text(pg);
+        let lines = summary_lines(self.fonts.body, headline, summary_text_w(w, self.dpi)).len().max(1) as i32;
+        self.sc(SUMMARY_H) + (lines - 1) * crate::render::measure_text(self.fonts.body, "Ag").1
     }
 
     /// Compact pane: the hovered item's name, beside it.
@@ -5086,8 +5134,71 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn class_differs_from_the_app_window() {
         assert_ne!(super::CLASS, crate::app::MAIN_CLASS);
+    }
+
+    /// The reported bug: at 3456 px five summary cards share the row and the
+    /// headline was cut ("Windows Defender caused 2 of t…"). The headline now
+    /// wraps to two lines: a long worst-case sentence is whole (no ellipsis)
+    /// on at most two lines inside every summary card, at every content width
+    /// from the narrowest window to 3600 DIP, in every look and scale.
+    #[test]
+    fn summary_headline_fits_on_two_lines_at_every_width() {
+        const WORST: [&str; 3] = [
+            "Kernel pool +0.5 GB a day for 5 days. A driver is leaking. A restart buys time.",
+            "3 spikes today. Windows Defender caused 2 of them.",
+            "Lost 14% in 8h. Awake 22% of the time. Microsoft Teams was busy.",
+        ];
+        assert!(crate::fonts::ready(), "bundled fonts did not load");
+        let tw = |f: HFONT, s: &str| crate::render::measure_text(f, s).0;
+        for dpi in [96u32, 120, 144, 192] {
+            let s = |v: i32| (v * dpi as i32 + 48) / 96;
+            for look in crate::look::Look::ALL {
+                let f = Fonts::for_look(dpi, look);
+                for d in (624..=3600).step_by(2).chain([3456 - 16 - 296 - 48]) {
+                    let (l, r) = (s(24), s(24) + s(d));
+                    let n = grid::card_cols(grid::Class::Overview, r - l, dpi);
+                    let (cells, _) = grid::place(l, r, n, grid::gap(n, dpi), 0, &[s(SUMMARY_H); 5]);
+                    for c in &cells {
+                        let w = summary_text_w(c.2 - c.0, dpi);
+                        for h in WORST {
+                            let lines = summary_lines(f.body, h, w);
+                            let ctx = format!("{look:?} {dpi} dpi, {d} DIP, {n} columns, card {} px: {lines:?}", c.2 - c.0);
+                            assert!(!lines.is_empty() && lines.len() <= 2, "{ctx}");
+                            assert_eq!(lines.join(" "), h, "{ctx}: not whole");
+                            for line in &lines {
+                                assert!(tw(f.body, line) <= w, "{ctx}: {line} is {} px of {w}", tw(f.body, line));
+                            }
+                        }
+                    }
+                }
+                f.free();
+            }
+        }
+    }
+
+    /// Word wrap keeps whole words, never runs past the width and ellipsizes
+    /// only what does not fit in the last line.
+    #[test]
+    fn wrap_lines_breaks_at_words() {
+        assert!(crate::fonts::ready(), "bundled fonts did not load");
+        let f = Fonts::for_look(96, crate::look::Look::Bento);
+        let tw = |s: &str| crate::render::measure_text(f.body, s).0;
+        let one = "Full power. Nothing is holding this PC back.";
+        assert_eq!(crate::render::wrap_lines(f.body, one, tw(one), 2), vec![one.to_string()]);
+        let w = tw(one) * 6 / 10;
+        let two = crate::render::wrap_lines(f.body, one, w, 2);
+        assert_eq!(two.len(), 2);
+        assert_eq!(two.join(" "), one);
+        let cut = crate::render::wrap_lines(f.body, one, tw(one) / 3, 2);
+        assert_eq!(cut.len(), 2);
+        assert!(cut[1].ends_with('\u{2026}'));
+        assert!(cut.iter().all(|l| tw(l) <= tw(one) / 3));
+        assert!(crate::render::wrap_lines(f.body, "", 100, 2).is_empty());
+        f.free();
     }
 }
