@@ -105,8 +105,8 @@ pub(super) struct DevPage {
     pub(super) part: Rect,
     chart: Rect,
     cards: Vec<(Card, Rect)>,
-    /// Drives page: one card per PhysicalDrive number.
-    pub(super) drives: Vec<(u32, Rect)>,
+    /// Drives / Displays page: one card per drive or screen.
+    pub(super) units: Vec<(Dev, Rect)>,
     /// "What fills this drive" scan of the open disk (runs on its own thread).
     scan: Option<space::Scan>,
     scan_root: String,
@@ -200,10 +200,52 @@ fn dev_label(_m: &Monitor, d: Dev) -> String {
         Dev::Mem => "Memory".into(),
         Dev::Gpu => "GPU".into(),
         Dev::Disk(_) => "Drives".into(),
-        Dev::Display(i) => format!("Display {}", i + 1),
+        Dev::Display(_) => "Displays".into(),
         Dev::Net => "Network".into(),
         Dev::Battery => "Battery".into(),
         Dev::Bluetooth => "Bluetooth".into(),
+    }
+}
+
+/// One screen as its card on the Displays page shows it.
+struct ScreenInfo {
+    name: String,
+    w: u32,
+    h: u32,
+    /// Refresh set in Windows, Hz.
+    set: f32,
+    /// Fastest the panel says it can go (EDID range limits), Hz.
+    max: Option<f32>,
+    /// Measured refresh (the open screen only).
+    measured: Option<f32>,
+    signal: String,
+    hdr: String,
+    link: String,
+    primary: bool,
+    diag: Option<f32>,
+    glyph: Glyph,
+}
+
+impl ScreenInfo {
+    /// Set noticeably below what the panel can do (a real mode, not a virtual 1 Hz one).
+    fn below_max(&self) -> bool {
+        self.max.is_some_and(|m| self.set >= 20.0 && m >= self.set + 5.0)
+    }
+}
+
+/// The screen's own shape: a laptop panel, a TV (40 in and up), an ultrawide (21:9 and wider),
+/// a portrait (rotated) monitor, else a monitor.
+fn screen_glyph(connector: &str, w: u32, h: u32, diag: Option<f32>) -> Glyph {
+    if connector == "Internal" {
+        Glyph::Laptop
+    } else if diag.is_some_and(|d| d >= 40.0) {
+        Glyph::Tv
+    } else if h > w {
+        Glyph::Portrait
+    } else if h > 0 && w as f32 / h as f32 >= 2.1 {
+        Glyph::Ultrawide
+    } else {
+        Glyph::Display
     }
 }
 
@@ -447,9 +489,12 @@ impl Monitor {
         if let Some(n) = self.view_disk().or_else(|| self.drive_nums().first().copied()) {
             v.push(Dev::Disk(n));
         }
-        let screens = self.st().screens.len().max(self.det.hw.displays.len());
-        for i in 0..screens {
-            v.push(Dev::Display(i as u32));
+        // One Displays page: every screen is a card on it, the open one's tab stands for all.
+        if self.screen_count() > 0 || matches!(self.view, Some(Dev::Display(_))) {
+            v.push(match self.view {
+                Some(d @ Dev::Display(_)) => d,
+                _ => Dev::Display(0),
+            });
         }
         v.push(Dev::Net);
         if self.snap.battery.is_some() {
@@ -619,9 +664,19 @@ impl Monitor {
         // Chart.
         // The chart grows taller on a wide window (11 % of the width, to 380 DIP).
         let ch = if w < self.sc(560) { self.sc(200) } else { self.sc(CHART_H).max((w * 11 / 100).min(self.sc(CHART_MAX_H))) };
-        self.dp.drives.clear();
-        if let Dev::Disk(sel) = dev {
-            return self.layout_drives(l, r, y, sel, ch);
+        self.dp.units.clear();
+        match dev {
+            Dev::Disk(_) => {
+                let units = self.drive_nums().into_iter().map(Dev::Disk).collect();
+                let h = self.drive_card_h();
+                return self.layout_units(l, r, y, units, h, ch);
+            }
+            Dev::Display(_) => {
+                let units = (0..self.screen_count() as u32).map(Dev::Display).collect();
+                let h = self.screen_card_h();
+                return self.layout_units(l, r, y, units, h, ch);
+            }
+            _ => {}
         }
         // The part itself left of the chart, as wide as its content (it differs per page);
         // the chart takes the rest. A narrow window puts it above the chart.
@@ -645,19 +700,18 @@ impl Monitor {
         self.masonry(l, r, y, cards)
     }
 
-    /// Drives page: a card per drive in rows of equal cards (1-4 a row, by width); the open
-    /// drive's chart and cards right under its row, then the remaining rows.
-    fn layout_drives(&mut self, l: i32, r: i32, y0: i32, sel: u32, ch: i32) -> i32 {
+    /// Drives / Displays page: a card per unit in rows of equal cards `h` tall (1-4 a row, by
+    /// width); the open one's chart and cards right under its row, then the remaining rows.
+    fn layout_units(&mut self, l: i32, r: i32, y0: i32, nums: Vec<Dev>, h: i32, ch: i32) -> i32 {
         let gap = self.sc(12);
         let w = r - l;
         self.dp.part = Rect::default();
-        let nums = self.drive_nums();
+        let sel = self.view;
         let n = nums.len().max(1) as i32;
         let fit = ((w + gap) / (self.sc(DRIVE_MIN_W) + gap)).clamp(1, 4);
         // Balanced rows: 5 drives in a 4-wide window are 3 + 2, not 4 + 1.
         let rows = (n + fit - 1) / fit;
         let cols = ((n + rows - 1) / rows).max(1) as usize;
-        let h = self.drive_card_h();
         let mut y = y0;
         let mut detail = false;
         for chunk in nums.chunks(cols) {
@@ -667,11 +721,11 @@ impl Monitor {
                 let x0 = l + i as i32 * (cw + gap);
                 let x1 = if i as i32 == k - 1 { r } else { x0 + cw };
                 let rc = Rect { l: x0, t: y, r: x1, b: y + h };
-                self.dp.drives.push((d, rc));
-                self.hits.push((rc, Hit::Open(Dev::Disk(d))));
+                self.dp.units.push((d, rc));
+                self.hits.push((rc, Hit::Open(d)));
             }
             y += h + gap;
-            if chunk.contains(&sel) {
+            if sel.is_some_and(|s| chunk.contains(&s)) {
                 y = self.layout_drive_detail(l, r, y, ch);
                 detail = true;
             }
@@ -730,7 +784,7 @@ impl Monitor {
     /// Drives page: the band of the drive cards whose icons move (the host repaints just it).
     pub(super) fn drives_band(&self) -> Option<Rect> {
         let moving = self.moving_drives();
-        let mut it = self.dp.drives.iter().filter(|x| moving.contains(&x.0)).map(|x| x.1);
+        let mut it = self.dp.units.iter().filter(|x| matches!(x.0, Dev::Disk(n) if moving.contains(&n))).map(|x| x.1);
         let first = it.next()?;
         Some(it.fold(first, |a, b| Rect { l: a.l.min(b.l), t: a.t.min(b.t), r: a.r.max(b.r), b: a.b.max(b.b) }))
     }
@@ -1399,30 +1453,7 @@ impl Monitor {
                 }
             }
             Some(Dev::Disk(_)) => self.drives_verdict(),
-            Some(Dev::Display(_)) => match self.screen() {
-                Some(sc) => {
-                    let bits = sc.bits.map_or(String::new(), |b| format!("{b}-bit "));
-                    let hdr = if sc.hdr_on { ", HDR on" } else { "" };
-                    let head = format!("Sending {bits}{} at {:.0} Hz{hdr}.", if sc.encoding.is_empty() { "video" } else { sc.encoding }, sc.hz);
-                    let mh = self.live().measured_hz;
-                    // A virtual or remote display reports no real mode (1 Hz): only the measurement counts.
-                    if sc.hz < 20.0 {
-                        let sub = if mh > 0.0 { format!("Measured {:.0} Hz. Windows reports no fixed refresh for this screen.", mh) } else { "Windows reports no fixed refresh for this screen.".to_string() };
-                        return (Tone::Info, format!("{} \u{00D7} {} on a virtual or remote screen.", sc.w, sc.h), sub);
-                    }
-                    if mh > 0.0 && (mh - sc.hz).abs() > sc.hz * 0.15 {
-                        return (Tone::Info, "Refresh rate is following the content.".into(), format!("Measured {:.0} Hz against {:.0} Hz set. Variable refresh is working.", mh, sc.hz));
-                    }
-                    if sc.hdr_on && sc.bits.is_some_and(|b| b < 10) {
-                        return (Tone::Warn, head, "HDR at 8-bit can band. A lower refresh may free 10-bit.".into());
-                    }
-                    if !sc.encoding.is_empty() && sc.encoding.contains("4:2") {
-                        return (Tone::Warn, head, "Colour detail is cut down on the cable. Text may look soft.".into());
-                    }
-                    (Tone::Good, head, "Nothing is being cut down on the way to the panel.".into())
-                }
-                None => (Tone::Info, "Reading the display\u{2026}".into(), String::new()),
-            },
+            Some(Dev::Display(_)) => self.displays_verdict(),
             Some(Dev::Net) => {
                 let p = self.live().ping.as_ref();
                 let (gl, nl) = p.map_or((0.0, 0.0), |p| (net::loss(&p.gw[p.gw.len().saturating_sub(20)..]), net::loss(&p.net[p.net.len().saturating_sub(20)..])));
@@ -1459,6 +1490,115 @@ impl Monitor {
             },
             None => (Tone::Info, String::new(), String::new()),
         }
+    }
+
+    /// Verdict of the open screen: what the cable carries and whether anything is cut down.
+    fn screen_verdict(&self) -> (Tone, String, String) {
+        let Some(sc) = self.screen() else { return (Tone::Info, "Reading the display\u{2026}".into(), String::new()) };
+        let bits = sc.bits.map_or(String::new(), |b| format!("{b}-bit "));
+        let hdr = if sc.hdr_on { ", HDR on" } else { "" };
+        let head = format!("Sending {bits}{} at {:.0} Hz{hdr}.", if sc.encoding.is_empty() { "video" } else { sc.encoding }, sc.hz);
+        let mh = self.live().measured_hz;
+        // A virtual or remote display reports no real mode (1 Hz): only the measurement counts.
+        if sc.hz < 20.0 {
+            let sub = if mh > 0.0 { format!("Measured {:.0} Hz. Windows reports no fixed refresh for this screen.", mh) } else { "Windows reports no fixed refresh for this screen.".to_string() };
+            return (Tone::Info, format!("{} \u{00D7} {} on a virtual or remote screen.", sc.w, sc.h), sub);
+        }
+        if mh > 0.0 && (mh - sc.hz).abs() > sc.hz * 0.15 {
+            return (Tone::Info, "Refresh rate is following the content.".into(), format!("Measured {:.0} Hz against {:.0} Hz set. Variable refresh is working.", mh, sc.hz));
+        }
+        if sc.hdr_on && sc.bits.is_some_and(|b| b < 10) {
+            return (Tone::Warn, head, "HDR at 8-bit can band. A lower refresh may free 10-bit.".into());
+        }
+        if !sc.encoding.is_empty() && sc.encoding.contains("4:2") {
+            return (Tone::Warn, head, "Colour detail is cut down on the cable. Text may look soft.".into());
+        }
+        (Tone::Good, head, "Nothing is being cut down on the way to the panel.".into())
+    }
+
+    /// Verdict of the Displays page: a screen running below what its panel can do first,
+    /// then the open screen's own verdict.
+    fn displays_verdict(&self) -> (Tone, String, String) {
+        let all: Vec<ScreenInfo> = (0..self.screen_count() as u32).map(|i| self.screen_info(i)).collect();
+        let slow: Vec<&ScreenInfo> = all.iter().filter(|x| x.below_max()).collect();
+        // The furthest below its panel first.
+        if let Some(x) = slow.iter().max_by(|a, b| (a.max.unwrap_or(a.set) / a.set).total_cmp(&(b.max.unwrap_or(b.set) / b.set))) {
+            let max = x.max.unwrap_or(x.set);
+            let others = match (slow.len(), all.len() - 1) {
+                (1, 0) => String::new(),
+                (1, 1) => " The other screen runs at full speed.".to_string(),
+                (1, n) => format!(" The other {n} run at full speed."),
+                (k, _) => format!(" {} screens run below their best.", k),
+            };
+            let fix = "Pick it in Settings > Display > Advanced display; if it is missing, the cable or port holds it back.";
+            // 60 of 75 Hz is a nudge; 60 of 120 Hz is half the smoothness gone.
+            let tone = if max >= x.set * 1.4 { Tone::Warn } else { Tone::Info };
+            return (tone, format!("{} runs at {:.0} Hz, made for {:.0} Hz.", x.name, x.set, max), format!("{fix}{others}"));
+        }
+        self.screen_verdict()
+    }
+
+    /// Screens on the Displays page.
+    pub(super) fn screen_count(&self) -> usize {
+        self.st().screens.len().max(self.det.hw.displays.len())
+    }
+
+    /// What a screen card shows of screen `i` (Windows' screen list, else the basic one).
+    fn screen_info(&self, i: u32) -> ScreenInfo {
+        let open = self.view == Some(Dev::Display(i));
+        let mh = self.live().measured_hz;
+        let measured = (open && mh > 0.0).then_some(mh);
+        let hw = self.det.hw.displays.get(i as usize);
+        match self.st().screens.get(i as usize) {
+            Some(sc) => {
+                let e = sc.edid.as_ref();
+                let name = e.map(|e| e.model.trim()).filter(|m| !m.is_empty()).map_or_else(|| sc.name.clone(), str::to_string);
+                let diag = e.map(|e| e.diag_in).filter(|d| *d > 0.0);
+                let max = e.and_then(|e| e.range).map(|r| r.1 as f32).filter(|m| *m >= 24.0 && *m <= 1000.0);
+                let glyph = screen_glyph(sc.connector, sc.w, sc.h, diag);
+                ScreenInfo {
+                    name: if name.is_empty() { format!("Display {}", i + 1) } else { name },
+                    w: sc.w,
+                    h: sc.h,
+                    set: sc.hz,
+                    max,
+                    measured,
+                    signal: match (sc.bits, sc.encoding) {
+                        (Some(b), "") => format!("{b}-bit"),
+                        (Some(b), enc) => format!("{b}-bit {enc}"),
+                        (None, "") => "\u{2013}".into(),
+                        (None, enc) => enc.to_string(),
+                    },
+                    hdr: if sc.hdr_on { "On".into() } else if sc.hdr_supported { "Off \u{00B7} can".into() } else { "No".into() },
+                    link: sc.connector.to_string(),
+                    primary: sc.primary,
+                    diag,
+                    glyph,
+                }
+            }
+            None => {
+                let (w, h, hz, link, primary, name) = hw.map_or((0, 0, 0.0, String::new(), false, String::new()), |x| (x.w, x.h, x.hz, x.link.clone(), x.primary, x.name.clone()));
+                ScreenInfo {
+                    name: if name.is_empty() { format!("Display {}", i + 1) } else { name },
+                    w,
+                    h,
+                    set: hz,
+                    max: None,
+                    measured,
+                    signal: "\u{2013}".into(),
+                    hdr: "\u{2013}".into(),
+                    glyph: screen_glyph(if link == "Built-in" { "Internal" } else { "" }, w, h, None),
+                    link: if link.is_empty() { "\u{2013}".into() } else { link },
+                    primary,
+                    diag: None,
+                }
+            }
+        }
+    }
+
+    /// Height of every screen card.
+    fn screen_card_h(&self) -> i32 {
+        self.sc(16 + DRIVE_ICON + 14) + 2 * self.sc(22) + self.sc(14 + 48 + 30 + 48 + 12 + 14 + 16)
     }
 
     /// Model of disk `n` ("Disk 1" when unknown).
@@ -1631,9 +1771,13 @@ impl Monitor {
         if vis(self.dp.part) && !self.dp.part.is_empty() {
             d.part_card(cv, sh(self.dp.part));
         }
-        for (n, r) in &self.dp.drives {
+        for (u, r) in &self.dp.units {
             if vis(*r) {
-                d.drive_card(cv, *n, sh(*r), *r);
+                match *u {
+                    Dev::Disk(n) => d.drive_card(cv, n, sh(*r), *r),
+                    Dev::Display(i) => d.screen_card(cv, i, sh(*r), *r),
+                    _ => {}
+                }
             }
         }
         if vis(self.dp.chart) {
@@ -2773,23 +2917,8 @@ impl Monitor {
             }
             // The Drives page has a card per drive instead.
             Dev::Disk(_) => return None,
-            Dev::Display(i) => {
-                let (name, w, h, hz, link) = match (self.screen(), d.hw.displays.get(i as usize)) {
-                    (Some(sc), hw) => (sc.name.clone(), sc.w, sc.h, sc.hz, hw.map_or(String::new(), |x| x.link.clone())),
-                    (None, Some(x)) => (x.name.clone(), x.w, x.h, x.hz, x.link.clone()),
-                    (None, None) => return None,
-                };
-                PartInfo {
-                    title: "Display",
-                    num: format!("{:.0}", hz),
-                    unit: "Hz".into(),
-                    heat: None,
-                    name,
-                    sub: if link.is_empty() { format!("{w} \u{00D7} {h}") } else { format!("{w} \u{00D7} {h} \u{00B7} {link}") },
-                    facts: without(self.link_facts(), &["RESOLUTION", "REFRESH, SET", "REFRESH"]),
-                    extra: 0,
-                }
-            }
+            // The Displays page has a card per screen instead.
+            Dev::Display(_) => return None,
             Dev::Net => {
                 let (num, unit) = split_unit(&fmt::rate(s.net_down));
                 let nf = self.net_facts();
@@ -2874,6 +3003,121 @@ impl Monitor {
 }
 
 impl Draw<'_> {
+    /// One screen on the Displays page: its shape as the icon, refresh as the big number, set
+    /// against what the panel can do, frame pacing (the open screen), signal / HDR / link.
+    fn screen_card(&self, cv: &mut Canvas, i: u32, r: Rect, rc: Rect) {
+        let m = self.m;
+        let x = m.screen_info(i);
+        let open = m.view == Some(Dev::Display(i));
+        let rad = self.sf(crate::look::current_card_radius() as f32);
+        self.card(cv, r);
+        let ring = self.acc(Metric::Cpu);
+        if open {
+            cv.stroke_round(r, rad, ring);
+            cv.stroke_round(Rect { l: r.l + 1, t: r.t + 1, r: r.r - 1, b: r.b - 1 }, (rad - 1.0).max(0.0), ring);
+        } else if self.hot_open(Dev::Display(i), rc) {
+            self.open_ring(cv, r);
+        }
+        let pad = self.s(16);
+        let (l, rr) = (r.l + pad, r.r - pad);
+        let mut y = r.t + pad;
+        let max = x.max.unwrap_or(x.set).max(x.set).max(1.0);
+        let now = x.measured.unwrap_or(x.set);
+        let tk = crate::look::tokens(self.dark());
+        let isz = self.s(DRIVE_ICON);
+        liticon::draw(cv, x.glyph, l as f32, y as f32, isz as f32, &Live { v: (now / max * 100.0).min(100.0), warn: m.warn, crit: m.crit, ..Live::default() }, &m.ianim, &tk);
+        let tx = l + isz + self.s(18);
+        let tw = rr - tx;
+        let slow = x.below_max();
+        if tw > self.s(40) {
+            let name = cv.ellipsize(self.f.semi, &x.name, tw);
+            cv.text(self.f.semi, &name, tx, y + self.s(2), self.col.fg);
+            let mut ty = y + self.s(26);
+            let num = if now >= 100.0 || x.measured.is_none() { format!("{:.0}", now) } else { format!("{:.1}", now) };
+            let (_, nh) = cv.measure(m.num_font, &num);
+            let nw = cv.numeral(m.num_font, &num, tx, ty, self.col.fg).max(cv.measure(m.num_font, &num).0);
+            let u = if x.measured.is_some() { "Hz measured" } else { "Hz" };
+            let (_, uh) = cv.measure(self.f.small, u);
+            cv.text(self.f.small, u, tx + nw + self.s(5), ty + nh - uh - self.s(6), self.col.dim);
+            ty += nh + self.s(4);
+            let mut parts: Vec<String> = Vec::new();
+            if slow {
+                parts.push(format!("{:.0} of {:.0} Hz", x.set, max));
+            }
+            if x.w > 0 {
+                parts.push(format!("{} \u{00D7} {}", x.w, x.h));
+            }
+            if let Some(d) = x.diag {
+                parts.push(format!("{:.0}\u{2033}", d));
+            }
+            if x.max.is_some() && !slow {
+                parts.push("full speed".into());
+            }
+            if x.primary {
+                parts.push("main".into());
+            }
+            let sub = cv.ellipsize(self.f.small, &parts.join(" \u{00B7} "), tw);
+            cv.text(self.f.small, &sub, tx, ty, if slow { self.col.warn } else { self.col.dim });
+        }
+        y += isz + self.s(14);
+        // Refresh set against the panel's best, and sharpness.
+        let lw = self.s(78);
+        let rows: [(&str, f32, String, Rgba); 2] = [
+            (
+                "REFRESH",
+                (x.set / max).clamp(0.0, 1.0),
+                match x.max {
+                    Some(_) if slow => format!("{:.0} of {:.0} Hz", x.set, max),
+                    Some(_) => format!("{:.0} Hz, the most", x.set),
+                    None => format!("{:.0} Hz set", x.set),
+                },
+                if slow { self.col.warn } else { self.acc(Metric::Cpu) },
+            ),
+            {
+                let ppi = m.st().screens.get(i as usize).and_then(|sc| sc.edid.as_ref()).filter(|e| e.width_cm > 0).map(|e| x.w as f32 / (f32::from(e.width_cm) / 2.54));
+                ("SHARPNESS", ppi.map_or(0.0, |p| (p / 220.0).clamp(0.0, 1.0)), ppi.map_or("\u{2013}".to_string(), |p| format!("{:.0} ppi", p)), self.acc(Metric::Cpu))
+            },
+        ];
+        for (k, frac, t, c) in rows {
+            let cy = y + self.s(11);
+            text_mid(cv, self.f.tiny, k, l, cy, self.col.dim);
+            let t = cv.ellipsize(self.f.small, &t, (rr - l) * 40 / 100);
+            let tw = cv.measure(self.f.small, &t).0;
+            text_mid(cv, self.f.small, &t, rr - tw, cy, self.col.dim);
+            let bl = l + lw;
+            if rr - tw - self.s(12) - bl > self.s(40) {
+                self.cells(cv, bl, rr - tw - self.s(12), cy, frac, c);
+            }
+            y += self.s(22);
+        }
+        y += self.s(14);
+        // Frame pacing of the open screen (measured each second); the others are not measured.
+        let half = self.s(44);
+        if open {
+            let hz = m.dp.get("hz");
+            let tail = &hz[hz.len().saturating_sub(DRIVE_SPARK)..];
+            let lo = max * 0.55;
+            let top = max * 1.04;
+            let norm: Vec<f32> = tail.iter().map(|v| if v.is_finite() { ((v - lo) / (top - lo)).clamp(0.0, 1.0) } else { 0.0 }).collect();
+            let my = y + half - ((max - lo) / (top - lo) * half as f32) as i32;
+            cv.fill_round(Rect { l, t: my, r: rr, b: my + 1 }, 0.0, self.track);
+            cv.spark(Rect { l, t: y, r: rr, b: y + half }, &norm, self.acc(Metric::Cpu));
+        } else {
+            self.note_line(cv, "Measured when you open it", l, y + half / 2, rr);
+        }
+        y += half + self.s(4);
+        let line = if open { format!("Frame pacing, last minute \u{00B7} line = {:.0} Hz", max) } else { format!("{:.0} Hz set in Windows", x.set) };
+        let line = cv.ellipsize(self.f.small, &line, rr - l);
+        cv.text(self.f.small, &line, l, y, self.col.dim);
+        y += self.s(18 + 12);
+        self.kv_grid(cv, l, y, rr - l, 3, &[("SIGNAL", x.signal.clone()), ("HDR", x.hdr.clone()), ("LINK", x.link.clone())]);
+        let hint = if open { "Its signal, cable and panel are below" } else { "Click for its signal, cable and panel" };
+        let cy = r.b - pad - self.s(7);
+        let (f, t) = cv.fit_text(&[self.f.tiny], hint, rr - l);
+        let tw = cv.measure(f, &t).0;
+        text_mid(cv, f, &t, (l + rr - tw) / 2, cy, if open { ring } else { self.col.dim });
+    }
+
     /// One drive on the Drives page: live icon, free space, a bar per drive letter, read and
     /// write, health / temperature / link. `r` on screen, `rc` the same in content coordinates.
     fn drive_card(&self, cv: &mut Canvas, n: u32, r: Rect, rc: Rect) {
@@ -3415,7 +3659,53 @@ mod tests {
         m.det.adapters = vec![Default::default(); 2];
         let hw = std::sync::Arc::make_mut(&mut m.det.hw);
         hw.dimms = lpddr(4);
+        hw.displays = vec![
+            crate::sensors::hw::Display { name: "Display 1".into(), w: 2560, h: 1440, hz: 165.0, link: "DisplayPort".into(), primary: true },
+            crate::sensors::hw::Display { name: "Display 2".into(), w: 1080, h: 1920, hz: 60.0, link: "HDMI".into(), primary: false },
+        ];
         m
+    }
+
+    /// One Displays tab for every screen; each is a card shaped like the screen, the open one's
+    /// chart and cards under its row.
+    #[test]
+    fn one_displays_tab_with_a_card_per_screen() {
+        let fs = crate::settings_ui::Fonts::for_look(96, Look::Lime);
+        let f = fs.view();
+        let mut m = full_machine(96, &f);
+        let tabs = |m: &Monitor| m.devices().into_iter().filter(|d| matches!(d, Dev::Display(_))).collect::<Vec<_>>();
+        assert_eq!(tabs(&m), vec![Dev::Display(0)]);
+        m.open_dev(Dev::Display(1));
+        assert_eq!(tabs(&m), vec![Dev::Display(1)]);
+        assert_eq!(dev_label(&m, Dev::Display(1)), "Displays");
+        assert!(m.part_info().is_none());
+        assert_eq!(m.screen_info(0).glyph, Glyph::Display);
+        assert_eq!(m.screen_info(1).glyph, Glyph::Portrait);
+        for dip in [400, 900, 1600] {
+            m.layout(96, 0, dip, 0);
+            let u = &m.dp.units;
+            assert_eq!(u.iter().map(|x| x.0).collect::<Vec<_>>(), vec![Dev::Display(0), Dev::Display(1)], "{dip}");
+            let rects: Vec<Rect> = u.iter().map(|x| x.1).collect();
+            assert_fills(&format!("screen cards at {dip}"), &rects, dip, true);
+            assert!(rects.iter().all(|r| r.h() == rects[0].h()), "{dip}");
+            let open = u[1].1;
+            assert_eq!(m.dp.chart.t, open.b + 12, "{dip}: chart under the open screen's row");
+        }
+    }
+
+    #[test]
+    fn screen_shapes_and_full_speed() {
+        assert_eq!(screen_glyph("Internal", 2880, 1800, Some(14.0)), Glyph::Laptop);
+        assert_eq!(screen_glyph("HDMI", 3840, 2160, Some(64.5)), Glyph::Tv);
+        assert_eq!(screen_glyph("DisplayPort", 3440, 1440, Some(34.0)), Glyph::Ultrawide);
+        assert_eq!(screen_glyph("DisplayPort", 1080, 1920, Some(24.0)), Glyph::Portrait);
+        assert_eq!(screen_glyph("DisplayPort", 2560, 1440, Some(27.0)), Glyph::Display);
+        let x = |set: f32, max: Option<f32>| ScreenInfo { name: String::new(), w: 1, h: 1, set, max, measured: None, signal: String::new(), hdr: String::new(), link: String::new(), primary: false, diag: None, glyph: Glyph::Display };
+        assert!(x(60.0, Some(120.0)).below_max());
+        assert!(!x(165.0, Some(165.0)).below_max());
+        assert!(!x(59.94, Some(60.0)).below_max(), "59.94 is 60");
+        assert!(!x(1.0, Some(60.0)).below_max(), "a virtual screen's 1 Hz is not a real mode");
+        assert!(!x(60.0, None).below_max());
     }
 
     /// One Drives tab for every drive; each drive is a card on it, the open one's chart and
@@ -3438,13 +3728,13 @@ mod tests {
         assert!(m.part_info().is_none());
         for dip in [400, 700, 1000, 1300, 1700, 2600] {
             m.layout(96, 0, dip, 0);
-            let d = &m.dp.drives;
-            assert_eq!(d.iter().map(|x| x.0).collect::<Vec<_>>(), (0..6).collect::<Vec<u32>>(), "{dip}");
+            let d = &m.dp.units;
+            assert_eq!(d.iter().map(|x| x.0).collect::<Vec<_>>(), (0..6).map(Dev::Disk).collect::<Vec<_>>(), "{dip}");
             let rects: Vec<Rect> = d.iter().map(|x| x.1).collect();
             assert_fills(&format!("drive cards at {dip}"), &rects, dip, true);
             assert!(rects.iter().all(|r| r.h() == rects[0].h()), "{dip}: drive cards differ in height");
             // The chart starts right under the open drive's row; later rows come after its cards.
-            let open = d.iter().find(|x| x.0 == 4).unwrap().1;
+            let open = d.iter().find(|x| x.0 == Dev::Disk(4)).unwrap().1;
             assert_eq!(m.dp.chart.t, open.b + 12, "{dip}: chart under the open drive's row");
             let below = m.dp.cards.iter().map(|c| c.1.b).max().unwrap();
             assert!(rects.iter().filter(|r| r.t > open.t).all(|r| r.t >= below), "{dip}: rows after the detail");
@@ -3501,9 +3791,9 @@ mod tests {
                     }
                     let cards: Vec<Rect> = m.dp.cards.iter().map(|c| c.1).collect();
                     assert_fills(&ctx(&format!("{d:?} cards")), &cards, w, false);
-                    if matches!(d, Dev::Disk(_)) {
-                        let drives: Vec<Rect> = m.dp.drives.iter().map(|x| x.1).collect();
-                        assert_fills(&ctx(&format!("{d:?} drive cards")), &drives, w, true);
+                    if matches!(d, Dev::Disk(_) | Dev::Display(_)) {
+                        let units: Vec<Rect> = m.dp.units.iter().map(|x| x.1).collect();
+                        assert_fills(&ctx(&format!("{d:?} unit cards")), &units, w, true);
                     }
                     assert!(cards.iter().all(|r| r.t >= c.b), "{}", ctx(&format!("{d:?} cards under the chart")));
                 }
