@@ -28,6 +28,15 @@ pub use crate::sensors::deep::Dev;
 
 /// Process rows shown.
 const TOPN: usize = 14;
+/// Memory slot tile: narrowest width before the tiles wrap (when the page
+/// font is not known yet; see `Monitor::dimm_min_w`), and height (DIP).
+pub(crate) const DIMM_MIN_W: i32 = 72;
+/// The longest GPU engine name (sizes the engine column).
+pub(crate) const ENGINE_WORST: &str = "Video Processing";
+/// The widest size a slot tile must show whole in the semibold face.
+pub(crate) const DIMM_WORST: &str = "88.8 GB";
+pub(crate) const DIMM_H: i32 = 56;
+const DIMM_MAX_W: i32 = 130;
 /// Chart ranges, seconds.
 const RANGES: [(&str, usize); 3] = [("1m", 60), ("5m", 300), ("1h", 3600)];
 /// Sort tabs (sort keys 0..=4); headers also sort by threads (5) and PID (6).
@@ -338,6 +347,11 @@ pub struct Monitor {
     /// Big light numerals (Bluetooth levels), large and small; set with `tab_font`.
     pub num_font: HFONT,
     pub num_sm_font: HFONT,
+    /// The page's semibold face (memory slot sizes); set with `tab_font`.
+    pub semi_font: HFONT,
+    /// Short memory slot names (`slot_labels`), keyed by a hash of the
+    /// slot names they were made from.
+    slot_short: std::cell::RefCell<(u64, Vec<String>)>,
     /// Bluetooth module on (from the settings each tick).
     pub bt_on: bool,
     /// Bluetooth page layout: 0 list, 1 rack, 2 hero.
@@ -405,6 +419,8 @@ impl Monitor {
             tab_font: std::ptr::null_mut(),
             num_font: std::ptr::null_mut(),
             num_sm_font: std::ptr::null_mut(),
+            semi_font: std::ptr::null_mut(),
+            slot_short: Default::default(),
             bt_on: true,
             bt_layout: 1,
             bt_fix: btpage::FixState::default(),
@@ -778,6 +794,55 @@ impl Monitor {
         (w / self.sc(200)).clamp(1, 4)
     }
 
+    /// Memory slot tiles across width `w`: (columns, rows, tile width).
+    /// Tiles never get narrower than `DIMM_MIN_W` (a size such as "12.0 GB"
+    /// and a slot name need that much in every look); more slots than fit
+    /// wrap into balanced rows (8 slots: 4 x 2).
+    pub(crate) fn dimm_grid(&self, w: i32) -> (i32, i32, i32) {
+        dimm_grid(self.det.hw.dimms.len() as i32, w, self.dpi, self.dimm_min_w())
+    }
+
+    /// Narrowest slot tile: the widest size ("88.8 GB") in the look's
+    /// semibold face plus the tile's padding, so Lime's wide mono wraps
+    /// sooner than Tactile's condensed face.
+    pub(crate) fn dimm_min_w(&self) -> i32 {
+        if self.semi_font.is_null() {
+            return self.sc(DIMM_MIN_W);
+        }
+        (crate::render::measure_text(self.semi_font, DIMM_WORST).0 + self.sc(8 + 8)).max(self.sc(56))
+    }
+
+    /// `slot_labels` of the memory slots, made again only when the slots change.
+    fn slot_short(&self) -> std::cell::Ref<'_, (u64, Vec<String>)> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for d in &self.det.hw.dimms {
+            d.slot.hash(&mut h);
+        }
+        let key = h.finish() | 1;
+        if self.slot_short.borrow().0 != key {
+            let v = slot_labels(&self.det.hw.dimms.iter().map(|d| d.slot.as_str()).collect::<Vec<_>>());
+            *self.slot_short.borrow_mut() = (key, v);
+        }
+        self.slot_short.borrow()
+    }
+
+    /// Height of the memory slots block (caption, tiles, maker line) at width `w`.
+    pub(crate) fn dimm_h(&self, w: i32) -> i32 {
+        let (_, rows, _) = self.dimm_grid(w);
+        self.sc(20) + rows * self.sc(DIMM_H) + (rows - 1) * self.sc(8) + self.sc(8 + 18)
+    }
+
+    /// Width of the memory slots column of "This PC" at inner width `iw`
+    /// (half of it, past the two-column break, as `system` draws it).
+    fn sys_mem_w(&self, iw: i32) -> i32 {
+        if iw >= self.sc(640) {
+            iw / 2 - self.sc(14)
+        } else {
+            iw
+        }
+    }
+
     /// Where a card is drawn now (moving toward its new place after a reflow).
     fn cur(&self, k: Key, r: Rect) -> Rect {
         match &self.anim {
@@ -985,7 +1050,7 @@ impl Monitor {
                 }
                 let tc = self.sys_cols(iw);
                 let tiles = (n + tc - 1) / tc * s(48 + 8);
-                let mem = s(20 + 56 + 8 + 18);
+                let mem = self.dimm_h(self.sys_mem_w(iw));
                 let disp = s(20) + self.det.hw.displays.len().max(1) as i32 * s(44);
                 let rest = if iw >= s(640) { mem.max(disp) } else { mem + s(16) + disp };
                 head + tiles + s(8) + rest + foot
@@ -1065,7 +1130,7 @@ impl Monitor {
                 let top = r.t + head + tiles + self.sc(8);
                 // Displays list: right half when wide, below memory when narrow (as `system` draws it).
                 let (l, rr) = (r.l + self.sc(16), r.r - self.sc(16));
-                let (dl, dt) = if iw >= self.sc(640) { ((l + rr) / 2 + self.sc(14), top) } else { (l, top + self.sc(20 + 56 + 8 + 18 + 16)) };
+                let (dl, dt) = if iw >= self.sc(640) { ((l + rr) / 2 + self.sc(14), top) } else { (l, top + self.dimm_h(self.sys_mem_w(iw)) + self.sc(16)) };
                 let mut y = dt + self.sc(20);
                 for i in 0..screens {
                     self.hits.push((Rect { l: dl, t: y, r: r.r - self.sc(16), b: y + self.sc(44) }, Hit::Open(Dev::Display(i as u32))));
@@ -1305,8 +1370,9 @@ impl Draw<'_> {
     /// Section title + dim subtitle; returns the y below the header.
     fn header(&self, cv: &mut Canvas, r: Rect, title: &str, sub: &str, right_w: i32) -> i32 {
         let (x, y) = (r.l + self.s(16), r.t + self.s(14));
-        let tw = cv.text(self.f.semi, title, x, y, self.col.fg);
-        let tw = tw.max(cv.measure(self.f.semi, title).0);
+        let title = cv.ellipsize(self.f.semi, title, r.r - self.s(16) - right_w - x);
+        let tw = cv.text(self.f.semi, &title, x, y, self.col.fg);
+        let tw = tw.max(cv.measure(self.f.semi, &title).0);
         if !sub.is_empty() {
             let sx = x + tw + self.s(10);
             let max = r.r - self.s(16) - right_w - sx;
@@ -1392,9 +1458,20 @@ impl Draw<'_> {
     /// Key/value tile.
     fn kv(&self, cv: &mut Canvas, r: Rect, k: &str, v: &str) {
         cv.fill_round(r, self.sf(6.0), self.sub);
-        self.cap(cv, k, r.l + self.s(10), r.t + self.s(6));
-        let v = cv.ellipsize(self.f.semi, v, r.w() - self.s(20));
-        cv.text(self.f.semi, &v, r.l + self.s(10), r.t + self.s(22), self.col.fg);
+        let room = r.w() - self.s(20);
+        // "CORES / THREADS" closes up to "CORES/THREADS", then "CORES/THR", before it loses letters.
+        let k = if cv.measure(self.f.tiny, k).0 > room && k.contains(" / ") {
+            let closed = k.replace(" / ", "/");
+            let k = if cv.measure(self.f.tiny, &closed).0 > room { short_key(&closed).unwrap_or(&closed).to_string() } else { closed };
+            std::borrow::Cow::Owned(cv.ellipsize(self.f.tiny, &k, room))
+        } else {
+            cv.fit_text(&[self.f.tiny], k, room).1
+        };
+        self.cap(cv, &k, r.l + self.s(10), r.t + self.s(6));
+        // A long value steps down a size before it loses characters.
+        let (f, v) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], v, room);
+        let dy = (cv.measure(self.f.semi, "0").1 - cv.measure(f, "0").1) / 2;
+        cv.text(f, &v, r.l + self.s(10), r.t + self.s(22) + dy, self.col.fg);
     }
 
     /// Grid of key/value tiles in `cols` columns starting at (l, t) across width `w`.
@@ -1433,6 +1510,25 @@ impl Draw<'_> {
 
     fn hbar(&self, cv: &mut Canvas, r: Rect, frac: f32, c: Rgba) {
         cv.meter(r, frac, c, self.track);
+    }
+
+    /// A one-line note (dim) from `x` to `right`, centred on `cy`: a size
+    /// smaller before it is shortened with "…".
+    fn note_line(&self, cv: &mut Canvas, t: &str, x: i32, cy: i32, right: i32) {
+        let (f, t) = cv.fit_text(&[self.f.small, self.f.tiny], t, right - x);
+        text_mid(cv, f, &t, x, cy, self.col.dim);
+    }
+
+    /// The engine name column: room for the longest name Windows uses
+    /// ("Video Processing") in the look's face, 92 DIP at least, at most 2/5
+    /// of `w` (a narrow card shrinks the name a size instead).
+    fn engine_lab_w(&self, cv: &Canvas, w: i32) -> i32 {
+        (cv.measure(self.f.small, ENGINE_WORST).0 + self.s(8)).max(self.s(92)).min(w * 2 / 5)
+    }
+
+    /// Width `legend` takes for one entry (without the gap after it).
+    fn legend_w(&self, cv: &Canvas, label: &str, val: &str) -> i32 {
+        self.s(8 + 5 + 4) + cv.measure(self.f.small, label).0 + cv.measure(self.f.cap, val).0
     }
 
     fn legend(&self, cv: &mut Canvas, x: &mut i32, y: i32, c: Rgba, label: &str, val: &str) {
@@ -1597,19 +1693,33 @@ impl Draw<'_> {
             }
             let mut x = bx;
             let ly = br.b + self.s(8);
-            self.legend(cv, &mut x, ly, base, "User", &format!("{:.0}%", user));
-            self.legend(cv, &mut x, ly, base.mix(self.col.fg, 0.55), "Kernel", &format!("{:.0}%", kern));
-            if x + self.s(70) < bx + bw {
-                self.legend(cv, &mut x, ly, self.track, "Idle", &format!("{:.0}%", 100.0 - s.cpu));
+            // Each entry only where it fits whole before the bar's end.
+            let items = [
+                (base, "User", format!("{:.0}%", user)),
+                (base.mix(self.col.fg, 0.55), "Kernel", format!("{:.0}%", kern)),
+                (self.track, "Idle", format!("{:.0}%", 100.0 - s.cpu)),
+            ];
+            for (c, label, val) in &items {
+                if x + self.legend_w(cv, label, val) > bx + bw {
+                    break;
+                }
+                self.legend(cv, &mut x, ly, *c, label, val);
             }
         }
         // Right: per-core tiles + facts.
         let tr = Rect { l: rx, t: ry, r: rr, b: ry + self.s(170) };
         let hottest = self.cores(cv, tr);
         let ay = tr.b + self.s(3);
-        cv.text(self.f.tiny, &format!("{} logical processors", d.core_pct.len().max(d.logical as usize)), rx, ay, self.col.dim);
+        let lp = format!("{} logical processors", d.core_pct.len().max(d.logical as usize));
+        let lw = cv.text(self.f.tiny, &lp, rx, ay, self.col.dim).max(cv.measure(self.f.tiny, &lp).0);
         if let Some(h) = hottest {
-            cv.text_right(self.f.tiny, &format!("busiest: core {}", h), rr, ay, self.col.dim);
+            // The busiest core on the right, shortened (or left out) before it meets the count.
+            let room = rr - rx - lw - self.s(12);
+            let long = format!("busiest: core {}", h);
+            let short = format!("core {}", h);
+            if let Some(t) = [long, short].into_iter().find(|t| cv.measure(self.f.tiny, t).0 <= room) {
+                cv.text_right(self.f.tiny, &t, rr, ay, self.col.dim);
+            }
         }
         let facts = [
             ("BASE SPEED", if d.base_mhz > 0.0 { ghz(d.base_mhz) } else { "\u{2013}".into() }),
@@ -1671,13 +1781,15 @@ impl Draw<'_> {
                 fh = (th as f32 * v / 100.0).round() as i32;
                 cv.fill_round(Rect { t: t.b - fh.max(1), ..t }, self.sf(3.0), c);
             }
-            if tw >= self.s(36) && th >= self.s(22) {
+            let p = format!("{:.0}%", v);
+            let pw = cv.measure(self.f.tiny, &p).0;
+            if pw + self.s(8) <= tw && th >= self.s(22) {
                 // Where the load fill has risen behind the labels, they take their ink from it.
                 let (fill_top, on) = (if fh > 0 { t.b - fh.max(1) } else { t.b }, self.col.on(c));
-                let p = format!("{:.0}%", v);
-                self.split_ink(cv, t, fill_top, self.col.fg, on, |cv, ink| cv.text_right(self.f.tiny, &p, t.r - self.s(6), t.t + self.s(4), ink));
-                if tw >= self.s(64) {
-                    let n = i.to_string();
+                let px = if pw + self.s(12) <= tw { t.r - self.s(6) } else { t.r - (tw - pw) / 2 };
+                self.split_ink(cv, t, fill_top, self.col.fg, on, |cv, ink| cv.text_right(self.f.tiny, &p, px, t.t + self.s(4), ink));
+                let n = i.to_string();
+                if tw >= self.s(64) && cv.measure(self.f.tiny, &n).0 + pw + self.s(18) <= tw {
                     self.split_ink(cv, t, fill_top, self.col.dim, on, |cv, ink| {
                         cv.text(self.f.tiny, &n, t.l + self.s(6), t.t + self.s(4), ink);
                     });
@@ -1713,6 +1825,7 @@ impl Draw<'_> {
         let bw = cv.numeral(self.f.head, &big, l, y, self.col.fg).max(cv.measure(self.f.head, &big).0);
         let bh = cv.measure(self.f.head, &big).1;
         let rest = format!("/ {} in use \u{00B7} {:.0}%", fmt::bytes(s.ram_total), s.ram_pct);
+        let rest = cv.ellipsize(self.f.small, &rest, rr - (l + bw + self.s(8)));
         let sh = cv.measure(self.f.small, &rest).1;
         cv.text(self.f.small, &rest, l + bw + self.s(8), y + bh - sh - self.s(2), self.col.dim);
         // Composition bar: in use, modified, standby, free.
@@ -1793,12 +1906,13 @@ impl Draw<'_> {
         let name = if d.gpu_name.is_empty() { "Graphics" } else { d.gpu_name.as_str() };
         let mut y = self.header(cv, r, "GPU", name, pw + self.s(8));
         let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
-        let lab_w = self.s(92);
+        let lab_w = self.engine_lab_w(cv, rr - l);
         let pct_w = self.s(40);
         for (i, (ty, v)) in d.engines.iter().enumerate() {
             let label = engine_label(ty);
             let cy = y + self.s(13);
-            text_mid(cv, self.f.small, &label, l, cy, self.col.fg);
+            let (f, label) = cv.fit_text(&[self.f.small, self.f.tiny], &label, lab_w - self.s(6));
+            text_mid(cv, f, &label, l, cy, self.col.fg);
             let cr = Rect { l: l + lab_w, t: y + self.s(3), r: rr - pct_w - self.s(8), b: y + self.s(23) };
             if let Some(sr) = m.engines.get(i) {
                 let h: Vec<f32> = sr.a.iter().copied().collect();
@@ -1823,7 +1937,8 @@ impl Draw<'_> {
         ];
         for (label, v, tot, c) in rows {
             let cy = y + self.s(13);
-            text_mid(cv, self.f.small, label, l, cy, self.col.fg);
+            let (f, label) = cv.fit_text(&[self.f.small, self.f.tiny], label, lab_w - self.s(6));
+            text_mid(cv, f, &label, l, cy, self.col.fg);
             let t = if tot > 0 { format!("{} / {}", fmt::bytes(v), fmt::bytes(tot)) } else { fmt::bytes(v) };
             let tw = cv.measure(self.f.small, &t).0;
             text_mid(cv, self.f.small, &t, rr - tw, cy, self.col.dim);
@@ -1902,7 +2017,8 @@ impl Draw<'_> {
         let lw = ((rr - l) / 4).clamp(self.s(96), self.s(220));
         for v in &hw.vols {
             let cy = y + self.s(12);
-            text_mid(cv, self.f.cap, &v.letter, l, cy, self.col.fg);
+            let letter = cv.ellipsize(self.f.cap, &v.letter, self.s(26));
+            text_mid(cv, self.f.cap, &letter, l, cy, self.col.fg);
             let t = if v.total > 0 { format!("{} free of {}", fmt::bytes(v.free), fmt::bytes(v.total)) } else { v.kind.to_string() };
             let tw = cv.measure(self.f.small, &t).0;
             text_mid(cv, self.f.small, &t, rr - tw, cy, self.col.dim);
@@ -1917,7 +2033,7 @@ impl Draw<'_> {
             if v.kind != "Fixed" && v.total > 0 {
                 parts.push(v.kind);
             }
-            let lab = cv.ellipsize(self.f.small, &parts.join(" \u{00B7} "), lw - self.s(6));
+            let lab = cv.ellipsize(self.f.small, &parts.join(" \u{00B7} "), (lw - self.s(6)).min(rr - tw - self.s(12) - (l + self.s(30))));
             text_mid(cv, self.f.small, &lab, l + self.s(30), cy, self.col.dim);
             let (bl, br) = (l + self.s(30) + lw, rr - tw - self.s(12));
             if v.total > 0 && br - bl > self.s(40) {
@@ -2021,9 +2137,10 @@ impl Draw<'_> {
         y += (tiles.len() as i32 + tc - 1) / tc * self.s(48 + 8) + self.s(8);
         let two = rr - l >= self.s(640);
         let mid = (l + rr) / 2;
-        let (ml, mr) = if two { (l, mid - self.s(14)) } else { (l, rr) };
+        // Same width as `need_h` measures the slots for (their rows set the height).
+        let (ml, mr) = (l, l + m.sys_mem_w(rr - l));
         self.dimms(cv, ml, mr, y);
-        let (dl, dr, dy) = if two { (mid + self.s(14), rr, y) } else { (l, rr, y + self.s(20 + 56 + 8 + 18 + 16)) };
+        let (dl, dr, dy) = if two { (mid + self.s(14), rr, y) } else { (l, rr, y + m.dimm_h(mr - ml) + self.s(16)) };
         if two {
             cv.fill_rect(Rect { l: mid, t: y, r: mid + 1, b: r.b - self.s(16) }, self.col.card_border);
         }
@@ -2031,6 +2148,8 @@ impl Draw<'_> {
     }
 
     /// Memory slots: filled ones show their size, empty ones are outlined.
+    /// The tiles wrap into rows (8 slots: 4 x 2) rather than shrink below
+    /// `DIMM_MIN_W`; see `Monitor::dimm_grid` / `dimm_h` for the height.
     fn dimms(&self, cv: &mut Canvas, l: i32, r: i32, y: i32) {
         let hw = &self.m.det.hw;
         let (used, total) = hw.slots();
@@ -2046,22 +2165,30 @@ impl Draw<'_> {
         if speed > 0 {
             info.push(format!("{speed} MT/s"));
         }
-        cv.text_right(self.f.tiny, &info.join(" \u{00B7} "), r, y, self.col.dim);
-        let t = y + self.s(20);
-        let n = hw.dimms.len() as i32;
-        if n == 0 {
-            text_mid(cv, self.f.small, "No slot information from the firmware", l, t + self.s(28), self.col.dim);
+        // Right of the caption, never over it.
+        let room = r - l - cv.measure(self.f.tiny, "MEMORY SLOTS").0 - self.s(12);
+        if room > self.s(30) {
+            let t = cv.ellipsize(self.f.tiny, &info.join(" \u{00B7} "), room);
+            cv.text_right(self.f.tiny, &t, r, y, self.col.dim);
+        }
+        let t0 = y + self.s(20);
+        if hw.dimms.is_empty() {
+            text_mid(cv, self.f.small, "No slot information from the firmware", l, t0 + self.s(28), self.col.dim);
             return;
         }
         let g = self.s(8);
-        let bw = ((r - l - g * (n - 1)) / n).min(self.s(130)).max(self.s(30));
+        let th = self.s(DIMM_H);
+        let (cols, rows, bw) = self.m.dimm_grid(r - l);
+        let avail = bw - self.s(8);
+        // Slot names: in full when every one fits, else the part that tells
+        // them apart ("ChannelA-DIMM0" -> "A0") for all of them alike.
+        let short = hw.dimms.iter().any(|d| cv.measure(self.f.tiny, &d.slot).0 > avail).then(|| self.m.slot_short());
         let ram = self.acc(Metric::Ram);
         for (i, dm) in hw.dimms.iter().enumerate() {
-            let x = l + i as i32 * (bw + g);
-            if x + bw > r + 1 {
-                break;
-            }
-            let b = Rect { l: x, t, r: x + bw, b: t + self.s(56) };
+            let (cx, cy) = (i as i32 % cols, i as i32 / cols);
+            let x = l + cx * (bw + g);
+            let t = t0 + cy * (th + g);
+            let b = Rect { l: x, t, r: x + bw, b: t + th };
             let rad = self.sf(6.0);
             if dm.size > 0 {
                 cv.fill_round(b, rad, ram.with_a(if self.dark() { 46 } else { 40 }));
@@ -2073,12 +2200,21 @@ impl Draw<'_> {
                     cv.fill_rect(Rect { l: px, t: pins.t, r: px + self.s(2).max(1), b: pins.b }, ram.with_a(170));
                     px += self.s(4);
                 }
-                self.text_c(cv, self.f.semi, &fmt::bytes(dm.size), (b.l + b.r) / 2, b.t + self.s(18), self.col.fg);
+                let full = fmt::bytes(dm.size);
+                let (f, txt) = if cv.measure(self.f.semi, &full).0 <= avail {
+                    (self.f.semi, std::borrow::Cow::Borrowed(full.as_str()))
+                } else {
+                    let (short, tight) = size_short(&full);
+                    let (f, t) = cv.fit_first(&[(self.f.small, full.as_str()), (self.f.semi, short.as_str()), (self.f.small, short.as_str()), (self.f.tiny, short.as_str()), (self.f.tiny, tight.as_str())], avail);
+                    (f, std::borrow::Cow::Owned(t.into_owned()))
+                };
+                self.text_c(cv, f, &txt, (b.l + b.r) / 2, b.t + self.s(18), self.col.fg);
             } else {
-                cv.stroke_round(b, rad, self.col.card_border);
-                self.text_c(cv, self.f.tiny, "Empty", (b.l + b.r) / 2, b.t + self.s(18), self.col.dim);
+                let (f, e) = cv.fit_text(&[self.f.tiny], "Empty", avail);
+                self.text_c(cv, f, &e, (b.l + b.r) / 2, b.t + self.s(18), self.col.dim);
             }
-            let sl = cv.ellipsize(self.f.tiny, &dm.slot, bw - self.s(8));
+            let name = short.as_ref().and_then(|v| v.1.get(i)).map_or(dm.slot.as_str(), |s| s.as_str());
+            let sl = cv.ellipsize(self.f.tiny, name, avail);
             self.text_c(cv, self.f.tiny, &sl, (b.l + b.r) / 2, b.t + self.s(36), self.col.dim);
         }
         // Maker and part number of the sticks (they usually match).
@@ -2091,7 +2227,7 @@ impl Draw<'_> {
         }
         if !names.is_empty() {
             let s = cv.ellipsize(self.f.small, &names.join(", "), r - l);
-            cv.text(self.f.small, &s, l, t + self.s(56 + 8), self.col.dim);
+            cv.text(self.f.small, &s, l, t0 + rows * th + (rows - 1) * g + self.s(8), self.col.dim);
         }
     }
 
@@ -2244,14 +2380,14 @@ impl Draw<'_> {
                 if on {
                     cv.fill_round(*t, t.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 40 } else { 30 }));
                 }
-                let label = SORTS[i];
-                let (lw, _) = cv.measure(self.f.small, label);
                 let dot = self.s(6);
+                let (tf, label) = cv.fit_text(&[self.f.small, self.f.tiny], SORTS[i], t.w() - dot - self.s(5 + 4));
+                let (lw, _) = cv.measure(tf, &label);
                 let x = (t.l + t.r - lw - dot - self.s(5)) / 2;
                 let cy = (t.t + t.b) / 2;
                 cv.fill_round(Rect { l: x, t: cy - dot / 2, r: x + dot, b: cy - dot / 2 + dot }, dot as f32 / 2.0, tab_cols[i]);
                 let c = if on || self.is_hot(Hit::Tab(i as u8)) { self.col.fg } else { self.col.dim };
-                text_mid(cv, self.f.small, label, x + dot + self.s(5), cy, c);
+                text_mid(cv, tf, &label, x + dot + self.s(5), cy, c);
             }
         }
         // Pause: holds the row order so rows stop jumping around.
@@ -2381,7 +2517,8 @@ impl Draw<'_> {
                             _ => ((f64::from(p.gpu) / max_gpu) as f32, format!("{:.0}%", p.gpu), self.acc(Metric::Gpu)),
                         };
                         let tw = self.s(64).min((rr - l) / 2);
-                        cv.text_right(self.f.small, &t, *rr, cy - cv.measure(self.f.small, &t).1 / 2, self.col.dim);
+                        let (vf, t) = cv.fit_text(&[self.f.small, self.f.tiny], &t, rr - l);
+                        cv.text_right(vf, &t, *rr, cy - cv.measure(vf, &t).1 / 2, self.col.dim);
                         let br = Rect { l: *l, t: cy - self.s(3), r: rr - tw - self.s(6), b: cy + self.s(3) };
                         if br.w() > self.s(12) {
                             self.hbar(cv, br, f, c2);
@@ -2486,6 +2623,78 @@ fn of(a: &str, b: &str) -> String {
         (Some((an, au)), Some((_, bu))) if au == bu => format!("{an} / {b}"),
         _ => format!("{a} / {b}"),
     }
+}
+
+/// Memory slot tiles for `n` slots across `w` px at `dpi`, none narrower
+/// than `min_w` px (unless `w` itself is): (columns, rows, tile width).
+pub(crate) fn dimm_grid(n: i32, w: i32, dpi: u32, min_w: i32) -> (i32, i32, i32) {
+    let s = |v: i32| (v * dpi as i32 + 48) / 96;
+    let n = n.max(1);
+    let g = s(8);
+    let fit = ((w + g) / (min_w + g)).clamp(1, n);
+    let rows = (n + fit - 1) / fit;
+    // Balanced rows: 8 slots that fit 5 across go 4 + 4, not 5 + 3.
+    let cols = (n + rows - 1) / rows;
+    let bw = ((w - g * (cols - 1)) / cols).min(s(DIMM_MAX_W).max(min_w)).max(1);
+    (cols, rows, bw)
+}
+
+/// Shorter spellings of a size from `fmt::bytes`: "12.0 GB" -> ("12 GB", "12G").
+fn size_short(full: &str) -> (String, String) {
+    let (num, unit) = full.rsplit_once(' ').unwrap_or((full, ""));
+    let whole = match num.parse::<f64>() {
+        Ok(v) => format!("{:.0}", v),
+        Err(_) => num.to_string(),
+    };
+    let u1 = unit.chars().next().map_or(String::new(), |c| c.to_string());
+    (format!("{whole} {unit}").trim().to_string(), format!("{whole}{u1}"))
+}
+
+/// The part of each memory slot name that tells it from the others:
+/// "ChannelA-DIMM0" -> "A0", "DIMM_A1" -> "A1",
+/// "Controller0-ChannelA-DIMM0" (LPDDR, every slot "DIMM0") -> "0A".
+/// Words such as Channel / DIMM / Controller keep only their letter or
+/// number, and a field that is the same in every slot is dropped.
+pub(crate) fn slot_labels(slots: &[&str]) -> Vec<String> {
+    const WORDS: [&str; 13] = ["controller", "channel", "socket", "ctrl", "chan", "dimm", "slot", "bank", "node", "cpu", "mc", "ch", "p"];
+    let fields = |s: &str| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut pending = false; // a bare word ("DIMM 0"): the next token is its value
+        for tok in s.split(|c: char| !c.is_ascii_alphanumeric()).filter(|t| !t.is_empty()) {
+            let low = tok.to_ascii_lowercase();
+            if pending {
+                out.push(tok.to_string());
+                pending = false;
+                continue;
+            }
+            match WORDS.iter().find(|w| low.starts_with(**w) && low[w.len()..].chars().all(|c| c.is_ascii_alphanumeric())) {
+                // "ChannelA" -> "A"; "P0" -> "0" only when the rest is short (not "Physical").
+                Some(w) if low.len() == w.len() => pending = true,
+                Some(w) if low.len() - w.len() <= 2 => out.push(tok[w.len()..].to_string()),
+                _ => out.push(tok.to_string()),
+            }
+        }
+        out
+    };
+    let all: Vec<Vec<String>> = slots.iter().map(|s| fields(s)).collect();
+    let n = all.first().map_or(0, |f| f.len());
+    let same_shape = all.iter().all(|f| f.len() == n);
+    let keep: Vec<bool> = (0..n).map(|i| !same_shape || slots.len() < 2 || all.iter().any(|f| f[i] != all[0][i])).collect();
+    all.iter()
+        .zip(slots)
+        .map(|(f, orig)| {
+            let parts: Vec<&str> = f.iter().enumerate().filter(|(i, _)| !same_shape || keep[*i]).map(|(_, s)| s.as_str()).collect();
+            if parts.is_empty() {
+                return orig.to_string();
+            }
+            // One-character fields run together ("A0"); longer ones keep a space.
+            if parts.iter().all(|p| p.chars().count() <= 2) {
+                parts.concat()
+            } else {
+                parts.join(" ")
+            }
+        })
+        .collect()
 }
 
 /// "1 Gbps" style link speed.
@@ -2657,5 +2866,13 @@ mod tests {
         m.sort_top();
         assert_eq!(m.top.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(), ["chrome.exe", "code.exe", "explorer.exe"]);
         assert_eq!(m.top[2].p.mem, 9 << 30, "values still update");
+    }
+}
+
+/// Short form of a closed-up fact-tile key, for tiles too narrow for it whole.
+pub(crate) fn short_key(k: &str) -> Option<&'static str> {
+    match k {
+        "CORES/THREADS" => Some("CORES/THR"),
+        _ => None,
     }
 }

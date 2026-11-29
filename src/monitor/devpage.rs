@@ -457,7 +457,7 @@ impl Monitor {
             Card::Clock => s(150),
             Card::MemMap => s(36 + 18) + 4 * s(24),
             Card::Commit => kv_rows(self.commit_facts().len(), w) + s(12 + 80),
-            Card::Sticks => s(64 + 28 + 20) + if self.xmp_note().is_some() { s(40) } else { 0 },
+            Card::Sticks => self.dimm_h(w - s(32)) + s(10) + if self.xmp_note().is_some() { s(40) } else { 0 },
             Card::VramApps => APP_ROWS as i32 * s(30) + s(40),
             Card::Engines => self.det.engines.len().max(1) as i32 * s(26),
             Card::GpuHealth => kv_rows(self.gpu_facts().len(), w),
@@ -1517,14 +1517,21 @@ impl Draw<'_> {
         // Legend with min / average / max on the title line.
         let mut lx = r.l + self.s(16) + cv.measure(self.f.semi, title).0 + self.s(20);
         let ly = r.t + self.s(17);
+        let key = "min \u{00B7} avg \u{00B7} max";
+        let key_l = r.r - self.s(16) - cv.measure(self.f.tiny, key).0;
+        // Whole entries only, each ending before the key on the right.
+        let mut shown = 0;
         for s in &sers {
             let val = stats(&s.data, n).map_or("\u{2013}".into(), |(a, b, c)| format!("{} \u{00B7} {} \u{00B7} {}", axis_text(axis, a), axis_text(axis, b), axis_text(axis, c)));
-            if lx + self.s(200) > r.r {
+            if lx + self.legend_w(cv, &s.label, &val) > key_l - self.s(12) {
                 break;
             }
             self.legend(cv, &mut lx, ly, s.c, &s.label, &val);
+            shown += 1;
         }
-        cv.text_right(self.f.tiny, "min \u{00B7} avg \u{00B7} max", r.r - self.s(16), ly + self.s(1), self.col.dim);
+        if shown > 0 {
+            cv.text_right(self.f.tiny, key, r.r - self.s(16), ly + self.s(1), self.col.dim);
+        }
         let p = m.chart_plot();
         let p = Rect { t: p.t - m.dp.chart.t + r.t, b: p.b - m.dp.chart.t + r.t, ..p };
         // Grid + value axis.
@@ -1608,9 +1615,16 @@ impl Draw<'_> {
             lines.push((self.col.dim, "Click for this app's menu".into()));
         }
         let lh = self.s(18);
+        // Never wider than the plot: a long app name is shortened.
+        let max_t = p.w() - self.s(24 + 20);
+        for (_, t) in lines.iter_mut() {
+            if cv.measure(self.f.small, t).0 > max_t {
+                *t = cv.ellipsize(self.f.small, t, max_t);
+            }
+        }
         let bw = lines.iter().map(|(_, t)| cv.measure(self.f.small, t).0).max().unwrap_or(0) + self.s(20);
         let bh = lines.len() as i32 * lh + self.s(12);
-        let bx = if x + self.s(12) + bw < p.r { x + self.s(12) } else { x - self.s(12) - bw };
+        let bx = if x + self.s(12) + bw < p.r { x + self.s(12) } else { (x - self.s(12) - bw).max(p.l) };
         let b = Rect { l: bx, t: p.t + self.s(4), r: bx + bw, b: p.t + self.s(4) + bh };
         cv.fill_round(b, self.sf(6.0), self.col.bubble);
         cv.stroke_round(b, self.sf(6.0), self.col.card_border);
@@ -1628,7 +1642,7 @@ impl Draw<'_> {
     fn facts(&self, cv: &mut Canvas, r: Rect, y: i32, items: &[(&str, String)]) {
         let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
         if items.is_empty() {
-            text_mid(cv, self.f.small, "Not reported on this PC", l, y + self.s(14), self.col.dim);
+            self.note_line(cv, "Not reported on this PC", l, y + self.s(14), rr);
             return;
         }
         let cols = ((rr - l) / self.s(150)).clamp(1, 3);
@@ -1680,8 +1694,11 @@ impl Draw<'_> {
                 let mut y = y;
                 for (i, (ty, v)) in m.det.engines.iter().enumerate() {
                     let cy = y + self.s(13);
-                    text_mid(cv, self.f.small, &engine_label(ty), l, cy, self.col.fg);
-                    let cr = Rect { l: l + self.s(92), t: y + self.s(3), r: rr - self.s(48), b: y + self.s(23) };
+                    let label = engine_label(ty);
+                    let lab_w = self.engine_lab_w(cv, rr - l);
+                    let (f, label) = cv.fit_text(&[self.f.small, self.f.tiny], &label, lab_w - self.s(6));
+                    text_mid(cv, f, &label, l, cy, self.col.fg);
+                    let cr = Rect { l: l + lab_w, t: y + self.s(3), r: rr - self.s(48), b: y + self.s(23) };
                     if let Some(sr) = m.engines.get(i) {
                         self.area(cv, cr, &sr.a.iter().copied().collect::<Vec<_>>(), 100.0, base, false, false);
                     }
@@ -1697,11 +1714,14 @@ impl Draw<'_> {
             Card::Adapters => {
                 let mut y = self.card_head(cv, r, "Graphics adapters", "");
                 let l = r.l + self.s(16);
+                let w = r.r - self.s(16) - l;
                 for g in &m.st().gpus {
-                    cv.text(self.f.cap, &g.name, l, y, self.col.fg);
+                    let nm = cv.ellipsize(self.f.cap, &g.name, w);
+                    cv.text(self.f.cap, &nm, l, y, self.col.fg);
                     let kind = if g.integrated { "Built-in" } else { "Dedicated" };
                     let t = format!("{kind} \u{00B7} {} video memory \u{00B7} {} shared", fmt::bytes(g.dedicated), fmt::bytes(g.shared));
-                    cv.text(self.f.small, &t, l, y + self.s(18), self.col.dim);
+                    let (f, t) = cv.fit_text(&[self.f.small, self.f.tiny], &t, w);
+                    cv.text(f, &t, l, y + self.s(18), self.col.dim);
                     y += self.s(44);
                 }
             }
@@ -1716,11 +1736,12 @@ impl Draw<'_> {
                 let base = self.acc(Metric::DiskFree);
                 let vols = m.dev_vols();
                 if vols.is_empty() {
-                    text_mid(cv, self.f.small, "No drive letters on this disk", l, y + self.s(12), self.col.dim);
+                    self.note_line(cv, "No drive letters on this disk", l, y + self.s(12), rr);
                 }
                 for v in vols {
                     let cy = y + self.s(12);
-                    text_mid(cv, self.f.cap, &v.letter, l, cy, self.col.fg);
+                    let letter = cv.ellipsize(self.f.cap, &v.letter, self.s(30));
+                    text_mid(cv, self.f.cap, &letter, l, cy, self.col.fg);
                     let t = format!("{} free of {}", fmt::bytes(v.free), fmt::bytes(v.total));
                     let tw = cv.measure(self.f.small, &t).0;
                     text_mid(cv, self.f.small, &t, rr - tw, cy, self.col.dim);
@@ -1750,11 +1771,16 @@ impl Draw<'_> {
             Card::Wifi => {
                 let mut y = self.card_head(cv, r, "Wi-Fi", "");
                 let w = m.live().wifi.as_ref();
+                let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
                 if w.is_some_and(|w| w.location_blocked) {
-                    cv.text(self.f.small, "Windows hides the network name and band until location is on.", r.l + self.s(16), y, self.col.dim);
+                    // The short wording before a smaller size or an ellipsis.
+                    let long = "Windows hides the network name and band until location is on.";
+                    let short = "Turn on location to see the network name and band.";
+                    let (f, t) = cv.fit_first(&[(self.f.small, long), (self.f.small, short), (self.f.tiny, short)], rr - l);
+                    cv.text(f, &t, l, y, self.col.dim);
                     y += self.s(24);
                 } else if w.is_none() {
-                    cv.text(self.f.small, "Not on Wi-Fi.", r.l + self.s(16), y, self.col.dim);
+                    cv.text(self.f.small, "Not on Wi-Fi.", l, y, self.col.dim);
                     y += self.s(24);
                 }
                 self.facts(cv, r, y, &m.wifi_facts());
@@ -1789,7 +1815,7 @@ impl Draw<'_> {
     fn bar_rows(&self, cv: &mut Canvas, r: Rect, y: i32, rows: Vec<(u32, String, String, f32, Rgba)>) {
         let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
         if rows.is_empty() {
-            text_mid(cv, self.f.small, "Nothing busy right now", l, y + self.s(14), self.col.dim);
+            self.note_line(cv, "Nothing busy right now", l, y + self.s(14), rr);
             return;
         }
         let nw = ((rr - l) as f32 * 0.42) as i32;
@@ -1883,7 +1909,8 @@ impl Draw<'_> {
             self.legend(cv, &mut lx, ly, eff, "Efficiency", "");
         }
         let tail = if lv.core_mhz.is_empty() { "% busy" } else { "GHz now \u{00B7} dim = parked" };
-        cv.text(self.f.tiny, tail, lx, ly + self.s(1), self.col.dim);
+        let tail = cv.ellipsize(self.f.tiny, tail, rr - lx);
+        cv.text(self.f.tiny, &tail, lx, ly + self.s(1), self.col.dim);
     }
 
     fn mem_map(&self, cv: &mut Canvas, r: Rect) {
@@ -1976,7 +2003,7 @@ impl Draw<'_> {
         let l = r.l + self.s(16);
         let Some(h) = h else {
             let msg = if m.st().disks.is_empty() { "Reading the drive\u{2026}" } else { if m.st().admin { "This drive does not share health data (virtual, RAID or USB bridge)." } else { "This drive does not report health without admin rights." } };
-            text_mid(cv, self.f.small, msg, l, y + self.s(14), self.col.dim);
+            self.note_line(cv, msg, l, y + self.s(14), r.r - self.s(16));
             return;
         };
         let (cx, cy) = ((l + self.s(56)) as f32, (y + self.s(56)) as f32);
@@ -2069,7 +2096,7 @@ impl Draw<'_> {
             }
         }
         if items.is_empty() {
-            text_mid(cv, self.f.small, "The panel does not report brightness or colour data", l, y + self.s(14), self.col.dim);
+            self.note_line(cv, "The panel does not report brightness or colour data", l, y + self.s(14), rr);
             return;
         }
         let w = rr - l - tw;
@@ -2119,7 +2146,8 @@ impl Draw<'_> {
             None => vec![("Status", "Starting\u{2026}".into())],
         };
         for (k, v) in rows {
-            text_mid(cv, self.f.small, k, l, ty + self.s(10), self.col.dim);
+            let k = cv.ellipsize(self.f.small, k, self.s(84));
+            text_mid(cv, self.f.small, &k, l, ty + self.s(10), self.col.dim);
             let t = cv.ellipsize(self.f.small, &v, rr - l - self.s(90));
             text_mid(cv, self.f.small, &t, l + self.s(90), ty + self.s(10), self.col.fg);
             ty += self.s(22);
@@ -2133,11 +2161,12 @@ impl Draw<'_> {
         if let Some(b) = self.hit_rect(Hit::CopyOutages) {
             let hot = self.is_hot(Hit::CopyOutages);
             cv.fill_round(b, b.h() as f32 / 2.0, if hot { self.col.accent.with_a(70) } else { self.sub });
-            self.text_c(cv, self.f.small, "Copy for my ISP", (b.l + b.r) / 2, (b.t + b.b) / 2, if list.is_empty() { self.col.dim } else { self.col.fg });
+            let (f, t) = cv.fit_text(&[self.f.small, self.f.tiny], "Copy for my ISP", b.w() - self.s(12));
+            self.text_c(cv, f, &t, (b.l + b.r) / 2, (b.t + b.b) / 2, if list.is_empty() { self.col.dim } else { self.col.fg });
         }
         let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
         if list.is_empty() {
-            text_mid(cv, self.f.small, "No drops. Leave this page open to log them.", l, y + self.s(12), self.col.dim);
+            self.note_line(cv, "No drops. Leave this page open to log them.", l, y + self.s(12), rr);
             return;
         }
         let mut ty = y;
@@ -2152,7 +2181,8 @@ impl Draw<'_> {
             };
             let c = if matches!(o.cause, net::Verdict::IspLoss) { self.col.warn } else { self.col.crit };
             cv.fill_disc((l + self.s(5)) as f32, (ty + self.s(11)) as f32, self.sf(4.0), c);
-            text_mid(cv, self.f.small, &when, l + self.s(16), ty + self.s(11), self.col.fg);
+            let (wf, when) = cv.fit_text(&[self.f.small, self.f.tiny], &when, self.s(100 - 16 - 6));
+            text_mid(cv, wf, &when, l + self.s(16), ty + self.s(11), self.col.fg);
             let t = format!("{} \u{00B7} {}", fmt::duration(u64::from(o.secs.max(1))), cause);
             let t = cv.ellipsize(self.f.small, &t, rr - l - self.s(100));
             text_mid(cv, self.f.small, &t, l + self.s(100), ty + self.s(11), self.col.dim);
@@ -2202,11 +2232,12 @@ impl Draw<'_> {
         if let Some(b) = self.hit_rect(Hit::Scan).filter(|_| !busy) {
             let hot = self.is_hot(Hit::Scan);
             cv.fill_round(b, self.sf(5.0), if hot { self.col.fg.with_a(40) } else { self.sub });
-            self.text_c(cv, self.f.cap, if dp.scan_tree.is_some() { "Scan again" } else { "Scan" }, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.fg);
+            let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], if dp.scan_tree.is_some() { "Scan again" } else { "Scan" }, b.w() - self.s(12));
+            self.text_c(cv, f, &t, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.fg);
         }
         let note = |cv: &mut Canvas, t: &str| {
-            let t = cv.ellipsize(self.f.small, t, rr - l);
-            cv.text(self.f.small, &t, l, y, self.col.dim);
+            let (f, t) = cv.fit_text(&[self.f.small, self.f.tiny], t, rr - l);
+            cv.text(f, &t, l, y, self.col.dim);
         };
         let Some(tree) = &dp.scan_tree else {
             match prog {
@@ -2273,7 +2304,8 @@ impl Draw<'_> {
             let w = hw - hw * k / (bot - mid).max(1);
             cv.fill_rect(Rect { l: sx - w, t: mid + k, r: sx + w, b: mid + k + 1 }, ink);
         }
-        text_mid(cv, self.f.cap, "Run as administrator", b.l + self.s(26), cy, ink);
+        let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], "Run as administrator", b.r - self.s(4) - (b.l + self.s(26)));
+        text_mid(cv, f, &t, b.l + self.s(26), cy, ink);
     }
 
     fn traffic_card(&self, cv: &mut Canvas, r: Rect) {
@@ -2282,8 +2314,8 @@ impl Draw<'_> {
         let y = self.card_head(cv, r, "Traffic by app", if st == AppNet::On { "click for its menu" } else { "" });
         let l = r.l + self.s(16);
         let note = |cv: &mut Canvas, t: &str| {
-            let t = cv.ellipsize(self.f.small, t, r.r - l - self.s(16));
-            cv.text(self.f.small, &t, l, y, self.col.dim);
+            let (f, t) = cv.fit_text(&[self.f.small, self.f.tiny], t, r.r - l - self.s(16));
+            cv.text(f, &t, l, y, self.col.dim);
         };
         match st {
             AppNet::On => {
@@ -2301,7 +2333,8 @@ impl Draw<'_> {
                     let hot = self.is_hot(Hit::Elevate);
                     let fill = if hot { self.col.accent_fill.mix(self.col.fg, 0.15) } else { self.col.accent_fill };
                     cv.fill_round(b, self.sf(5.0), fill);
-                    self.text_c(cv, self.f.cap, "Restart as administrator", (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.on(fill));
+                    let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], "Restart as administrator", b.w() - self.s(12));
+            self.text_c(cv, f, &t, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.on(fill));
                 }
             }
             AppNet::Failed => note(cv, "Windows would not start the traffic counter."),
@@ -2329,13 +2362,14 @@ impl Draw<'_> {
     fn admin_card(&self, cv: &mut Canvas, r: Rect) {
         let y = self.card_head(cv, r, "More with admin rights", "");
         let l = r.l + self.s(16);
-        let t = cv.ellipsize(self.f.small, "SATA and USB drives only share health with an administrator.", r.r - l - self.s(16));
-        cv.text(self.f.small, &t, l, y, self.col.dim);
+        let (f, t) = cv.fit_text(&[self.f.small, self.f.tiny], "SATA and USB drives only share health with an administrator.", r.r - l - self.s(16));
+        cv.text(f, &t, l, y, self.col.dim);
         if let Some(b) = self.hit_rect(Hit::Elevate) {
             let hot = self.is_hot(Hit::Elevate);
             let fill = if hot { self.col.accent_fill.mix(self.col.fg, 0.15) } else { self.col.accent_fill };
             cv.fill_round(b, self.sf(5.0), fill);
-            self.text_c(cv, self.f.cap, "Restart as administrator", (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.on(fill));
+            let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], "Restart as administrator", b.w() - self.s(12));
+            self.text_c(cv, f, &t, (b.l + b.r) / 2, (b.t + b.b) / 2, self.col.on(fill));
         }
     }
 }
@@ -2438,4 +2472,198 @@ mod tests {
         assert_eq!(r[0], 1.0);
         assert!(r[1].is_nan());
     }
+    // ---- text fit: every look's own fonts, at the narrowest boxes the layouts make
+
+    use crate::insights::view::Fonts as ViewFonts;
+    use crate::look::Look;
+    use crate::sensors::hw::Dimm;
+    use windows_sys::Win32::Graphics::Gdi::HFONT;
+
+    fn tw(f: HFONT, s: &str) -> i32 {
+        crate::render::measure_text(f, s).0
+    }
+
+    /// `s` whole in one of `fonts` within `w`.
+    fn whole(fonts: &[HFONT], s: &str, w: i32) -> bool {
+        fonts.iter().any(|&f| tw(f, s) <= w)
+    }
+
+    /// The window's real fonts for every look (the bundled faces, through
+    /// `faces_for` and `fonts::pick`) at 100 / 125 / 150 / 200 %.
+    fn each_look(mut f: impl FnMut(Look, u32, &ViewFonts)) {
+        assert!(crate::fonts::ready(), "bundled fonts did not load");
+        for dpi in [96u32, 120, 144, 192] {
+            for look in Look::ALL {
+                let fs = crate::settings_ui::Fonts::for_look(dpi, look);
+                f(look, dpi, &fs.view());
+                fs.free();
+            }
+        }
+    }
+
+    /// Content widths of the Monitor page (DIP): the narrowest (720 DIP window,
+    /// compact pane), both sides of every column break, and the widest.
+    const WIDTHS: [i32; 15] = [624, 640, 660, 700, 719, 720, 760, 840, 1000, 1239, 1240, 1500, 1719, 1720, 2400];
+
+    /// A laptop with soldered LPDDR5: eight "slots" that differ only in the middle.
+    fn lpddr(n: usize) -> Vec<Dimm> {
+        let ch = ["A", "B", "C", "D"];
+        (0..n)
+            .map(|i| Dimm { slot: format!("Controller{}-Channel{}-DIMM0", i / 4, ch[i % 4]), size: 12 << 30, maker: "Samsung".into(), part: "K3KL9L90CM-MGCT".into(), speed: 6400, rated: 6400 })
+            .collect()
+    }
+
+    #[test]
+    fn slot_labels_keep_the_part_that_differs() {
+        assert_eq!(slot_labels(&["ChannelA-DIMM0", "ChannelA-DIMM1", "ChannelB-DIMM0", "ChannelB-DIMM1"]), ["A0", "A1", "B0", "B1"]);
+        assert_eq!(slot_labels(&["DIMM_A1", "DIMM_A2", "DIMM_B1", "DIMM_B2"]), ["A1", "A2", "B1", "B2"]);
+        assert_eq!(slot_labels(&["Controller0-ChannelA-DIMM0", "Controller0-ChannelB-DIMM0", "Controller1-ChannelA-DIMM0", "Controller1-ChannelB-DIMM0"]), ["0A", "0B", "1A", "1B"]);
+        assert_eq!(slot_labels(&["ChannelA-DIMM0", "ChannelB-DIMM0"]), ["A", "B"]);
+        assert_eq!(slot_labels(&["DIMM 0", "DIMM 1"]), ["0", "1"]);
+        assert_eq!(slot_labels(&["DIMM_A1"]), ["A1"]);
+        assert_eq!(size_short("12.0 GB"), ("12 GB".to_string(), "12G".to_string()));
+        assert_eq!(size_short("1.00 TB"), ("1 TB".to_string(), "1T".to_string()));
+    }
+
+    /// The reported bug: 8 LPDDR5 slots in the Memory page's column drew
+    /// "12.0 GB" wider than its 45 px tile, over the next one, in every look.
+    /// Now the tiles wrap into rows before they get narrower than the widest
+    /// size in the look's semibold face, and the card / "This PC" grow for them.
+    #[test]
+    fn memory_slots_fit_every_look() {
+        each_look(|look, dpi, f| {
+            let s = |v: i32| (v * dpi as i32 + 48) / 96;
+            for n in [1usize, 2, 4, 6, 8] {
+                let mut m = Monitor::new();
+                m.tab_font = f.small;
+                m.semi_font = f.semi;
+                let hw = std::sync::Arc::make_mut(&mut m.det.hw);
+                hw.dimms = lpddr(n);
+                hw.mem_type = "LPDDR5".into();
+                let slots: Vec<&str> = m.det.hw.dimms.iter().map(|d| d.slot.as_str()).collect();
+                let short = slot_labels(&slots);
+                for dip in WIDTHS {
+                    let w = s(dip);
+                    let mut cols_w = Vec::new();
+                    m.view = None;
+                    m.layout(dpi, 0, w, 0);
+                    let sys = m.boxes.iter().find(|b| b.0 == Sec::Sys).expect("This PC card").1;
+                    assert!(sys.h() >= m.need_h(Sec::Sys, sys.w()));
+                    cols_w.push(("This PC", m.sys_mem_w(sys.w() - s(32)), None));
+                    m.view = Some(Dev::Mem);
+                    m.layout(dpi, 0, w, 0);
+                    let st = m.dp.cards.iter().find(|c| c.0 == Card::Sticks).expect("Memory sticks card").1;
+                    cols_w.push(("Memory sticks", st.w() - s(32), Some(st)));
+                    for (what, mw, card) in cols_w {
+                        let (cols, rows, bw) = m.dimm_grid(mw);
+                        let ctx = format!("{look:?} {dpi} dpi, {n} slots, {dip} DIP, {what} ({mw} px): {cols}x{rows} tiles of {bw} px");
+                        assert!(cols * rows >= n as i32 && (rows - 1) * cols < n as i32, "{ctx}: rows");
+                        assert!(cols * bw + (cols - 1) * s(8) <= mw, "{ctx}: tiles run past the column");
+                        let avail = bw - s(8);
+                        assert!(tw(f.semi, DIMM_WORST) <= avail, "{ctx}: {DIMM_WORST} is {} px", tw(f.semi, DIMM_WORST));
+                        assert!(tw(f.tiny, "Empty") <= avail, "{ctx}: Empty");
+                        for l in &short {
+                            assert!(tw(f.tiny, l) <= avail, "{ctx}: slot {l}");
+                        }
+                        // The caption and the facts beside it.
+                        assert!(tw(f.tiny, "MEMORY SLOTS") + s(12) + s(30) <= mw, "{ctx}: caption");
+                        if let Some(card) = card {
+                            // Every row of tiles is inside the card.
+                            assert!(card.h() >= s(46) + m.dimm_h(mw) + s(10) + s(16), "{ctx}: card too short for {rows} rows");
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// Fixed-width controls of the Monitor pages: the label whole (in the
+    /// first face that fits, as the drawing picks it) inside the control.
+    #[test]
+    fn fixed_controls_fit_every_look() {
+        each_look(|look, dpi, f| {
+            let s = |v: i32| (v * dpi as i32 + 48) / 96;
+            let ctx = |what: &str| format!("{look:?} {dpi} dpi: {what}");
+            let up = |t: &str| if look == Look::Bento { t.to_string() } else { t.to_uppercase() };
+            // Sort tabs (60 DIP when the Processes card is narrow): dot, gap, label.
+            for t in SORTS {
+                assert!(whole(&[f.small, f.tiny], t, s(60) - s(6) - s(5 + 4)), "{}", ctx(t));
+            }
+            for (t, _) in RANGES {
+                assert!(tw(f.small, t) + s(8) <= s(40), "{}", ctx(t));
+            }
+            for t in btpage::BT_LAYOUTS {
+                assert!(tw(f.small, t) + s(8) <= s(54), "{}", ctx(t));
+            }
+            assert!(tw(f.small, "Overview") + s(24) + s(6) <= s(104), "{}", ctx("Overview"));
+            assert!(tw(f.small, "Resume") + s(8 + 6) <= s(84), "{}", ctx("Resume"));
+            assert!(tw(f.small, "Show all 999 apps") <= s(150), "{}", ctx("Show all"));
+            for t in ["Task Manager", "Resource Monitor"] {
+                assert!(tw(f.small, t) <= s(130), "{}", ctx(t));
+            }
+            assert!(tw(f.small, "Bluetooth settings") + s(8) <= s(150), "{}", ctx("Bluetooth settings"));
+            assert!(tw(f.small, "Debug report") + s(8) <= s(120), "{}", ctx("Debug report"));
+            assert!(whole(&[f.cap, f.tiny], "Run as administrator", s(172) - s(26) - s(4)), "{}", ctx("Run as administrator"));
+            assert!(whole(&[f.cap, f.tiny], "Restart as administrator", s(200) - s(12)), "{}", ctx("Restart as administrator"));
+            assert!(whole(&[f.small, f.tiny], "Copy for my ISP", s(120) - s(12)), "{}", ctx("Copy for my ISP"));
+            assert!(whole(&[f.cap, f.tiny], "Scan again", s(96) - s(12)), "{}", ctx("Scan again"));
+            // Full speed page buttons (labels upper case outside Bento).
+            assert!(whole(&[f.cap, f.tiny], &up("Scan"), s(96) - s(16)), "{}", ctx("Scan"));
+            for t in ["Get driver", "Working\u{2026}", "Scan again", "Windows Update", "Open NVIDIA app", "Open Intel app"] {
+                assert!(whole(&[f.cap, f.tiny], &up(t), s(150) - s(16)), "{}", ctx(t));
+            }
+            for t in ["Get driver", "Set 144 Hz", "Set 240 Hz"] {
+                assert!(whole(&[f.cap, f.tiny], &up(t), s(148) - s(16)), "{}", ctx(t));
+            }
+            // GPU engine names in their column, on the narrowest GPU card
+            // (one of two columns at 720 DIP) and the page's Engines card.
+            let card_in = (s(720) - s(12)) / 2 - s(32);
+            let lab_w = (tw(f.small, ENGINE_WORST) + s(8)).max(s(92)).min(card_in * 2 / 5);
+            for t in ["Video Decode", "Video Encode", "Video Processing", "Compute 0", "Graphics 1", "Copy"] {
+                assert!(whole(&[f.small, f.tiny], t, lab_w - s(6)), "{} in {lab_w} px", ctx(t));
+            }
+        });
+    }
+
+    /// Fact tiles at the narrowest the grids make them: the key whole, the
+    /// value whole or (fit_text) shortened, never past the tile.
+    #[test]
+    fn fact_tiles_fit_every_look() {
+        each_look(|look, dpi, f| {
+            let s = |v: i32| (v * dpi as i32 + 48) / 96;
+            let mut m = Monitor::new();
+            m.det.core_pct = vec![1.0; 16];
+            for dip in WIDTHS {
+                m.view = None;
+                m.layout(dpi, 0, s(dip), 0);
+                let bx = |k: Sec| m.boxes.iter().find(|b| b.0 == k).map(|b| b.1).expect("card");
+                // Memory: two columns right of the commit dial.
+                let mr = bx(Sec::Mem);
+                let gw = mr.w() - s(32) - s(86 + 12);
+                let mem_tile = (gw - s(8)) / 2;
+                // CPU: two columns in the right 40 % past 640 DIP, else the full width.
+                let cr = bx(Sec::Cpu);
+                let inner = cr.w() - s(32);
+                let cpu_w = if cr.w() >= s(640) { inner - ((inner - s(16)) as f32 * 0.6) as i32 - s(16) } else { inner };
+                let cpu_tile = (cpu_w - s(8)) / 2;
+                let grids: [(i32, &[(&str, &str)]); 2] = [
+                    (mem_tile, &[("COMMITTED", "88.8 / 88.8 GB"), ("CACHED", "88.8 GB"), ("AVAILABLE", "88.8 GB"), ("PAGED POOL", "888 MB"), ("NON-PAGED", "888 MB"), ("HARD FAULTS", "8888 /s")]),
+                    (cpu_tile, &[("BASE SPEED", "8.88 GHz"), ("CORES / THREADS", "88 / 888"), ("L3 CACHE", "888 MB"), ("PERFORMANCE", "888%")]),
+                ];
+                for (tile, items) in grids {
+                    let room = tile - s(20);
+                    for (k, v) in items {
+                        let ctx = format!("{look:?} {dpi} dpi, {dip} DIP, {tile} px tile: {k} = {v}");
+                        // Whole, closed up around " / " where needed (as `kv` draws it).
+                        let closed = k.replace(" / ", "/");
+                        let short = crate::monitor::short_key(&closed).unwrap_or(&closed);
+                        assert!(tw(f.tiny, k) <= room || tw(f.tiny, &closed) <= room || tw(f.tiny, short) <= room, "{ctx}: key");
+                        let (vf, vt) = crate::render::fit_text(&[f.semi, f.small, f.tiny], v, room);
+                        assert!(tw(vf, &vt) <= room, "{ctx}: value drawn as {vt}");
+                    }
+                }
+            }
+        });
+    }
 }
+

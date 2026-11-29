@@ -426,7 +426,10 @@ impl Draw<'_> {
             let r = sh(r);
             self.card(cv, r);
             let y = self.header(cv, r, "No paired Bluetooth devices", "", 0);
-            cv.text(self.f.small, "Pair earbuds, a mouse or a controller in Windows Settings and they show up here.", r.l + self.s(16), y, self.col.dim);
+            let long = "Pair earbuds, a mouse or a controller in Windows Settings and they show up here.";
+            let short = "Pair a device in Windows Settings to see it here.";
+            let (f, t) = cv.fit_first(&[(self.f.small, long), (self.f.small, short), (self.f.tiny, short)], r.w() - self.s(32));
+            cv.text(f, &t, r.l + self.s(16), y, self.col.dim);
         }
         if let Some(r) = lay.list.filter(|r| vis(*r)) {
             self.bt_list(cv, sh(r));

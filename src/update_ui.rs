@@ -89,8 +89,11 @@ fn paint(a: &App, hwnd: HWND) {
     let f = Fonts::new(scale);
     p.fill(Rect { l: 0, t: 0, r: p.w, b: p.h }, pal.bg);
     let pad = sc(18.0);
-    p.text(f.mid, "Software update", pad, pad, pal.fg);
-    p.text_right(f.small, concat!("current v", env!("CARGO_PKG_VERSION")), p.w - pad, pad + sc(4.0), pal.dim);
+    let ver = concat!("current v", env!("CARGO_PKG_VERSION"));
+    let vw = p.measure(f.small, ver).0;
+    let title = crate::render::ellipsize(f.mid, "Software update", p.w - 2 * pad - vw - sc(12.0));
+    p.text(f.mid, &title, pad, pad, pal.fg);
+    p.text_right(f.small, ver, p.w - pad, pad + sc(4.0), pal.dim);
     let ty = pad + sc(28.0);
     let bar_y = p.h - pad - sc(8.0);
     p.text_wrap(f.normal, &a.upd_text, Rect { l: pad, t: ty, r: p.w - pad, b: bar_y - sc(6.0) }, pal.fg);
