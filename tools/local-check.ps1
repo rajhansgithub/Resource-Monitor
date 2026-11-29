@@ -244,9 +244,16 @@ if ($Gui) {
 $pexe = $null
 if ($portable) {
   Step 'portable copy' {
-    Stop-Portable
     New-Item -ItemType Directory -Force $PortableDir | Out-Null
     $script:pexe = Join-Path $PortableDir 'ResourceMonitor-Portable.exe'
+    try { Stop-Portable } catch {
+      # Can't close it (e.g. running as administrator). A running exe can be renamed: the open copy keeps
+      # going, the next start picks up the new build with the same data folder.
+      $oldExe = Join-Path $PortableDir 'ResourceMonitor-Portable.old.exe'
+      Remove-Item $oldExe -Force -ErrorAction SilentlyContinue
+      if (Test-Path $script:pexe) { Rename-Item $script:pexe 'ResourceMonitor-Portable.old.exe' }
+      Write-Host 'the open portable copy keeps running; restart it to get this build' -ForegroundColor Yellow
+    }
     Copy-Item $exe $script:pexe -Force
     Set-Content (Join-Path $PortableDir 'build.txt') "v$ver  $head  built $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
   }
