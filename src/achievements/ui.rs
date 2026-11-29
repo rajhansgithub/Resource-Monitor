@@ -1993,10 +1993,14 @@ impl Ui {
         for &(y, title, sub) in &self.heads {
             let y = y + dy;
             if y > -self.sc(40) && y < self.ch {
-                let w = cv.text(self.f.mid, title, self.sc(26), y, c.fg);
-                if !sub.is_empty() {
+                let right = self.cw - self.sc(24);
+                let title = cv.ellipsize(self.f.mid, title, right - self.sc(26));
+                let w = cv.text(self.f.mid, &title, self.sc(26), y, c.fg).max(cv.measure(self.f.mid, &title).0);
+                let sx = self.sc(26) + w + self.sc(12);
+                if !sub.is_empty() && right - sx > self.sc(40) {
                     let ty = y + (cv.measure(self.f.mid, "Ag").1 - cv.measure(self.f.small, "Ag").1) - self.sc(1);
-                    cv.text(self.f.small, sub, self.sc(26) + w + self.sc(12), ty, c.dim);
+                    let sub = cv.ellipsize(self.f.small, sub, right - sx);
+                    cv.text(self.f.small, &sub, sx, ty, c.dim);
                 }
             }
         }
@@ -2037,15 +2041,24 @@ impl Ui {
         let (th_b, th_n, th_s) = (cv.measure(f.big, "Ag").1, cv.measure(f.normal, "Ag").1, cv.measure(f.small, "Ag").1);
         let tx = cx + self.sc(30) + self.sc(16);
         let mut y = cy - (th_b + self.sc(2) + th_n + th_s) / 2;
-        cv.text(f.big, &format!("{} \u{b7} {}", rk.name(), title_of(lv)), tx, y, c.legible(tc, c.card));
-        y += th_b + self.sc(2);
-        cv.text(f.normal, &format!("{} / {} XP to level {}", fmt_n(into), fmt_n(need), lv + 1), tx, y, c.dim);
-        y += th_n;
-        let earned = BADGES.iter().filter(|b| badge_tier(s, b) > 0).count();
-        cv.text(f.small, &format!("{} of {} badges earned", earned, BADGES.len()), tx, y, c.dim);
+        // The rank pill on the right first; the three lines end before it.
         let label = format!("{} {}", rk.name(), lv);
         let w = cv.measure(f.bold, &label).0 + self.sc(24);
         let pr = Rect { l: r.r - self.sc(16) - w, t: cy - self.sc(12), r: r.r - self.sc(16), b: cy + self.sc(12) };
+        let room = pr.l - self.sc(12) - tx;
+        let (bf, l1) = {
+            let t = format!("{} \u{b7} {}", rk.name(), title_of(lv));
+            let (bf, l1) = cv.fit_text(&[f.big, f.mid], &t, room);
+            (bf, l1.into_owned())
+        };
+        cv.text(bf, &l1, tx, y, c.legible(tc, c.card));
+        y += th_b + self.sc(2);
+        let l2 = cv.ellipsize(f.normal, &format!("{} / {} XP to level {}", fmt_n(into), fmt_n(need), lv + 1), room);
+        cv.text(f.normal, &l2, tx, y, c.dim);
+        y += th_n;
+        let earned = BADGES.iter().filter(|b| badge_tier(s, b) > 0).count();
+        let l3 = cv.ellipsize(f.small, &format!("{} of {} badges earned", earned, BADGES.len()), room);
+        cv.text(f.small, &l3, tx, y, c.dim);
         pill(cv, pr, tc);
         text_c(cv, f.bold, &label, (pr.l + pr.r) / 2, cy, on_color(tc));
     }
@@ -2071,7 +2084,10 @@ impl Ui {
         let mid_l = rk.plate.l;
         let rec = s.ps.get(set.id).copied().unwrap_or(0).min(7);
         let ty = r.t + self.sc(12);
-        let nw = cv.text(f.mid, set.name, mid_l + self.sc(4), ty, RACK_NAME);
+        // Clear of the three LEDs after it and the 16 vent slots on the right.
+        let name_max = (rk.plate.w() - self.sc(4) - self.sc(14) - 3 * self.sc(14) - 16 * self.sc(10) - self.sc(8)).max(self.sc(40));
+        let name = cv.ellipsize(f.mid, set.name, name_max);
+        let nw = cv.text(f.mid, &name, mid_l + self.sc(4), ty, RACK_NAME).max(cv.measure(f.mid, &name).0);
         let led = self.sc(8);
         let ly = ty + cv.measure(f.mid, "Ag").1 / 2;
         let leds = [hx(0x59d98e), if rec > 0 { hx(0x59d98e) } else { hx(0x3a2a2e) }, hx(0xeac35e)];
@@ -2100,7 +2116,8 @@ impl Ui {
             let ny = w.t + self.sc(8) + self.sc(72) + self.sc(4);
             text_c(cv, f.bold, &name, cx, ny + cv.measure(f.bold, "Ag").1 / 2, ink);
             let sub = if tier > 0 { TIER_NAMES[tier as usize - 1] } else { "Not started" };
-            text_c(cv, f.small, sub, cx, ny + cv.measure(f.bold, "Ag").1 + cv.measure(f.small, "Ag").1 / 2, soft);
+            let sub = cv.ellipsize(f.small, sub, w.w() - self.sc(6));
+            text_c(cv, f.small, &sub, cx, ny + cv.measure(f.bold, "Ag").1 + cv.measure(f.small, "Ag").1 / 2, soft);
         }
         // Name plate.
         let p = shift(rk.plate, dy);
@@ -2140,7 +2157,8 @@ impl Ui {
         let dr = Rect { l: r.l + pad, t: dy0 + (th_mid - dot) / 2, r: r.l + pad + dot, b: dy0 + (th_mid - dot) / 2 + dot };
         cv.fill_round(dr, dot as f32 / 2.0, hx(0xb49cff));
         cv.fill_round(inflate(dr, -self.sc(3)), (dot / 2 - self.sc(3)).max(1) as f32, hx(0x8be9ff));
-        cv.text(f.mid, "Emulsion gate", r.l + pad + dot + self.sc(10), dy0, c.fg);
+        let gate_t = cv.ellipsize(f.mid, "Emulsion gate", r.r - pad - (r.l + pad + dot + self.sc(10)));
+        cv.text(f.mid, &gate_t, r.l + pad + dot + self.sc(10), dy0, c.fg);
         let th_n = cv.measure(f.normal, "Ag").1;
         for (i, l) in self.gate_sub.iter().enumerate() {
             cv.text(f.normal, l, r.l + pad, dy0 + th_mid + self.sc(6) + i as i32 * th_n, c.dim);
@@ -2172,11 +2190,17 @@ impl Ui {
                 cv.stroke_round(inflate(tr, -1), tk as f32 / 2.0 - 1.0, c.track);
             }
             let tx = r.l + pad + tk + self.sc(10);
-            cv.text(f.bold, name, tx, top + self.sc(8), c.fg);
+            let room = r.r - pad - tx;
+            let (nf, name) = cv.fit_text(&[f.bold, f.small], name, room);
+            cv.text(nf, &name, tx, top + self.sc(8), c.fg);
             let mut vx = tx;
             for (txt, ok) in vals {
                 let s = if *ok { format!("\u{2713} {}", txt) } else { txt.clone() };
-                vx += cv.text(f.small, &s, vx, top + self.sc(8) + th_b + self.sc(2), if *ok { c.ok } else { c.dim }) + self.sc(16);
+                // Whole values only, on the card.
+                if vx + cv.measure(f.small, &s).0 > r.r - pad {
+                    break;
+                }
+                vx += cv.text(f.small, &s, vx, top + self.sc(8) + th_b + self.sc(2), if *ok { c.ok } else { c.dim }).max(cv.measure(f.small, &s).0) + self.sc(16);
             }
             let _ = th_s;
         }
@@ -2190,8 +2214,11 @@ impl Ui {
         cv.stroke_round(r, rad, c.card_border);
         let th_mid = cv.measure(f.mid, "Ag").1;
         let ty = r.t + self.sc(12);
-        cv.text(f.mid, cat.name, r.l + self.sc(14), ty, c.fg);
-        cv.text_right(f.small, &format!("{} / {}", cat.got, cat.total), r.r - self.sc(14), ty + (th_mid - cv.measure(f.small, "Ag").1) - self.sc(2), c.dim);
+        let count = format!("{} / {}", cat.got, cat.total);
+        let cw = cv.measure(f.small, &count).0;
+        let name = cv.ellipsize(f.mid, cat.name, r.w() - self.sc(28) - cw - self.sc(12));
+        cv.text(f.mid, &name, r.l + self.sc(14), ty, c.fg);
+        cv.text_right(f.small, &count, r.r - self.sc(14), ty + (th_mid - cv.measure(f.small, "Ag").1) - self.sc(2), c.dim);
         let (th_t, th_l, th_m) = (cv.measure(f.bold, "Ag").1, cv.measure(f.normal, "Ag").1, cv.measure(f.small, "Ag").1);
         let mut first = true;
         for (i, row) in self.rows.iter().enumerate() {
@@ -2245,15 +2272,19 @@ impl Ui {
         let tx = r.l + self.sc(6 + 64 + 10);
         let right = r.r - self.sc(10);
         let title_col = if d.tier > 0 { c.fg } else { c.dim };
-        let tw = cv.text(f.bold, &d.title, tx, r.t + title_y, title_col);
-        if !d.tag.is_empty() {
+        // Title, then its tag where it fits, both clear of the count on the right.
+        let count_w = if !d.count.is_empty() && d.tier > 0 { cv.measure(f.small, &d.count).0 + self.sc(10) } else { 0 };
+        let title = cv.ellipsize(f.bold, &d.title, right - count_w - tx);
+        let tw = cv.text(f.bold, &title, tx, r.t + title_y, title_col).max(cv.measure(f.bold, &title).0);
+        if !d.tag.is_empty() && tx + tw + self.sc(8) + cv.measure(f.caps, &d.tag).0 <= right - count_w {
             cv.text(f.caps, &d.tag, tx + tw + self.sc(8), r.t + title_y + (th_t - cv.measure(f.caps, "Ag").1) - self.sc(2), c.dim);
         }
         if !d.count.is_empty() && d.tier > 0 {
             cv.text_right(f.small, &d.count, right, r.t + title_y + (th_t - th_m) - self.sc(1), c.dim);
         }
         for (i, l) in d.lines.iter().enumerate() {
-            cv.text(f.normal, l, tx, r.t + line_y + i as i32 * th_l, c.dim);
+            let l = cv.ellipsize(f.normal, l, right - tx);
+            cv.text(f.normal, &l, tx, r.t + line_y + i as i32 * th_l, c.dim);
         }
         let bw = right - tx;
         if let Some((frac, ct)) = d.bar {
@@ -2932,13 +2963,15 @@ impl Ui {
         let cols = [("TIER", TIER_NAMES[e.tier as usize - 1].to_string()), ("EARNED", earned), ("No.", rm_number(e))];
         for (i, (k, v)) in cols.iter().enumerate() {
             let x = ccx + (i as i32 - 1) * inner / 3;
+            let (vf, v) = cv.fit_text(&[f.normal, f.small], v, inner / 3 - sc(6));
             text_c(cv, f.caps, k, x, y + th(f.caps) / 2, dim);
-            text_c(cv, f.normal, v, x, y + th(f.caps) + th(f.normal) / 2, ink);
+            text_c(cv, vf, &v, x, y + th(f.caps) + th(f.normal) / 2, ink);
         }
         y += th(f.caps) + th(f.normal) + sc(4);
         cv.fill_rect(Rect { l: ccx - inner / 2, t: y, r: ccx + inner / 2, b: y + 1 }, dim);
         y += sc(6);
         let stat = if e.count.is_empty() { format!("{} XP", e.xp) } else { format!("Count {} \u{b7} {} XP", e.count, e.xp) };
+        let stat = cv.ellipsize(f.small, &stat, inner);
         text_c(cv, f.small, &stat, ccx, y + th(f.small) / 2, ink);
         y += th(f.small) + sc(6);
         for l in &note {
@@ -2947,7 +2980,8 @@ impl Ui {
         }
         if big {
             y += sc(6);
-            text_c(cv, f.caps, "RESOURCE MONITOR BY EMULSION LABS", ccx, y + th(f.caps) / 2, dim);
+            let by = cv.ellipsize(f.caps, "RESOURCE MONITOR BY EMULSION LABS", inner);
+            text_c(cv, f.caps, &by, ccx, y + th(f.caps) / 2, dim);
         }
     }
 }
@@ -3740,10 +3774,12 @@ impl Pop {
             y += h_eb;
             cv.text(self.x.num, &lv.to_string(), tx, y, with_alpha(c.legible(tc, toast_bg), ta));
             y += h_num;
-            cv.text(f.mid, title, tx, y, with_alpha(c.fg, ta));
+            let title = cv.ellipsize(f.mid, title, tw);
+            cv.text(f.mid, &title, tx, y, with_alpha(c.fg, ta));
             y += h_t;
             if !new_rank.is_empty() {
-                cv.text(f.normal, new_rank, tx, y, with_alpha(c.dim, ta));
+                let nr = cv.ellipsize(f.normal, new_rank, tw);
+                cv.text(f.normal, &nr, tx, y, with_alpha(c.dim, ta));
             }
         } else {
             let lines = wrap_dc(self.mdc, f.normal, &cur.line, tw, 2);
@@ -3756,7 +3792,8 @@ impl Pop {
             let title = cv.ellipsize(f.big, &cur.title, tw);
             cv.text(f.big, &title, tx, y, with_alpha(c.fg, ta));
             y += h_t;
-            cv.text(f.mid, &cur.tier_name, tx, y, with_alpha(c.legible(tc, toast_bg), ta));
+            let tn = cv.ellipsize(f.mid, &cur.tier_name, tw);
+            cv.text(f.mid, &tn, tx, y, with_alpha(c.legible(tc, toast_bg), ta));
             y += h_tn;
             for l in &lines {
                 cv.text(f.normal, l, tx, y, with_alpha(c.dim, ta));

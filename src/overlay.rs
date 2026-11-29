@@ -641,14 +641,10 @@ impl Overlay {
                 (None, 1) => tk.warn,
                 _ => fg,
             };
-            let max_w = self.faces[fi].sticky[r.idx()];
-            let mut v = v.clone();
-            if self.canvas.measure(font, &v).0 > max_w {
-                while v.chars().count() > 2 && self.canvas.measure(font, &format!("{}\u{2026}", v)).0 > max_w {
-                    v.pop();
-                }
-                v.push('\u{2026}');
-            }
+            // The value's column: its sticky width, and never past the cell
+            // (a narrow vertical taskbar can be thinner than the widest value).
+            let max_w = self.faces[fi].sticky[r.idx()].min(vr - vl);
+            let v = crate::render::ellipsize(font, v, max_w);
             if r == Metric::TopProc {
                 self.canvas.text(font, &v, vl, y, vc);
             } else {

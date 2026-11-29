@@ -168,8 +168,12 @@ impl Fonts {
         Self::make(scale, true)
     }
     fn make(scale: f32, gray: bool) -> Fonts {
+        Self::make_for(scale, gray, crate::look::current())
+    }
+
+    /// The fonts `look` draws the popup with (tests build every look's).
+    pub(crate) fn make_for(scale: f32, gray: bool, look: crate::look::Look) -> Fonts {
         let px = |v: f32| (v * scale).round() as i32;
-        let look = crate::look::current();
         let fc = crate::look::faces_for(look);
         let f = fc.ui;
         Fonts {
@@ -647,16 +651,19 @@ fn split_unit(s: &str) -> (String, String) {
     }
 }
 
-/// One "▼ 64.2 KB/s" line of a dial card: marker, value, small unit.
+/// One "▼ 64.2 KB/s" line of a dial card: marker, value, small unit, all
+/// within `max_w` (the number steps down a size when the look's face runs wide).
 #[allow(clippy::too_many_arguments)]
-fn value_row(c: &mut Canvas, f: &Fonts, x: i32, y: i32, mark: &str, text: &str, big: bool, col: Rgba, dim: Rgba, scale: f32) {
+fn value_row(c: &mut Canvas, f: &Fonts, x: i32, y: i32, max_w: i32, mark: &str, text: &str, big: bool, col: Rgba, dim: Rgba, scale: f32) {
     let sc = |v: f32| (v * scale).round() as i32;
     let (n, u) = split_unit(text);
-    let font = if big { f.mid } else { f.bold };
+    let nx = x + sc(12.0).max(c.measure(f.caps, mark).0 + sc(4.0));
+    let room = x + max_w - nx - sc(4.0) - c.measure(f.small, &u).0;
+    let fonts = if big { [f.mid, f.bold, f.small] } else { [f.bold, f.small, f.small] };
+    let (font, n) = c.fit_text(&fonts, &n, room);
     let (_, nh) = c.measure(font, &n);
     let (_, mh) = c.measure(f.caps, mark);
     c.text(f.caps, mark, x, y + nh - mh - sc(1.0), col);
-    let nx = x + sc(12.0).max(c.measure(f.caps, mark).0 + sc(4.0));
     let nw = c.measure(font, &n).0;
     c.text(font, &n, nx, y, col);
     let (_, uh) = c.measure(f.small, &u);
@@ -827,7 +834,8 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     // Shared geometry of the two dial cards.
     let dial_d = sc(72.0);
     let vals_x = pad + sc(10.0) + dial_d + sc(8.0);
-    let chart_l = vals_x + sc(104.0) + sc(8.0);
+    let vals_w = sc(104.0);
+    let chart_l = vals_x + vals_w + sc(8.0);
     let ix = pad + sc(14.0);
 
     // ---- network: dial (log scale), values, mirror chart
@@ -855,8 +863,8 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         c.text_center(f.caps, "NET", cx as i32, cy as i32 + sc(20.0), pal.dim);
     }
     let vy = y + nh / 2 - sc(19.0);
-    value_row(c, f, vals_x, vy, "\u{25BC}", &fmt::speed(s.net_down, a.s.unit), true, ink(down_c), pal.dim, scale);
-    value_row(c, f, vals_x, vy + sc(22.0), "\u{25B2}", &fmt::speed(s.net_up, a.s.unit), false, ink(up_c), pal.dim, scale);
+    value_row(c, f, vals_x, vy, vals_w, "\u{25BC}", &fmt::speed(s.net_down, a.s.unit), true, ink(down_c), pal.dim, scale);
+    value_row(c, f, vals_x, vy + sc(22.0), vals_w, "\u{25B2}", &fmt::speed(s.net_up, a.s.unit), false, ink(up_c), pal.dim, scale);
     {
         let cr = Rect { l: chart_l, t: y + sc(14.0), r: right - sc(12.0), b: y + nh - sc(14.0) };
         let tr = [
@@ -890,8 +898,8 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         c.text_center(f.caps, "DISK", cx as i32, cy as i32 + sc(20.0), pal.dim);
     }
     let vy = y + nh / 2 - sc(19.0);
-    value_row(c, f, vals_x, vy, "R", &fmt::rate(s.disk_read), true, ink(rd_c), pal.dim, scale);
-    value_row(c, f, vals_x, vy + sc(22.0), "W", &fmt::rate(s.disk_write), false, ink(wr_c), pal.dim, scale);
+    value_row(c, f, vals_x, vy, vals_w, "R", &fmt::rate(s.disk_read), true, ink(rd_c), pal.dim, scale);
+    value_row(c, f, vals_x, vy + sc(22.0), vals_w, "W", &fmt::rate(s.disk_write), false, ink(wr_c), pal.dim, scale);
     {
         let cr = Rect { l: chart_l, t: y + sc(14.0), r: right - sc(12.0), b: y + nh - sc(14.0) };
         let tr = [Trace { m: Metric::DiskRead, col: rd_c, tag: "R" }, Trace { m: Metric::DiskWrite, col: wr_c, tag: "W" }];
@@ -935,12 +943,18 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let today = a.usage.get(now);
     let month = a.usage.month(yy, mm);
     c.text(f.caps, "TODAY", ix, y + sc(12.0), pal.dim);
-    c.numeral(f.big, &fmt::bytes(today.total()), ix, y + sc(24.0), pal.fg);
+    let tt = fmt::bytes(today.total());
+    let (tf, tt) = c.fit_text(&[f.big, f.mid], &tt, pad + sc(124.0) - sc(8.0) - ix);
+    c.numeral(tf, &tt, ix, y + sc(24.0), pal.fg);
     let mlw = c.measure(f.caps, "MONTH").0;
     let (_, bh) = c.measure(f.bold, "0");
     let (_, chh) = c.measure(f.caps, "M");
     c.text(f.caps, "MONTH", ix, y + sc(58.0) + bh - chh - sc(1.0), pal.dim);
-    c.text(f.bold, &fmt::bytes(month.total()), ix + mlw + sc(6.0), y + sc(58.0), pal.fg);
+    // Both figures end before the day bars.
+    let bars_l = pad + sc(124.0) - sc(8.0);
+    let mt = fmt::bytes(month.total());
+    let (mf, mt) = c.fit_text(&[f.bold, f.small], &mt, bars_l - (ix + mlw + sc(6.0)));
+    c.text(mf, &mt, ix + mlw + sc(6.0), y + sc(58.0), pal.fg);
     {
         let br = Rect { l: pad + sc(124.0), t: y + sc(12.0), r: right - sc(12.0), b: y + sc(USAGE) - sc(26.0) };
         let mut days = Vec::with_capacity(USAGE_DAYS);
@@ -1068,7 +1082,8 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let av = sc(18.0);
         let name_x = ix + av + sc(8.0);
         let name_w = sc(92.0);
-        let val_w = sc(64.0);
+        // The value column fits the widest value shown (a wide face needs more than 64).
+        let val_w = rows.iter().take(5).map(|r| c.measure(f.small, &r.3).0).fold(sc(64.0), i32::max);
         let (bar_l, bar_r) = (name_x + name_w + sc(8.0), inner_r - val_w - sc(8.0));
         if rows.is_empty() {
             c.text(f.small, "\u{2013}", ix, y + sc(40.0), pal.dim);
@@ -1374,5 +1389,48 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             0
         }
         _ => DefWindowProcW(hwnd, msg, w, l),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Text in the tray popup's fixed boxes, with every look's own fonts.
+    use super::*;
+    use crate::look::Look;
+
+    fn tw(f: HFONT, s: &str) -> i32 {
+        crate::render::measure_text(f, s).0
+    }
+
+    #[test]
+    fn popup_text_fits_every_look() {
+        assert!(crate::fonts::ready(), "bundled fonts did not load");
+        for scale in [1.0f32, 1.25, 1.5, 2.0] {
+            let sc = |v: f32| (v * scale).round() as i32;
+            for look in Look::ALL {
+                let f = Fonts::make_for(scale, true, look);
+                let ctx = |what: &str| format!("{look:?} at {scale}x: {what}");
+                let (pad, right) = (sc(PAD), sc(W) - sc(PAD));
+                // Header: name block, then the range control, on one line.
+                let name_x = pad + sc(HEADER) + sc(9.0);
+                let min_x = name_x + tw(f.bold, "Resource Monitor").max(tw(f.small, "by Emulsion Labs")) + sc(14.0);
+                let range: i32 = RANGES.iter().map(|(t, _)| tw(f.small, t) + sc(16.0)).sum::<i32>() + sc(4.0);
+                assert!(min_x + range <= right, "{}", ctx("header"));
+                // Dial card values: the number whole in one of its sizes, with its unit.
+                let vals_w = sc(104.0);
+                for t in ["88.8 MB/s", "888 Kbps", "888 B/s", "88.8 Gbps", "88888 KB/s"] {
+                    let (n, u) = split_unit(t);
+                    let room = vals_w - sc(12.0).max(tw(f.caps, "\u{25BC}") + sc(4.0)) - sc(4.0) - tw(f.small, &u);
+                    assert!([f.mid, f.bold, f.small].iter().any(|&x| tw(x, &n) <= room), "{}", ctx(t));
+                }
+                // Today / month figures end before the 14-day bars.
+                let ix = pad + sc(14.0);
+                let bars_l = pad + sc(124.0) - sc(8.0);
+                assert!(tw(f.big, "88.8 GB") <= bars_l - ix, "{}", ctx("today"));
+                assert!(tw(f.bold, "88.8 GB") <= bars_l - (ix + tw(f.caps, "MONTH") + sc(6.0)), "{}", ctx("month"));
+                // Top list: values right of the bars, names in their column.
+                assert!(tw(f.small, "888 MB/s") <= sc(64.0) + sc(8.0), "{}", ctx("top value"));
+            }
+        }
     }
 }

@@ -700,8 +700,9 @@ impl Draw<'_> {
             cv.stroke_round(r, rad, k.border);
         }
         let t = crate::look::label(text);
-        let (tw, th) = cv.measure(self.f.cap, &t);
-        cv.text(self.f.cap, &t, (r.l + r.r - tw) / 2, (r.t + r.b - th) / 2, fg);
+        let (f, t) = cv.fit_text(&[self.f.cap, self.f.tiny], &t, r.w() - self.s(16));
+        let (tw, th) = cv.measure(f, &t);
+        cv.text(f, &t, (r.l + r.r - tw) / 2, (r.t + r.b - th) / 2, fg);
     }
 
     fn speed(&self, cv: &mut Canvas) {
@@ -718,7 +719,8 @@ impl Draw<'_> {
         let bw = cv.numeral(m.num_font, &big, h.l, h.t + s(4), if held > 0 { k.fg } else { k.good });
         let sub = format!(" / {}", sp.checks.len());
         let sw = cv.text(m.num_sm_font, &sub, h.l + bw, h.t + s(12), k.dim);
-        tiny(cv, "Held back", h.l + bw + sw + s(10), h.t + s(28), k.dim);
+        let hw = tiny(cv, "Held back", h.l + bw + sw + s(10), h.t + s(28), k.dim);
+        let held_r = h.l + bw + sw + s(10) + hw;
         let status = if sp.scanning() {
             "Checking…".to_string()
         } else if let Some(t) = sp.when {
@@ -730,7 +732,10 @@ impl Draw<'_> {
         let st = crate::look::label(&status);
         let stw = cv.measure(self.f.tiny, &st).0;
         let scan = self.sh(sp.scan_btn);
-        cv.text(self.f.tiny, &st, scan.l - s(12) - stw, scan.t + s(10), k.dim);
+        // Left of the scan button, only where it clears the count.
+        if scan.l - s(12) - stw > held_r + s(12) {
+            cv.text(self.f.tiny, &st, scan.l - s(12) - stw, scan.t + s(10), k.dim);
+        }
         self.sp_button(cv, sp.scan_btn, "Scan", false, Hit::SpScan);
         if sp.scanning() {
             // A sweep under the header while the read runs.
@@ -771,7 +776,8 @@ impl Draw<'_> {
                 None => format!("{} drivers missing", miss.len()),
             };
             let x = ic.r + s(14);
-            cv.text(self.f.semi, &crate::look::label(&title), x, b.t + s(14), fg);
+            let title = cv.ellipsize(self.f.semi, &crate::look::label(&title), (self.sh(btn).l - s(12) - x).max(s(40)));
+            cv.text(self.f.semi, &title, x, b.t + s(14), fg);
             let line = match sp.drv() {
                 Drv::Idle => short(&miss.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")),
                 Drv::Searching => "Searching Windows Update…".into(),
@@ -859,10 +865,15 @@ impl Draw<'_> {
             } else {
                 (k.fg, x)
             };
-            let nw = cv.numeral(m.num_sm_font, &c.now, vx, vy, ink);
+            let vr = r.r - s(12) - if lcd { s(8) } else { 0 };
+            let now = cv.ellipsize(m.num_sm_font, &c.now, vr - vx);
+            let nw = cv.numeral(m.num_sm_font, &now, vx, vy, ink).max(cv.measure(m.num_sm_font, &now).0);
             if !c.max.is_empty() {
                 let mx = format!(" / {}", c.max);
-                cv.text(self.f.small, &mx, vx + nw, vy + s(12), if lcd { k.legible(ink.with_a(150), k.lcd) } else { k.dim });
+                // Whole or not at all: "/ 1…" would read as a different limit.
+                if vx + nw + cv.measure(self.f.small, &mx).0 <= vr {
+                    cv.text(self.f.small, &mx, vx + nw, vy + s(12), if lcd { k.legible(ink.with_a(150), k.lcd) } else { k.dim });
+                }
             }
             let mr = Rect { l: x, t: r.t + s(74), r: r.r - s(12), b: r.t + s(74) + s(11) };
             cv.meter(mr, c.frac, tone, k.track);
@@ -877,7 +888,9 @@ impl Draw<'_> {
             cv.fill_round(dr, rad, k.panel);
             cv.stroke_round(dr, rad, k.border);
             let x = dr.l + s(18);
-            tiny(cv, &format!("{} \u{00B7} {}", c.tag, c.name), x, dr.t + s(16), k.dim);
+            let tag = crate::look::label(&format!("{} \u{00B7} {}", c.tag, c.name));
+            let tag = cv.ellipsize(self.f.tiny, &tag, dr.r - s(18) - x);
+            cv.text(self.f.tiny, &tag, x, dr.t + s(16), k.dim);
             let head = cv.ellipsize(self.f.head, &crate::look::label(&c.head), dr.w() / if dr.w() >= s(620) { 2 } else { 1 } - s(30));
             cv.text(self.f.head, &head, x, dr.t + s(34), k.fg);
             if !c.why.is_empty() {
@@ -899,7 +912,8 @@ impl Draw<'_> {
             for (j, (what, frac, txt)) in c.imp.iter().enumerate() {
                 let y = it + j as i32 * s(30);
                 let lw = s(76);
-                tiny(cv, what, il, y + s(2), k.dim);
+                let what = cv.ellipsize(self.f.tiny, &crate::look::label(what), lw - s(4));
+                cv.text(self.f.tiny, &what, il, y + s(2), k.dim);
                 let tw = cv.measure(self.f.small, txt).0.min(s(130));
                 let txt = cv.ellipsize(self.f.small, txt, s(130));
                 cv.text(self.f.small, &txt, ir - tw, y, k.fg);
