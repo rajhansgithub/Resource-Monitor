@@ -552,7 +552,7 @@ pub fn apply_menu_theme(theme: Theme, owner: HWND) {
 
 // ------------------------------------------------------------------ fonts
 
-struct Fonts {
+pub(crate) struct Fonts {
     body: HFONT,
     small: HFONT,
     tiny: HFONT,
@@ -596,14 +596,19 @@ pub(crate) fn pick_face(want: &'static str, fallback: &'static str) -> &'static 
 impl Fonts {
     /// Grayscale anti-aliased fonts (the canvas needs a coverage mask).
     fn new(dpi: u32) -> Fonts {
+        Self::for_look(dpi, crate::look::current())
+    }
+
+    /// The fonts `look` draws the window with (tests build every look's).
+    pub(crate) fn for_look(dpi: u32, look: crate::look::Look) -> Fonts {
         let sc = |v: i32| ((v * dpi as i32 + 48) / 96).max(1);
         // The look's typefaces (bundled, src/fonts.rs): JetBrains Mono for Lime,
         // Barlow Semi Condensed for Tactile, Inter for Bento. Mono runs wide, so
         // Lime's body is a size smaller.
-        let fc = crate::look::faces();
+        let fc = crate::look::faces_for(look);
         let text = fc.ui;
         let display = fc.display;
-        let mono = matches!(crate::look::current(), crate::look::Look::Lime);
+        let mono = matches!(look, crate::look::Look::Lime);
         let (b, s, t) = if mono { (13, 11, 10) } else { (14, 12, 11) };
         let icons = pick_face("Segoe Fluent Icons", "Segoe MDL2 Assets");
         Fonts {
@@ -625,11 +630,11 @@ impl Fonts {
         }
     }
 
-    fn view(&self) -> view::Fonts {
+    pub(crate) fn view(&self) -> view::Fonts {
         view::Fonts { body: self.body, small: self.small, tiny: self.tiny, semi: self.semi, cap: self.cap, head: self.head }
     }
 
-    fn free(&self) {
+    pub(crate) fn free(&self) {
         for f in [self.body, self.small, self.tiny, self.semi, self.cap, self.head, self.title, self.icon, self.icon_sm, self.num, self.num_sm] {
             unsafe { DeleteObject(f) };
         }
@@ -2031,6 +2036,7 @@ impl Ui {
                     self.mon.tab_font = self.fonts.view().small;
                     self.mon.num_font = self.fonts.num;
                     self.mon.num_sm_font = self.fonts.num_sm;
+                    self.mon.semi_font = self.fonts.semi;
                     y = self.mon.layout(self.dpi, l, r, y);
                     if self.mon.animating() {
                         mon_anim = true;
@@ -2770,6 +2776,7 @@ impl Ui {
                         continue;
                     }
                     let t = crate::look::label(t);
+                    let t = cv.ellipsize(f.semi, &t, r.w() - self.sc(4));
                     let th = cv.measure(f.semi, &t).1;
                     cv.text(f.semi, &t, r.l + self.sc(2), r.b - th - self.sc(6), p.fg);
                 }
@@ -2786,8 +2793,9 @@ impl Ui {
                     crate::logo::draw(cv, lx, ly, s, self.dark, t);
                     let tx = lx + s + self.sc(BRAND_PAD);
                     let ty = r.t + self.sc(BRAND_PAD) - self.sc(4);
+                    let (tf, name) = cv.fit_text(&[f.title, f.head], "Resource Monitor", r.r - tx - self.sc(12));
                     let th = cv.measure(f.title, "Resource Monitor").1;
-                    cv.text(f.title, "Resource Monitor", tx, ty, p.fg);
+                    cv.text(tf, &name, tx, ty + (th - cv.measure(tf, &name).1) / 2, p.fg);
                     let line = concat!("Version ", env!("CARGO_PKG_VERSION"), " \u{00B7} by Emulsion Labs");
                     let line = cv.ellipsize(f.body, line, r.r - tx - self.sc(12));
                     cv.text(f.body, &line, tx, ty + th, p.dim);
@@ -2825,7 +2833,8 @@ impl Ui {
                     }
                     for (lr, s) in labels {
                         if !s.is_empty() {
-                            text_mid(cv, f.body, s, lr.l, cy, c_dim);
+                            let s = cv.ellipsize(f.body, s, lr.w());
+                            text_mid(cv, f.body, &s, lr.l, cy, c_dim);
                         }
                     }
                 }
@@ -2911,8 +2920,9 @@ impl Ui {
             match *row {
                 NavRow::Header(r, t) => {
                     let r = shift(r, my);
-                    let th = cv.measure(f.cap, t).1;
-                    cv.text(f.cap, t, r.l + self.sc(12), r.b - th - self.sc(8), p.dim);
+                    let t = cv.ellipsize(f.cap, t, r.w() - self.sc(16));
+                    let th = cv.measure(f.cap, &t).1;
+                    cv.text(f.cap, &t, r.l + self.sc(12), r.b - th - self.sc(8), p.dim);
                 }
                 NavRow::Separator(r) => {
                     let r = shift(r, my);
@@ -3147,7 +3157,9 @@ impl Ui {
         // Name and one line under the preview.
         let ty = pv.b + self.sc(10);
         let th = cv.measure(f.semi, look.name()).1;
-        cv.text(f.semi, look.name(), r.l + pad, ty, p.fg);
+        // Clear of the "picked" tick on the right.
+        let name = cv.ellipsize(f.semi, look.name(), r.w() - 2 * pad - if picked { self.sc(28) } else { 0 });
+        cv.text(f.semi, &name, r.l + pad, ty, p.fg);
         let blurb = cv.ellipsize(f.small, look.blurb(), r.w() - 2 * pad);
         cv.text(f.small, &blurb, r.l + pad, ty + th + self.sc(2), p.dim);
         if picked {
@@ -3364,10 +3376,12 @@ impl Ui {
                 };
                 cv.fill_round(r, rad4, fill);
                 cv.stroke_round(r, rad4, p.ctl_border);
-                text_mid(cv, f.body, &self.num_text(c.id), r.l + self.sc(12), cy, text_c);
                 let (lo, hi, ..) = num_spec(c.id);
                 let v = self.num_get(c.id);
                 let (mr, pr) = self.stepper_parts(r);
+                let nt = self.num_text(c.id);
+                let (nf, nt) = cv.fit_text(&[f.body, f.small], &nt, mr.l - self.sc(4) - (r.l + self.sc(12)));
+                text_mid(cv, nf, &nt, r.l + self.sc(12), cy, text_c);
                 for (br, g, can, h, pd) in [(mr, G_MINUS, v > lo, hm, pm), (pr, G_PLUS, v < hi, hp, pp)] {
                     let live = en && can;
                     if live && (h || pd) {
@@ -3386,14 +3400,17 @@ impl Ui {
                         p.accent
                     };
                     cv.fill_round(r, rad4, fill);
-                    let (tw, th) = cv.measure(f.body, text);
-                    cv.text(f.body, text, (r.l + r.r - tw) / 2, cy - th / 2, p.on(fill));
+                    // A fixed-width button: a size smaller, then "…", never past its edges.
+                    let (bf, text) = cv.fit_text(&[f.body, f.small], text, r.w() - self.sc(16));
+                    let (tw, th) = cv.measure(bf, &text);
+                    cv.text(bf, &text, (r.l + r.r - tw) / 2, cy - th / 2, p.on(fill));
                 } else {
                     cv.fill_round(r, rad4, ctl_fill);
                     cv.stroke_round(r, rad4, p.ctl_border);
-                    let (tw, th) = cv.measure(f.body, text);
+                    let (bf, text) = cv.fit_text(&[f.body, f.small], text, r.w() - self.sc(16));
+                    let (tw, th) = cv.measure(bf, &text);
                     let c = if !en || pressed { p.dim } else { p.fg };
-                    cv.text(f.body, text, (r.l + r.r - tw) / 2, cy - th / 2, c);
+                    cv.text(bf, &text, (r.l + r.r - tw) / 2, cy - th / 2, c);
                 }
             }
             Kind::Link(text) => {
@@ -3406,8 +3423,9 @@ impl Ui {
                 } else {
                     p.accent_ink
                 };
-                let (tw, th) = cv.measure(f.body, text);
-                cv.text(f.body, text, (r.l + r.r - tw) / 2, cy - th / 2, col);
+                let (lf, text) = cv.fit_text(&[f.body, f.small], text, r.w() - self.sc(4));
+                let (tw, th) = cv.measure(lf, &text);
+                cv.text(lf, &text, (r.l + r.r - tw) / 2, cy - th / 2, col);
             }
             Kind::Swatch(m) => {
                 if pressed {

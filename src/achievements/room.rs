@@ -619,10 +619,12 @@ impl Room {
             let th = cv.measure(f.semi, "Ag").1;
             let sh2 = cv.measure(f.small, "Ag").1;
             let ty = (h.t + h.b) / 2 - (th + sh2) / 2;
-            cv.text(f.semi, &format!("Level {lv} \u{00B7} {title}"), x, ty, col.fg);
-            cv.text(f.small, &format!("{into} / {need} XP to level {}", lv + 1), x, ty + th, col.dim);
             // the "View medals" button (a page control) sits at the right; the counts go left of it
             let right = if self.head_btn.is_empty() { h.r - self.sc(20) } else { self.head_btn.l - self.sc(16) };
+            let t1 = cv.ellipsize(f.semi, &format!("Level {lv} \u{00B7} {title}"), right - x);
+            cv.text(f.semi, &t1, x, ty, col.fg);
+            let t2 = cv.ellipsize(f.small, &format!("{into} / {need} XP to level {}", lv + 1), right - x);
+            cv.text(f.small, &t2, x, ty + th, col.dim);
             let rw = cv.measure(f.small, &self.head_right).0;
             if right - rw > x + self.sc(220) {
                 cv.text_right(f.small, &self.head_right, right, (h.t + h.b) / 2 - sh2 / 2, col.dim);
@@ -654,17 +656,19 @@ impl Room {
                 cv.fill_rect(Rect { l: x, t: r.t + self.sc(32), r: x + self.sc(2), b: r.b - self.sc(8) }, lk().well);
             }
             // label-maker tape + certificate stamp
+            // The stamp first (at most half the rack), the tape in what is left of it.
+            let stamp = cv.ellipsize(f.tiny, &rk.stamp, (r.w() - self.sc(20)) / 2 - self.sc(10));
+            let sw = cv.measure(f.tiny, &stamp).0 + self.sc(10);
+            let st = Rect { l: r.r - self.sc(10) - sw, t: r.t + self.sc(9), r: r.r - self.sc(10), b: r.t + self.sc(27) };
             let tw = cv.measure(f.small, rk.tape).0 + self.sc(12);
-            let tape = Rect { l: r.l + self.sc(10), t: r.t + self.sc(9), r: (r.l + self.sc(10) + tw).min(r.r - self.sc(60)), b: r.t + self.sc(27) };
+            let tape = Rect { l: r.l + self.sc(10), t: r.t + self.sc(9), r: (r.l + self.sc(10) + tw).min(r.r - self.sc(60)).min(st.l - self.sc(6)), b: r.t + self.sc(27) };
             cv.fill_round(tape, 2.0, lk().accent_fill);
             let tape_s = cv.ellipsize(f.small, rk.tape, tape.w() - self.sc(12));
             let tsh = cv.measure(f.small, "Ag").1;
             cv.text(f.small, &tape_s, tape.l + self.sc(6), (tape.t + tape.b) / 2 - tsh / 2, lk().on_accent);
-            let sw = cv.measure(f.tiny, &rk.stamp).0 + self.sc(10);
-            let st = Rect { l: r.r - self.sc(10) - sw, t: r.t + self.sc(9), r: r.r - self.sc(10), b: r.t + self.sc(27) };
             cv.stroke_round(st, 2.0, rk.stamp_col);
             let tyh = cv.measure(f.tiny, "Ag").1;
-            cv.text(f.tiny, &rk.stamp, st.l + self.sc(5), (st.t + st.b) / 2 - tyh / 2, lk().legible(rk.stamp_col, lk().panel));
+            cv.text(f.tiny, &stamp, st.l + self.sc(5), (st.t + st.b) / 2 - tyh / 2, lk().legible(rk.stamp_col, lk().panel));
             // vents
             for k in 0..2 {
                 let vy = r.b - self.sc(10) - (k + 1) * self.sc(9);

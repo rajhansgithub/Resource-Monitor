@@ -2,6 +2,7 @@
 //! for the opaque popup windows. No GPU, no frameworks.
 
 use crate::util::{wide, Rect};
+use std::borrow::Cow;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -858,23 +859,31 @@ impl Canvas {
 
     /// Shorten with "…" to fit `max_w` (the longest prefix that fits, found by halving).
     pub fn ellipsize(&self, font: HFONT, s: &str, max_w: i32) -> String {
-        if self.measure(font, s).0 <= max_w {
+        if self.px.is_none() {
             return s.to_string();
         }
-        let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
-        let fits = |n: usize| self.measure(font, &format!("{}\u{2026}", &s[..ends.get(n).copied().unwrap_or(s.len())])).0 <= max_w;
-        // Largest n (chars kept) that fits; 0 always "fits" (just the ellipsis).
-        let (mut lo, mut hi) = (0usize, ends.len());
-        while lo < hi {
-            let mid = (lo + hi + 1) / 2;
-            if fits(mid) {
-                lo = mid;
-            } else {
-                hi = mid - 1;
-            }
+        ellipsize(font, s, max_w).into_owned()
+    }
+
+    /// `s` in the first of `fonts` (largest first) it fits `max_w` in;
+    /// when none is small enough, `s` shortened with "…" in the last one.
+    /// Measured through the text cache, so a string that fits costs no
+    /// allocation.
+    pub fn fit_text<'a>(&self, fonts: &[HFONT], s: &'a str, max_w: i32) -> (HFONT, Cow<'a, str>) {
+        if self.px.is_none() {
+            return (fonts[0], Cow::Borrowed(s));
         }
-        let cut = ends.get(lo).copied().unwrap_or(s.len());
-        format!("{}\u{2026}", &s[..cut])
+        fit_text(fonts, s, max_w)
+    }
+
+    /// The first (font, text) of `tries` whose text fits `max_w`; when none
+    /// does, the last one's text shortened with "…". For values with
+    /// shorter spellings ("12.0 GB" → "12 GB" → "12G").
+    pub fn fit_first<'a>(&self, tries: &[(HFONT, &'a str)], max_w: i32) -> (HFONT, Cow<'a, str>) {
+        if self.px.is_none() {
+            return (tries[0].0, Cow::Borrowed(tries[0].1));
+        }
+        fit_first(tries, max_w)
     }
 
     /// Copy to an ordinary (opaque) window DC.
@@ -1136,7 +1145,8 @@ impl Painter {
         measure_dc(self.dc, font, s).0
     }
 
-    /// Word-wrapped text inside `r`.
+    /// Word-wrapped text inside `r`: a word longer than the line, or text past
+    /// the last line that fits, ends in "…" instead of running out of `r`.
     pub fn text_wrap(&self, font: HFONT, s: &str, r: Rect, c: Rgba) {
         let mut ws: Vec<u16> = s.encode_utf16().collect();
         let font = glyph_font(self.dc, font, s);
@@ -1144,7 +1154,7 @@ impl Painter {
             let old = SelectObject(self.dc, font);
             SetTextColor(self.dc, c.colorref());
             let mut rc: RECT = r.into();
-            DrawTextW(self.dc, ws.as_mut_ptr(), ws.len() as i32, &mut rc, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+            DrawTextW(self.dc, ws.as_mut_ptr(), ws.len() as i32, &mut rc, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL | DT_WORD_ELLIPSIS | DT_END_ELLIPSIS);
             SelectObject(self.dc, old);
         }
     }
@@ -1179,6 +1189,58 @@ impl Drop for Painter {
 /// Size of `s` in `font` without a canvas (cached; for layout).
 pub fn measure_text(font: HFONT, s: &str) -> (i32, i32) {
     text_cache::measure(font, s)
+}
+
+/// `s` shortened with "…" to fit `max_w` in `font` (the longest prefix that
+/// fits, found by halving). Borrowed when it already fits.
+pub fn ellipsize(font: HFONT, s: &str, max_w: i32) -> Cow<'_, str> {
+    if text_cache::measure(font, s).0 <= max_w {
+        return Cow::Borrowed(s);
+    }
+    let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+    let mut buf = String::with_capacity(s.len() + 3);
+    let mut fits = |n: usize| {
+        buf.clear();
+        buf.push_str(&s[..ends.get(n).copied().unwrap_or(s.len())]);
+        buf.push('\u{2026}');
+        text_cache::measure(font, &buf).0 <= max_w
+    };
+    // Largest n (chars kept) that fits; 0 always "fits" (just the ellipsis).
+    let (mut lo, mut hi) = (0usize, ends.len());
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let cut = ends.get(lo).copied().unwrap_or(s.len());
+    // Drop a space left dangling before the ellipsis ("12 …" reads as two words).
+    Cow::Owned(format!("{}\u{2026}", s[..cut].trim_end()))
+}
+
+/// `s` in the first of `fonts` (largest first) that fits it in `max_w`;
+/// when none does, `s` ellipsized in the last one. See `Canvas::fit_text`.
+pub fn fit_text<'a>(fonts: &[HFONT], s: &'a str, max_w: i32) -> (HFONT, Cow<'a, str>) {
+    for &f in fonts {
+        if text_cache::measure(f, s).0 <= max_w {
+            return (f, Cow::Borrowed(s));
+        }
+    }
+    let last = *fonts.last().expect("fit_text needs a font");
+    (last, ellipsize(last, s, max_w))
+}
+
+/// The first of `tries` that fits `max_w`, else the last one ellipsized.
+pub fn fit_first<'a>(tries: &[(HFONT, &'a str)], max_w: i32) -> (HFONT, Cow<'a, str>) {
+    for &(f, s) in tries {
+        if text_cache::measure(f, s).0 <= max_w {
+            return (f, Cow::Borrowed(s));
+        }
+    }
+    let &(f, s) = tries.last().expect("fit_first needs a try");
+    (f, ellipsize(f, s, max_w))
 }
 
 mod text_cache {

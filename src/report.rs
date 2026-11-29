@@ -115,14 +115,11 @@ fn paint(a: &App, hwnd: HWND) {
         format!("Tracking since {} {} {}", dd, MONTHS[(mm as usize).clamp(1, 12) - 1], yy)
     });
     let src = if a.s.adapter.is_empty() { "All connected adapters".to_string() } else { a.s.adapter.clone() };
-    p.text(f.big, "Data usage", pad, y, pal.fg);
-    p.text_right(
-        f.small,
-        &format!("{}  \u{00B7}  {}", src, since.unwrap_or_else(|| "No data yet".into())),
-        right,
-        y + sc(5.0),
-        pal.dim,
-    );
+    let tw = p.text(f.big, "Data usage", pad, y, pal.fg);
+    // The adapter name can be long: shortened before it reaches the title.
+    let info = format!("{}  \u{00B7}  {}", src, since.unwrap_or_else(|| "No data yet".into()));
+    let info = crate::render::ellipsize(f.small, &info, right - (pad + tw + sc(16.0)));
+    p.text_right(f.small, &info, right, y + sc(5.0), pal.dim);
     y += sc(34.0);
 
     // ---- summary cards
@@ -147,13 +144,11 @@ fn paint(a: &App, hwnd: HWND) {
         p.text(f.big, &fmt::bytes(u.total()), ix, cy + sc(22.0), pal.fg);
         let ux = ix;
         let w1 = p.text(f.small, &format!("\u{25B2} {}", fmt::bytes(u.sent)), ux, cy + sc(46.0), up_card);
-        p.text(
-            f.small,
-            &format!("\u{25BC} {}", fmt::bytes(u.recv)),
-            ux + w1 + sc(10.0),
-            cy + sc(46.0),
-            down_card,
-        );
+        // The received figure only where it fits whole in the card.
+        let down = format!("\u{25BC} {}", fmt::bytes(u.recv));
+        if ux + w1 + sc(10.0) + p.measure(f.small, &down).0 <= x + cw - sc(8.0) {
+            p.text(f.small, &down, ux + w1 + sc(10.0), cy + sc(46.0), down_card);
+        }
     }
     y += 2 * ch + gap + sc(16.0);
 
