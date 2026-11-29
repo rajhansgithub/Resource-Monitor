@@ -1467,6 +1467,115 @@ pub fn kind_from(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Last known list, so the page and the overview card have the devices from the first frame
+// ---------------------------------------------------------------------------------------------
+
+/// Kinds in a fixed order, for the cache file.
+const KINDS: [Kind; 12] = [
+    Kind::Earbuds,
+    Kind::Headphones,
+    Kind::Headset,
+    Kind::Speaker,
+    Kind::Mouse,
+    Kind::Keyboard,
+    Kind::Gamepad,
+    Kind::Pen,
+    Kind::Phone,
+    Kind::Watch,
+    Kind::Computer,
+    Kind::Other,
+];
+
+/// Cache file format version (first line).
+const CACHE_HEAD: &str = "resmon-bt-cache 1";
+
+fn cache_path() -> std::path::PathBuf {
+    crate::util::data_dir().join("bluetooth-devices.txt")
+}
+
+/// One device as a tab-separated line (names never hold tabs or newlines; they are
+/// replaced to be safe).
+fn to_line(d: &BtDevice) -> String {
+    let o = |v: Option<u8>| v.map_or(String::new(), |v| v.to_string());
+    let b = |v: bool| if v { "1" } else { "0" };
+    let k = KINDS.iter().position(|k| *k == d.kind).unwrap_or(KINDS.len() - 1);
+    [
+        d.id.replace(['\t', '\n', '\r'], " "),
+        d.name.replace(['\t', '\n', '\r'], " "),
+        k.to_string(),
+        b(d.connected).into(),
+        o(d.battery),
+        o(d.left),
+        o(d.right),
+        o(d.case),
+        d.charging.map_or(String::new(), |c| b(c).into()),
+        b(d.le).into(),
+        b(d.classic).into(),
+        d.last_seen.map_or(String::new(), |v| v.to_string()),
+        b(d.hands_free_off).into(),
+        b(d.receiver).into(),
+        d.addr.map_or(String::new(), |v| format!("{v:x}")),
+        b(d.mic_off).into(),
+        b(d.hands_free_idle).into(),
+    ]
+    .join("\t")
+}
+
+fn from_line(l: &str) -> Option<BtDevice> {
+    let f: Vec<&str> = l.split('\t').collect();
+    if f.len() < 17 || f[1].is_empty() {
+        return None;
+    }
+    let pct = |s: &str| s.parse::<u8>().ok().filter(|v| *v <= MAX_PCT);
+    let b = |s: &str| s == "1";
+    Some(BtDevice {
+        id: f[0].into(),
+        name: f[1].into(),
+        kind: f[2].parse::<usize>().ok().and_then(|k| KINDS.get(k).copied()).unwrap_or_default(),
+        connected: b(f[3]),
+        battery: pct(f[4]),
+        left: pct(f[5]),
+        right: pct(f[6]),
+        case: pct(f[7]),
+        charging: if f[8].is_empty() { None } else { Some(b(f[8])) },
+        le: b(f[9]),
+        classic: b(f[10]),
+        last_seen: f[11].parse().ok(),
+        hands_free_off: b(f[12]),
+        receiver: b(f[13]),
+        addr: u64::from_str_radix(f[14], 16).ok(),
+        mic_off: b(f[15]),
+        hands_free_idle: b(f[16]),
+    })
+}
+
+fn cache_text(list: &[BtDevice]) -> String {
+    let mut t = String::from(CACHE_HEAD);
+    for d in list {
+        t.push('\n');
+        t.push_str(&to_line(d));
+    }
+    t
+}
+
+fn parse_cache(t: &str) -> Vec<BtDevice> {
+    let mut lines = t.lines();
+    if lines.next() != Some(CACHE_HEAD) {
+        return Vec::new();
+    }
+    lines.filter_map(from_line).collect()
+}
+
+/// The list the last run saw (empty when there is none).
+pub fn load_cache() -> Vec<BtDevice> {
+    std::fs::read_to_string(cache_path()).map(|t| parse_cache(&t)).unwrap_or_default()
+}
+
+fn save_cache(list: &[BtDevice]) {
+    let _ = std::fs::write(cache_path(), cache_text(list));
+}
+
+// ---------------------------------------------------------------------------------------------
 // Background reader
 // ---------------------------------------------------------------------------------------------
 
@@ -1485,6 +1594,8 @@ type Shared = Arc<(Mutex<ReaderState>, Condvar)>;
 pub struct BtReader {
     s: Option<Shared>,
     latest: Arc<Vec<BtDevice>>,
+    /// The cache was looked at.
+    primed: bool,
 }
 
 impl BtReader {
@@ -1496,8 +1607,15 @@ impl BtReader {
         cv.notify_one();
     }
 
-    /// The newest finished read (empty until the first one lands).
+    /// The newest finished read; until the first one lands, the list the last run saw
+    /// (so Bluetooth is on screen from the app's first frame).
     pub fn latest(&mut self) -> Arc<Vec<BtDevice>> {
+        if !self.primed {
+            self.primed = true;
+            if self.latest.is_empty() && std::env::var_os("RESMON_BT_DEMO").is_none() {
+                self.latest = Arc::new(load_cache());
+            }
+        }
         if let Some(s) = &self.s {
             if let Some(d) = s.0.lock().unwrap_or_else(|e| e.into_inner()).done.take() {
                 self.latest = d;
@@ -1512,6 +1630,7 @@ impl BtReader {
             s.0.lock().unwrap_or_else(|e| e.into_inner()).done = None;
         }
         self.latest = Arc::default();
+        self.primed = true;
     }
 }
 
@@ -1568,6 +1687,10 @@ fn spawn() -> Shared {
             } else {
                 let mut list = read_with(&mut logi);
                 helper.tick(list.iter().any(super::btmod::is_apple));
+                // An empty read can be the radio still starting: keep the last list then.
+                if !list.is_empty() && list != base {
+                    save_cache(&list);
+                }
                 base = list.clone();
                 super::btmod::apply(&mut list, &helper.readings());
                 shown = list.clone();
@@ -1596,6 +1719,32 @@ const SLOW_READ_MS: f32 = 500.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cache brings back every field the page and the fix button use.
+    #[test]
+    fn cache_round_trip() {
+        let a = BtDevice {
+            id: "{0802715a-5c74-565c-ba3d-24cc7f9b3eee}".into(),
+            name: "WF-C510".into(),
+            kind: Kind::Earbuds,
+            connected: true,
+            battery: Some(70),
+            classic: true,
+            last_seen: Some(1_795_906_829),
+            addr: Some(0x00a4_1c91_1b47),
+            hands_free_idle: true,
+            ..Default::default()
+        };
+        let b = BtDevice { name: "Rajhans\u{2019}s AirPods\tPro".into(), kind: Kind::Earbuds, left: Some(85), right: Some(95), case: Some(100), charging: Some(false), ..Default::default() };
+        let m = BtDevice { name: "MX Master 4".into(), kind: Kind::Mouse, le: true, receiver: true, ..Default::default() };
+        let back = parse_cache(&cache_text(&[a.clone(), b.clone(), m.clone()]));
+        assert_eq!(back.len(), 3);
+        assert_eq!(back[0], a);
+        assert_eq!(back[1].name, "Rajhans\u{2019}s AirPods Pro");
+        assert_eq!((back[1].left, back[1].right, back[1].case, back[1].charging), (Some(85), Some(95), Some(100), Some(false)));
+        assert_eq!(back[2], m);
+        assert!(parse_cache("something else\nx").is_empty());
+    }
 
     /// Startup guard: the Bluetooth query is narrowed to the two Bluetooth protocols, so it
     /// must not wait on network discovery. Prints which filter Windows took (CI log).
