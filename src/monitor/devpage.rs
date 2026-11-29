@@ -2505,6 +2505,12 @@ mod tests {
     /// compact pane), both sides of every column break, and the widest.
     const WIDTHS: [i32; 15] = [624, 640, 660, 700, 719, 720, 760, 840, 1000, 1239, 1240, 1500, 1719, 1720, 2400];
 
+    /// Every window width a live resize passes through (2 DIP apart, plus the
+    /// layout breakpoints on both sides), from the narrowest window to 2400 DIP.
+    fn resize_sweep() -> impl Iterator<Item = i32> {
+        (624..=2400).step_by(2).chain(WIDTHS)
+    }
+
     /// A laptop with soldered LPDDR5: eight "slots" that differ only in the middle.
     fn lpddr(n: usize) -> Vec<Dimm> {
         let ch = ["A", "B", "C", "D"];
@@ -2542,7 +2548,7 @@ mod tests {
                 hw.mem_type = "LPDDR5".into();
                 let slots: Vec<&str> = m.det.hw.dimms.iter().map(|d| d.slot.as_str()).collect();
                 let short = slot_labels(&slots);
-                for dip in WIDTHS {
+                for dip in resize_sweep() {
                     let w = s(dip);
                     let mut cols_w = Vec::new();
                     m.view = None;
@@ -2633,7 +2639,7 @@ mod tests {
             let s = |v: i32| (v * dpi as i32 + 48) / 96;
             let mut m = Monitor::new();
             m.det.core_pct = vec![1.0; 16];
-            for dip in WIDTHS {
+            for dip in resize_sweep() {
                 m.view = None;
                 m.layout(dpi, 0, s(dip), 0);
                 let bx = |k: Sec| m.boxes.iter().find(|b| b.0 == k).map(|b| b.1).expect("card");
