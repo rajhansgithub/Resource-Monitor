@@ -257,7 +257,11 @@ mod tests {
     use super::*;
     use crate::look::{contrast, over, MIN_TEXT};
 
+    /// The hue is process-wide: the tests that move it take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn with_hue<R>(i: u8, f: impl FnOnce(Tokens) -> R) -> R {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let was = HUE.swap(i, Relaxed);
         let r = f(tokens(true));
         HUE.store(was, Relaxed);
@@ -297,10 +301,12 @@ mod tests {
 
     #[test]
     fn the_default_hue_is_restored() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         enter_view(Page::Overview, None);
         assert_eq!(hue().key, "cr");
         leave_view();
         assert_eq!(hue().key, "li");
         assert_eq!(last_hue().key, "cr");
+        LAST.store(LI, Relaxed);
     }
 }

@@ -98,7 +98,7 @@ fn page(cv: &mut Canvas, ctx: &DecorCtx, page: Page) {
 
     // Right gutter: a skyline of pixel blocks with a dithered edge, hanging in from the window edge.
     let cell = px(s, 4.0).max(3);
-    let seed = view_hue(page, dev()) as i32 * 7 + 3;
+    let seed = (page as i32) * 13 + view_hue(page, dev()) as i32 * 7 + 3;
     let strip = rect(r.r - px(s, 16.0), r.t, r.r, r.b);
     skyline(cv, strip, cell, false, seed, tk.bg.mix(hu.h, 0.40), hu.hm.mix(hu.h, 0.5));
     cv.set_clip(prev);
@@ -162,7 +162,7 @@ fn widget(cv: &mut Canvas, ctx: &DecorCtx) {
     // Outline first, then the bar, then cut the corners.
     let line = hu.hm;
     stp_outline(cv, r, n, 1, line);
-    cv.fill_rect(rect(r.l, r.t + n, r.l + px(s, 3.0).max(2), r.b - n), hu.h);
+    cv.fill_rect(rect(r.l, r.t + n, r.l + px(s, 2.0).max(2), r.b - n), hu.h);
     let px_buf = cv.pixels_mut();
     for (x, sx) in [(r.l, 1), (r.r, -1)] {
         for (y, sy) in [(r.t, 1), (r.b, -1)] {
