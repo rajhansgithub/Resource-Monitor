@@ -7,6 +7,7 @@
 use super::gauges::{plot, reticle};
 use super::prim::*;
 use crate::flyout::{Btn, FlyView, Outcome, UnlockView, LIFE_S};
+use crate::looks::ItemPaint;
 use crate::insights::Tone;
 use crate::liticon::{Anim, Glyph, Live};
 use crate::render::{Canvas, Rgba};
@@ -405,4 +406,32 @@ pub fn unlock(cv: &mut Canvas, v: &UnlockView) -> bool {
     }
     brackets(cv, card, sp(11.0), 2, a(sig));
     true
+}
+
+/// An Insights incident as a dossier card: panel ground, the 1 px frame, a solid tone bar down the left,
+/// reticle brackets in the tone's colour, a hatched foot (the dossier's "locked" band) and a ruler of
+/// ticks along the right edge. Nothing is drawn under the caller's texts.
+pub fn item(cv: &mut Canvas, p: &ItemPaint) -> Option<(Rgba, Rgba)> {
+    let (tk, r, s) = (p.tk, p.rect, p.scale);
+    let sp = |x: f32| px(x, s);
+    let tone = p.tone;
+    cv.fill_rect(r, tk.panel);
+    frame(cv, r, 1, line(tk));
+    // Solid bar: the severity, as the strip's tag is on the flyout.
+    cv.fill_rect(Rect { l: r.l + sp(8.0), t: r.t + sp(10.0), r: r.l + sp(11.0), b: r.b - sp(10.0) }, tone);
+    // Hatched foot, under the last text line (the card keeps 8 px below its text).
+    let foot = Rect { l: r.l + sp(1.0), t: r.b - sp(5.0), r: r.r - sp(1.0), b: r.b - sp(1.0) };
+    hatch(cv, foot, fade(tone, 0.55), sp(4.0));
+    // Ruler along the right edge: a tick every 6 px, a long one every 5th.
+    let rx = r.r - sp(1.0);
+    let mut y = r.t + sp(8.0);
+    let mut k = 0;
+    while y < r.b - sp(8.0) {
+        let len = if k % 5 == 0 { sp(6.0) } else { sp(3.0) };
+        cv.fill_rect(Rect { l: rx - len, t: y, r: rx, b: y + 1 }, fade(tk.dim, 0.5));
+        y += sp(6.0);
+        k += 1;
+    }
+    brackets(cv, r, sp(8.0), if s >= 1.4 { 2 } else { 1 }, tone);
+    Some((tk.fg, tk.dim))
 }

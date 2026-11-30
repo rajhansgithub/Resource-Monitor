@@ -278,3 +278,27 @@ pub fn unlock(cv: &mut Canvas, v: &UnlockView) -> bool {
     timer(cv, v.w, v.h, v.scale, v.life, tk.accent_fill, fa, &tk);
     true
 }
+
+/// An Insights incident as the prototype's squishy dark tile (the flyout's tile at list size): the
+/// card ground, a lit lip and an inner shade, a glossy bead in the tone's colour where the plain card
+/// has its stripe. The caller's texts follow in the tile's own inks (cream on dark, in both modes).
+pub fn item(cv: &mut Canvas, p: &ItemPaint) -> Option<(Rgba, Rgba)> {
+    let tk = tokens(true);
+    let (r, s) = (p.rect, p.scale);
+    if r.h() < s as i32 * 24 {
+        return None;
+    }
+    let rad = (p.radius.max(16.0 * s)).min(r.h() as f32 / 2.0);
+    drop_shadow(cv, r, rad, if p.tk.dark { Rgba(0, 0, 0, 120) } else { Rgba(44, 30, 8, 54) }, 5.0 * s, 11.0 * s, 4.0 * s);
+    cv.fill_round(r, rad, tk.bg);
+    cv.stroke_round(r, rad, tk.border2);
+    inset(cv, r, rad, Rgba(255, 255, 255, 40), 2.0 * s, 1.5 * s);
+    inset(cv, r, rad, Rgba(0, 0, 0, 90), -(6.0 * s), 11.0 * s);
+    // The tone's bead: a stretched pill with a lit crown, like the flyout's chips.
+    let b = Rect { l: r.l + (8.0 * s).round() as i32, t: r.t + (11.0 * s).round() as i32, r: r.l + (14.0 * s).round() as i32, b: r.b - (11.0 * s).round() as i32 };
+    let bh = b.w() as f32 / 2.0;
+    cv.fill_round(b, bh, p.tone);
+    inset(cv, b, bh, Rgba(255, 255, 255, 150), 1.2 * s, 1.0 * s);
+    inset(cv, b, bh, Rgba(0, 0, 0, 70), -(2.0 * s), 3.0 * s);
+    Some((tk.fg, tk.dim))
+}

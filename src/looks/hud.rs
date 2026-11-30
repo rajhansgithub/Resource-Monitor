@@ -148,6 +148,7 @@ pub static KIT: Kit = Kit {
     widget: WidgetStyle { radius: Some(0), value_px: 12, label_px: 9, ghosts: false },
     popup: PopupStyle { radius: Some(0), look_rings: true },
     flyout_size: fly::SIZE,
+    item: fly::item,
     flyout: fly::flyout,
     unlock: fly::unlock,
     coin_fx: CoinFx::new(FxKind::Hud, 0.45, 0xFF5A1F, 1.0),

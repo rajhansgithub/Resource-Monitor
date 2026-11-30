@@ -7,6 +7,7 @@ use super::gfx::*;
 use super::*;
 use crate::flyout::{times_text, Btn, Outcome};
 use crate::insights::Tone;
+use crate::looks::ItemPaint;
 
 /// The hue of an incident: coral for bad, yellow for warnings, green for good news, cyan for the rest.
 fn tone_hue(t: Tone) -> Hue {
@@ -302,4 +303,30 @@ pub fn unlock(cv: &mut Canvas, v: &UnlockView) -> bool {
         timer(cv, s, v.w, v.h, v.life, a(plate), a(alpha(plate, 0.22)));
     }
     true
+}
+
+/// An Insights incident as the INCOMING slab: a notched block flooded with the incident's hue, the
+/// black tab on its top edge hanging from the left corner (as in the window) and, down the right
+/// edge, a few stepped black bars like the window's chart. Text is black on the hue (`tk.on`).
+pub fn item(cv: &mut Canvas, p: &ItemPaint) -> Option<(Rgba, Rgba)> {
+    let (tk, r, s) = (p.tk, p.rect, p.scale);
+    let hu = tone_hue(p.kind);
+    let n = step(s);
+    stp_fill(cv, r, n, hu.h);
+    let ink = tk.on(hu.h);
+    // A black tag square at the left, where the plain card has its stripe, with the tone's bright pip.
+    let tag = rect(r.l + px(s, 8.0), r.t + px(s, 10.0), r.l + px(s, 14.0), r.b - px(s, 10.0));
+    cv.fill_rect(tag, tk.bg);
+    cv.fill_rect(rect(tag.l, tag.t, tag.r, tag.t + (tag.w() * 2).min(tag.h())), hu.hi);
+    // Stepped bars along the right edge, the incident's skyline (steady per card).
+    let cell = px(s, 3.0).max(2);
+    let cols = 3;
+    let seed = (r.l ^ (r.t >> 2) ^ r.w()) as u32;
+    for i in 0..cols {
+        let x1 = r.r - px(s, 3.0) - i * (cell + 1);
+        let hh = ((hash01(seed as i32, i) * 0.6 + 0.3) * (r.h() - 2 * px(s, 8.0)) as f32 / cell as f32).floor() as i32 * cell;
+        let hh = hh.max(cell);
+        cv.fill_rect(rect(x1 - cell, r.b - px(s, 6.0) - hh, x1, r.b - px(s, 6.0)), alpha(tk.bg, if i == 0 { 1.0 } else { 0.5 }));
+    }
+    Some((ink, mix(ink, hu.h, 0.18)))
 }

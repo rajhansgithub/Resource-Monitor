@@ -958,7 +958,7 @@ impl View {
                     // A 2.32 look may paint the whole item (its own incident object) and say what ink its text takes.
                     let own = crate::look::tokens(c.dark);
                     let ground = if own.look.is_new() {
-                        crate::looks::item(cv, own.look, &crate::looks::ItemPaint { rect: r, radius: rad, tone: c.tone(*tone), fg: c.fg, dim: c.dim, scale: self.dpi as f32 / 96.0, tk: &own })
+                        crate::looks::item(cv, own.look, &crate::looks::ItemPaint { rect: r, radius: rad, tone: c.tone(*tone), kind: *tone, fg: c.fg, dim: c.dim, scale: self.dpi as f32 / 96.0, tk: &own })
                     } else {
                         None
                     };

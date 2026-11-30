@@ -228,8 +228,9 @@ pub struct ItemPaint<'a> {
     pub rect: Rect,
     /// Corner radius in px as the caller would have used it.
     pub radius: f32,
-    /// The tone colour of the item (as a graphic).
+    /// The tone colour of the item (as a graphic) and which tone it is.
     pub tone: Rgba,
+    pub kind: crate::insights::Tone,
     /// The text inks the caller would use on the plain card.
     pub fg: Rgba,
     pub dim: Rgba,

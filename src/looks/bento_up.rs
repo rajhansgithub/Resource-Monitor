@@ -275,6 +275,7 @@ pub static KIT: Kit = Kit {
     widget: WidgetStyle { radius: None, value_px: 12, label_px: 9, ghosts: false },
     popup: PopupStyle { radius: Some(24), look_rings: true },
     flyout_size: (404, 200),
+    item: fly::item,
     flyout: fly::flyout,
     unlock: fly::unlock,
     coin_fx: CoinFx::new(FxKind::Bento, 0.40, 0xFFB36B, 1.0),
