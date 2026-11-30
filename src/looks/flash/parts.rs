@@ -224,7 +224,44 @@ pub fn control(cv: &mut Canvas, p: &ControlPaint) -> bool {
             stp_fill(cv, r, n, tk.panel);
             stp_outline(cv, r, n, 1, tk.border2);
         }
-        ControlKind::Fader { .. } => return false,
+        ControlKind::Fader { pm, a, b, dragging } => {
+            // The prototype's slider: a notched track with a stepped fill and a square thumb, in the page hue.
+            let cy = (r.t + r.b) / 2;
+            let cx = a + ((b - a) as f32 * pm as f32 / 1000.0).round() as i32;
+            let th = px(p.scale, 6.0).max(4);
+            let rail = rect(a - px(p.scale, 3.0), cy - th / 2, b + px(p.scale, 3.0), cy - th / 2 + th);
+            stp_fill(cv, rail, n.min(2), if p.enabled { tk.well } else { tk.track });
+            stp_outline(cv, rail, n.min(2), 1, if p.enabled { hu.hm } else { tk.off });
+            if p.enabled && cx > rail.l {
+                // Stepped fill: 6 on, 2 off.
+                let (seg, gap) = (px(p.scale, 6.0).max(3), px(p.scale, 2.0).max(1));
+                let mut x = rail.l + 1;
+                while x < cx.min(rail.r - 1) {
+                    let x1 = (x + seg).min(cx).min(rail.r - 1);
+                    cv.fill_rect(rect(x, rail.t + 1, x1, rail.b - 1), hu.h);
+                    x += seg + gap;
+                }
+            }
+            let sz = px(p.scale, 18.0);
+            let grow = if dragging && p.enabled { px(p.scale, 3.0) } else { 0 };
+            let thumb = rect(cx - (sz + grow) / 2, cy - (sz + grow) / 2, cx - (sz + grow) / 2 + sz + grow, cy - (sz + grow) / 2 + sz + grow);
+            let c = if !p.enabled { tk.off } else if p.hover || dragging { hu.hi } else { hu.h };
+            stp_fill(cv, thumb, n, c);
+            stp_outline(cv, thumb, n, 1, tk.bg);
+            cv.fill_rect(rect(thumb.l + thumb.w() / 2 - 1, thumb.t + px(p.scale, 4.0), thumb.l + thumb.w() / 2 + 1, thumb.b - px(p.scale, 4.0)), tk.on(c));
+        }
+        ControlKind::Nav => {
+            // The page you are on is flooded with the page's hue (the whole look is that hue), the ink on it
+            // is black; a hovered row is outlined in it.
+            if p.selected && !p.pressed {
+                stp_fill(cv, r, n, hu.h);
+            } else if p.pressed {
+                stp_fill(cv, r, n, hu.hd);
+            } else {
+                stp_fill(cv, r, n, tk.raised);
+                stp_outline(cv, r, n, 1, hu.hm);
+            }
+        }
     }
     if p.focus {
         let q = Rect { l: r.l - 3, t: r.t - 3, r: r.r + 3, b: r.b + 3 };

@@ -404,7 +404,54 @@ pub fn control(cv: &mut Canvas, p: &ControlPaint) -> bool {
             inset(cv, k, k.h() as f32 / 2.0, Rgba(60, 40, 10, 40), -(2.0 * s), 3.0 * s);
             true
         }
-        ControlKind::Row | ControlKind::Card | ControlKind::Fader { .. } => false,
+        ControlKind::Fader { pm, a, b, dragging } => {
+            // A liquid rail in an inset compartment, a glossy bead that squishes when held.
+            let en = p.enabled;
+            let cy = (r.t + r.b) / 2;
+            let th = ((6.0 * s).round() as i32).max(4);
+            let rail = Rect { l: a - (3.0 * s) as i32, t: cy - th / 2, r: b + (3.0 * s) as i32, b: cy - th / 2 + th };
+            let rr = th as f32 / 2.0;
+            cv.fill_round(rail, rr, tk.track);
+            inset(cv, rail, rr, shade_ink(dark, 56, 120), th as f32 * 0.25, th as f32 * 0.35);
+            let cx = a + ((b - a) as f32 * pm as f32 / 1000.0).round() as i32;
+            if en && cx > rail.l {
+                let fr = Rect { r: (cx + 2).max(rail.l + th), ..rail };
+                cv.fill_round(fr, rr, tk.accent_fill);
+                bevel(cv, fr, rr, &Bevel { hl: Rgba(255, 255, 255, 120), hl_dy: th as f32 * 0.17, hl_blur: th as f32 * 0.12 + 0.6, sh: Rgba(70, 40, 4, 70), sh_dy: th as f32 * 0.28, sh_blur: th as f32 * 0.34 });
+            }
+            let d = (20.0 * s).round() as i32;
+            let (bw, bh) = if dragging && en { (d + (4.0 * s) as i32, d - (3.0 * s) as i32) } else if p.hover && en { (d + (2.0 * s) as i32, d) } else { (d, d) };
+            let bead = Rect { l: cx - bw / 2, t: cy - bh / 2, r: cx - bw / 2 + bw, b: cy - bh / 2 + bh };
+            let br = bh as f32 / 2.0;
+            drop_shadow(cv, bead, br, shade_ink(dark, 70, 120), 2.5 * s, 5.0 * s, 1.0 * s);
+            cv.fill_round(bead, br, if en { Rgba(255, 255, 255, 255) } else { tk.off });
+            cv.stroke_round(bead, br, tk.border2);
+            inset(cv, bead, br, Rgba(60, 40, 10, 40), -(2.0 * s), 3.0 * s);
+            if en {
+                let dot = (bh as f32 * 0.34).round().max(3.0);
+                cv.fill_disc(cx as f32, cy as f32, dot / 2.0, tk.accent_fill);
+            }
+            if p.focus {
+                cv.stroke_round(Rect { l: bead.l - 3, t: bead.t - 3, r: bead.r + 3, b: bead.b + 3 }, br + 3.0, tk.accent_fill);
+            }
+            true
+        }
+        ControlKind::Nav => {
+            // The page you are on: the inverted pill (dark on light, cream on dark) with its volume;
+            // the pointer: a soft raised pill that squashes while pressed.
+            let rad = r.h() as f32 / 2.0;
+            let q = if p.pressed { Rect { l: r.l, r: r.r, t: r.t + (r.h() as f32 * 0.08) as i32, b: r.b } } else { r };
+            if p.selected && !p.pressed {
+                cv.fill_round(q, rad, tk.alt);
+                bevel(cv, q, rad, &Bevel { hl: Rgba(255, 255, 255, if dark { 150 } else { 60 }), hl_dy: 1.4 * s, hl_blur: 1.0 * s, sh: Rgba(0, 0, 0, if dark { 40 } else { 90 }), sh_dy: 3.0 * s, sh_blur: 5.0 * s });
+            } else {
+                let f = if p.pressed { tk.raised2.mix(tk.fg, 0.06) } else { tk.raised };
+                cv.fill_round(q, rad, f);
+                bevel(cv, q, rad, &Bevel { hl: lip(dark, 190, 30), hl_dy: 1.4 * s, hl_blur: 1.0 * s, sh: shade_ink(dark, 20, 60), sh_dy: 2.0 * s, sh_blur: 4.0 * s });
+            }
+            true
+        }
+        ControlKind::Row | ControlKind::Card => false,
     }
 }
 

@@ -659,8 +659,13 @@ pub fn draw_pill(cv: &mut Canvas, f: &Fonts, c: &Colors, dpi: u32, x: i32, y: i3
     let dot = sc(8);
     let w = sc(10) + dot + sc(6) + tw + sc(12);
     let r = Rect { l: x, t: y, r: x + w, b: y + h };
-    cv.fill_round(r, h as f32 / 2.0, col.with_a(if c.dark { 0x2E } else { 0x26 }));
-    cv.stroke_round(r, h as f32 / 2.0, col.with_a(0x55));
+    // A 2.32 look draws the chip itself; its dot still carries the tone.
+    let tk = crate::look::tokens(c.dark);
+    let own = tk.look.is_new() && crate::looks::chip(cv, tk.look, &crate::looks::ChipPaint { rect: r, selected: false, hover: false, scale: dpi as f32 / 96.0, tk: &tk }).is_some();
+    if !own {
+        cv.fill_round(r, h as f32 / 2.0, col.with_a(if c.dark { 0x2E } else { 0x26 }));
+        cv.stroke_round(r, h as f32 / 2.0, col.with_a(0x55));
+    }
     let cy = y + h / 2;
     let dl = x + sc(10);
     cv.fill_round(Rect { l: dl, t: cy - dot / 2, r: dl + dot, b: cy - dot / 2 + dot }, dot as f32 / 2.0, col);

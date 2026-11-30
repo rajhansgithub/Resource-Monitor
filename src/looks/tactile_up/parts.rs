@@ -439,6 +439,23 @@ fn fader(cv: &mut Canvas, p: &ControlPaint, pm: i32, a: i32, b: i32, dragging: b
     }
 }
 
+/// A nav row: the page you are on is a recessed key with its lamp lit; the pointer lifts a raised key.
+fn nav(cv: &mut Canvas, p: &ControlPaint) {
+    let (tk, sc, r) = (p.tk, p.scale, p.rect);
+    let rad = s(5.0, sc) as f32;
+    if p.selected && !p.pressed {
+        cv.fill_round(r, rad, tk.well);
+        inner_shadow(cv, r, rad, s(6.0, sc), Rgba(0, 0, 0, if tk.dark { 170 } else { 70 }));
+        cv.stroke_round(r, rad, tk.border2);
+        lamp(cv, (r.l + s(8.0, sc)) as f32, (r.t + r.b) as f32 / 2.0, 2.6 * sc, tk.accent_fill, p.enabled);
+    } else {
+        let (ct, cb) = cap_colors(tk);
+        let (ct, cb) = if p.pressed { (cb, cb) } else { (ct.mix(tk.panel, 0.55), cb.mix(tk.panel, 0.55)) };
+        grad_round(cv, r, rad, ct, cb);
+        cv.stroke_round(r, rad, tk.border2.with_a(150));
+    }
+}
+
 pub fn control(cv: &mut Canvas, p: &ControlPaint) -> bool {
     match p.kind {
         ControlKind::Button { accent } => key(cv, p, accent),
@@ -448,6 +465,7 @@ pub fn control(cv: &mut Canvas, p: &ControlPaint) -> bool {
         ControlKind::Card => card(cv, p),
         ControlKind::Toggle { on } => switch(cv, p, on),
         ControlKind::Fader { pm, a, b, dragging } => fader(cv, p, pm, a, b, dragging),
+        ControlKind::Nav => nav(cv, p),
     }
     true
 }

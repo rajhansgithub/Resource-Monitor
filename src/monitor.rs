@@ -1645,14 +1645,29 @@ impl Draw<'_> {
         r.t + self.s(14 + 20 + 12)
     }
 
+    /// A chip / segmented control / segment in a 2.32 look's own style; the ink of a label on it.
+    fn look_chip(&self, cv: &mut Canvas, r: Rect, selected: bool, hover: bool) -> Option<Rgba> {
+        let tk = crate::look::tokens(self.dark());
+        if !tk.look.is_new() {
+            return None;
+        }
+        crate::looks::chip(cv, tk.look, &crate::looks::ChipPaint { rect: r, selected, hover, scale: self.sf(1.0), tk: &tk })
+    }
+
     /// Pill at the top right of a card: returns its width.
     fn pill(&self, cv: &mut Canvas, r: Rect, text: &str, c: Rgba, dot: bool) -> i32 {
         let (tw, th) = cv.measure(self.f.small, text);
         let h = self.s(20);
         let w = tw + self.s(if dot { 26 } else { 16 });
         let pr = Rect { l: r.r - self.s(16) - w, t: r.t + self.s(14), r: r.r - self.s(16), b: r.t + self.s(14) + h };
-        let tint = c.with_a(if self.dark() { 40 } else { 32 });
-        cv.fill_round(pr, h as f32 / 2.0, tint);
+        let mut tint = c.with_a(if self.dark() { 40 } else { 32 });
+        if self.look_chip(cv, pr, false, false).is_some() {
+            // The look's own chip ground: the tone stays in the dot and the (legible) text.
+            let tk = crate::look::tokens(self.dark());
+            tint = crate::look::over(tk.raised, tk.panel);
+        } else {
+            cv.fill_round(pr, h as f32 / 2.0, tint);
+        }
         let mut x = pr.l + self.s(8);
         if dot {
             let cy = (pr.t + pr.b) / 2;
@@ -1823,8 +1838,10 @@ impl Draw<'_> {
                 break;
             }
             let r = Rect { l: x, t: y + self.s(2), r: x + w, b: y + self.s(2) + h };
-            cv.fill_round(r, h as f32 / 2.0, self.col.card);
-            cv.stroke_round(r, h as f32 / 2.0, self.col.card_border);
+            if self.look_chip(cv, r, false, false).is_none() {
+                cv.fill_round(r, h as f32 / 2.0, self.col.card);
+                cv.stroke_round(r, h as f32 / 2.0, self.col.card_border);
+            }
             cv.text(self.f.cap, v, r.l + self.s(10), r.t + (h - th) / 2, self.col.fg);
             cv.text(self.f.small, label, r.l + self.s(16) + vw, r.t + (h - th) / 2 + self.s(1), self.col.dim);
             x += w + self.s(8);
@@ -1832,29 +1849,41 @@ impl Draw<'_> {
         // Gauges | Icons.
         if let (Some(a), Some(b)) = (self.hit_rect(Hit::TileStyle(false)), self.hit_rect(Hit::TileStyle(true))) {
             let r = Rect { l: a.l - self.s(2), t: a.t - self.s(2), r: b.r + self.s(2), b: b.b + self.s(2) };
-            cv.fill_round(r, r.h() as f32 / 2.0, self.col.card);
-            cv.stroke_round(r, r.h() as f32 / 2.0, self.col.card_border);
+            if self.look_chip(cv, r, false, false).is_none() {
+                cv.fill_round(r, r.h() as f32 / 2.0, self.col.card);
+                cv.stroke_round(r, r.h() as f32 / 2.0, self.col.card_border);
+            }
             for (seg, on, label) in [(a, false, "Gauges"), (b, true, "Icons")] {
                 let sel = m.icons == on;
+                let mut sel_ink = None;
                 if sel {
-                    cv.fill_round(seg, seg.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 40 } else { 30 }));
+                    sel_ink = self.look_chip(cv, seg, true, self.is_hot(Hit::TileStyle(on)));
+                    if sel_ink.is_none() {
+                        cv.fill_round(seg, seg.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 40 } else { 30 }));
+                    }
                 }
-                let c = if sel || self.is_hot(Hit::TileStyle(on)) { self.col.fg } else { self.col.dim };
+                let c = sel_ink.unwrap_or(if sel || self.is_hot(Hit::TileStyle(on)) { self.col.fg } else { self.col.dim });
                 self.text_c(cv, self.f.small, label, (seg.l + seg.r) / 2, (seg.t + seg.b) / 2, c);
             }
         }
         // Range control.
         if let (Some(first), Some(last)) = (self.hit_rect(Hit::Range(RANGES[0].1)), self.hit_rect(Hit::Range(RANGES[2].1))) {
             let r = Rect { l: first.l - self.s(2), t: first.t - self.s(2), r: last.r + self.s(2), b: last.b + self.s(2) };
-            cv.fill_round(r, r.h() as f32 / 2.0, self.col.card);
-            cv.stroke_round(r, r.h() as f32 / 2.0, self.col.card_border);
+            if self.look_chip(cv, r, false, false).is_none() {
+                cv.fill_round(r, r.h() as f32 / 2.0, self.col.card);
+                cv.stroke_round(r, r.h() as f32 / 2.0, self.col.card_border);
+            }
             for (label, secs) in RANGES {
                 let Some(seg) = self.hit_rect(Hit::Range(secs)) else { continue };
                 let on = m.range == secs;
+                let mut sel_ink = None;
                 if on {
-                    cv.fill_round(seg, seg.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 40 } else { 30 }));
+                    sel_ink = self.look_chip(cv, seg, true, self.is_hot(Hit::Range(secs)));
+                    if sel_ink.is_none() {
+                        cv.fill_round(seg, seg.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 40 } else { 30 }));
+                    }
                 }
-                let c = if on || self.is_hot(Hit::Range(secs)) { self.col.fg } else { self.col.dim };
+                let c = sel_ink.unwrap_or(if on || self.is_hot(Hit::Range(secs)) { self.col.fg } else { self.col.dim });
                 self.text_c(cv, self.f.small, label, (seg.l + seg.r) / 2, (seg.t + seg.b) / 2, c);
             }
         }

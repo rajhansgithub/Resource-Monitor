@@ -136,6 +136,10 @@ pub enum ControlKind {
     Card,
     /// A switch track (`selected` = on); the rect is its track, the caller draws the On / Off word.
     Toggle { on: bool },
+    /// A navigation pane item (`selected` = the page shown, `fill` = the selected row's ground the
+    /// caller would use); drawn only for the selected, hovered or pressed row. The caller draws the
+    /// icon and label, in `Kit::nav_ink` when the row is selected and the look gave one.
+    Nav,
     /// A slider: the rect is the whole control, `a..b` the x range of the thumb's centre, `pm` the
     /// value in 1/1000 (the caller draws nothing else).
     Fader { pm: i32, a: i32, b: i32, dragging: bool },
@@ -234,6 +238,17 @@ pub struct ItemPaint<'a> {
     /// The text inks the caller would use on the plain card.
     pub fg: Rgba,
     pub dim: Rgba,
+    /// dpi / 96.
+    pub scale: f32,
+    pub tk: &'a Tokens,
+}
+
+/// A chip, a segmented control's track or one of its segments about to be drawn (`chip`).
+pub struct ChipPaint<'a> {
+    pub rect: Rect,
+    /// The active segment / chip (the look floods it with its accent) or the plain one (track, idle chip).
+    pub selected: bool,
+    pub hover: bool,
     /// dpi / 96.
     pub scale: f32,
     pub tk: &'a Tokens,
@@ -360,6 +375,8 @@ pub struct Kit {
     pub coin_fx: CoinFx,
     pub icons: Option<IconPreset>,
     pub sounds: fn(SoundEvent) -> &'static [Voice],
+    /// Ink of the icon and label of the selected nav row drawn by `ControlKind::Nav`; `None` = the family's.
+    pub nav_ink: fn(&Tokens) -> Option<Rgba>,
     /// False when the page decor is fixed to the window (not to the page content), so a scroll must
     /// redraw the page instead of moving its pixels (`settings_ui::can_shift`).
     pub scroll_shift: bool,
@@ -390,6 +407,9 @@ fn no_item(_: &mut Canvas, _: &ItemPaint) -> Option<(Rgba, Rgba)> {
     None
 }
 fn no_decor(_: &mut Canvas, _: &DecorCtx) {}
+fn no_ink(_: &Tokens) -> Option<Rgba> {
+    None
+}
 fn keep_faces(f: Faces, _: bool) -> Faces {
     f
 }
@@ -459,6 +479,7 @@ impl Kit {
             coin_fx: CoinFx::NONE,
             icons: None,
             sounds: default_sounds,
+            nav_ink: no_ink,
             scroll_shift: true,
         }
     }
@@ -540,6 +561,33 @@ pub fn control(cv: &mut Canvas, look: Look, p: &ControlPaint) -> bool {
 /// The look's own ground for an Insights item card: the ink and dim ink of its text, or `None`.
 pub fn item(cv: &mut Canvas, look: Look, p: &ItemPaint) -> Option<(Rgba, Rgba)> {
     kit(look).and_then(|k| (k.item)(cv, p))
+}
+
+/// A chip (or segmented control track / segment) in `look`'s own style, through `ControlKind::Chip`.
+/// Returns the ink for a label on it (`on_accent` on a selected one), or `None` when the look leaves
+/// the chip to the caller (the original three looks, or a hook that declined).
+pub fn chip(cv: &mut Canvas, look: Look, p: &ChipPaint) -> Option<Rgba> {
+    let tk = p.tk;
+    let cp = ControlPaint {
+        kind: ControlKind::Chip,
+        rect: p.rect,
+        radius: p.rect.h() as f32 / 2.0,
+        fill: if p.selected { tk.accent_fill } else { tk.raised },
+        border: tk.border2,
+        hover: p.hover,
+        pressed: false,
+        focus: false,
+        selected: p.selected,
+        enabled: true,
+        scale: p.scale,
+        tk,
+    };
+    control(cv, look, &cp).then(|| if p.selected { tk.on_accent } else { tk.fg })
+}
+
+/// The ink of the selected nav row's icon and label in `look`'s own nav (`None` = the family's ink).
+pub fn nav_ink(look: Look, tk: &Tokens) -> Option<Rgba> {
+    kit(look).and_then(|k| (k.nav_ink)(tk))
 }
 
 pub fn control_style(look: Look) -> ControlStyle {

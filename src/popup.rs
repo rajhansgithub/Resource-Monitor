@@ -583,16 +583,27 @@ fn card(c: &mut Canvas, r: Rect, rad: f32, pal: &Pal, hot: bool) {
     }
 }
 
+/// A chip, segmented control or segment in a 2.32 look's own style (`looks::chip`); the ink of a label on
+/// it, or None for the original three looks (the caller draws its pill).
+fn look_chip(c: &mut Canvas, tk: &crate::look::Tokens, scale: f32, r: Rect, selected: bool, hover: bool) -> Option<Rgba> {
+    if !tk.look.is_new() {
+        return None;
+    }
+    crate::looks::chip(c, tk.look, &crate::looks::ChipPaint { rect: r, selected, hover, scale, tk })
+}
+
 /// Pill-shaped chip right-aligned at `*x`, if it still fits right of `min_x`.
 #[allow(clippy::too_many_arguments)]
-fn chip(c: &mut Canvas, f: HFONT, text: &str, x: &mut i32, min_x: i32, y: i32, h: i32, gap: i32, pal: &Pal) {
+fn chip(c: &mut Canvas, f: HFONT, text: &str, x: &mut i32, min_x: i32, y: i32, h: i32, gap: i32, pal: &Pal, lk: (&crate::look::Tokens, f32)) {
     let (tw, th) = c.measure(f, text);
     let w = tw + h;
     if *x - w < min_x {
         return;
     }
     let r = Rect { l: *x - w, t: y, r: *x, b: y + h };
-    c.fill_round(r, h as f32 / 2.0, pal.chip);
+    if look_chip(c, lk.0, lk.1, r, false, false).is_none() {
+        c.fill_round(r, h as f32 / 2.0, pal.chip);
+    }
     c.text(f, text, r.l + h / 2, y + (h - th) / 2, pal.dim);
     *x -= w + gap;
 }
@@ -748,16 +759,22 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let widths: Vec<i32> = RANGES.iter().map(|(t, _)| c.measure(f.small, t).0 + sc(16.0)).collect();
         let total = widths.iter().sum::<i32>() + sc(4.0);
         let r = Rect { l: x - total, t: y, r: x, b: y + chip_h };
-        c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+        if look_chip(c, &tk, scale, r, false, false).is_none() {
+            c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+        }
         let mut sx = r.l + sc(2.0);
         for ((label, secs), w) in RANGES.iter().zip(&widths) {
             let seg = Rect { l: sx, t: y + sc(2.0), r: sx + w, b: y + chip_h - sc(2.0) };
             let on = a.popup_range == *secs;
+            let mut sel_ink = None;
             if on {
-                c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                sel_ink = look_chip(c, &tk, scale, seg, true, e.hot(seg));
+                if sel_ink.is_none() {
+                    c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                }
             }
             let (tw, th) = c.measure(f.small, label);
-            let col = if on || e.hot(seg) { pal.fg } else { pal.dim };
+            let col = sel_ink.unwrap_or(if on || e.hot(seg) { pal.fg } else { pal.dim });
             c.text(f.small, label, seg.l + (seg.w() - tw) / 2, seg.t + (seg.h() - th) / 2, col);
             out.hits.push((seg, PopupHit::Range(*secs)));
             sx += w;
@@ -769,14 +786,20 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let segw = chip_h + sc(4.0);
         let r = Rect { l: x - segw * 2 - sc(4.0), t: y, r: x, b: y + chip_h };
         if r.l >= min_x {
-            c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+            if look_chip(c, &tk, scale, r, false, false).is_none() {
+                c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+            }
             for (i, on) in [false, true].into_iter().enumerate() {
                 let seg = Rect { l: r.l + sc(2.0) + i as i32 * segw, t: y + sc(2.0), r: r.l + sc(2.0) + (i as i32 + 1) * segw, b: y + chip_h - sc(2.0) };
                 let sel = a.s.tile_icons == on;
+                let mut sel_ink = None;
                 if sel {
-                    c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                    sel_ink = look_chip(c, &tk, scale, seg, true, e.hot(seg));
+                    if sel_ink.is_none() {
+                        c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                    }
                 }
-                let col = if sel || e.hot(seg) { pal.fg } else { pal.dim };
+                let col = sel_ink.unwrap_or(if sel || e.hot(seg) { pal.fg } else { pal.dim });
                 let (cx, cy) = ((seg.l + seg.r) as f32 / 2.0, (seg.t + seg.b) as f32 / 2.0);
                 if on {
                     let h = 4.5 * scale;
@@ -803,7 +826,9 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let w = tw + icon + sc(5.0) + chip_h;
         if x - w >= min_x {
             let r = Rect { l: x - w, t: y, r: x, b: y + chip_h };
-            c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+            if look_chip(c, &tk, scale, r, false, false).is_none() {
+                c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+            }
             let (icx, icy) = ((r.l + chip_h / 2) as f32 + icon as f32 / 2.0, (y + chip_h / 2) as f32);
             let ir = 4.8 * scale;
             c.stroke_arc(icx, icy, ir, 1.3 * scale, 0.0, std::f32::consts::TAU, pal.dim);
@@ -822,7 +847,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         } else if let (Some(sec), false) = (b.secs_left, b.on_ac) {
             t.push_str(&format!(" \u{00B7} {}", fmt::duration(sec as u64)));
         }
-        chip(c, f.small, &t, &mut x, min_x, y, chip_h, sc(6.0), pal);
+        chip(c, f.small, &t, &mut x, min_x, y, chip_h, sc(6.0), pal, (&tk, scale));
     }
     y = pad + sc(HEADER) + gap;
 
@@ -1149,19 +1174,25 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let widths: Vec<i32> = tabs.iter().map(|(t, _)| c.measure(f.small, t).0 + dot + sc(5.0) + sc(18.0)).collect();
         let total = widths.iter().sum::<i32>() + sc(4.0);
         let tr = Rect { l: right - sc(10.0) - total, t: y + sc(8.0), r: right - sc(10.0), b: y + sc(8.0) + chip_h };
-        c.fill_round(tr, chip_h as f32 / 2.0, pal.chip);
+        if look_chip(c, &tk, scale, tr, false, false).is_none() {
+            c.fill_round(tr, chip_h as f32 / 2.0, pal.chip);
+        }
         let mut sx = tr.l + sc(2.0);
         for (i, ((label, col), w)) in tabs.iter().zip(&widths).enumerate() {
             let seg = Rect { l: sx, t: tr.t + sc(2.0), r: sx + w, b: tr.b - sc(2.0) };
             let on = i == sel;
+            let mut sel_ink = None;
             if on {
-                c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                sel_ink = look_chip(c, &tk, scale, seg, true, e.hot(seg));
+                if sel_ink.is_none() {
+                    c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                }
             }
             let (tw, th) = c.measure(f.small, label);
             let cx = seg.l + (seg.w() - tw - dot - sc(5.0)) / 2;
             let my = seg.t + seg.h() / 2;
             c.fill_round(Rect { l: cx, t: my - dot / 2, r: cx + dot, b: my - dot / 2 + dot }, dot as f32 / 2.0, *col);
-            let tc = if on || e.hot(seg) { pal.fg } else { pal.dim };
+            let tc = sel_ink.unwrap_or(if on || e.hot(seg) { pal.fg } else { pal.dim });
             c.text(f.small, label, cx + dot + sc(5.0), seg.t + (seg.h() - th) / 2, tc);
             out.hits.push((seg, PopupHit::TopTab(i as u8)));
             sx += w;

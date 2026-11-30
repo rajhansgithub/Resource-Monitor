@@ -248,6 +248,8 @@ pub static KIT: Kit = Kit {
     coin_fx: CoinFx::new(FxKind::Crt, 0.40, 0xE5DC00, 2.4),
     icons: Some(IconPreset { stroke: 1.25, steps: true, corner: 0.0, glow: 0.0, ghost: false, brackets: false, scan: false }),
     sounds: snd::sounds,
+    // The selected nav row is flooded with the page's hue: black on it.
+    nav_ink: |tk| Some(tk.on(hue().h)),
     // The echo words, labels and gutter masks belong to the window, not to the page content.
     scroll_shift: false,
     ..Kit::family(tokens, (Transition::Flash, trans::DUR))

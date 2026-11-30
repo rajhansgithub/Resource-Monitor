@@ -3252,21 +3252,45 @@ impl Ui {
             crate::look::Look::Bento => (tk.alt, tk.alt_fg),
             _ => (tk.raised, tk.accent),
         };
-        let fill = if pressed {
-            Some(p.nav_press)
-        } else if sel {
-            Some(sel_fill)
-        } else if hover {
-            Some(p.nav_hover)
-        } else {
-            None
-        };
-        if let Some(fl) = fill {
-            cv.fill_round(r, rad4, fl);
+        // A 2.32 look paints the row itself (selected, hovered or pressed); the old three take the fills below.
+        let own = tk.look.is_new()
+            && (sel || hover || pressed)
+            && crate::looks::control(
+                cv,
+                tk.look,
+                &crate::looks::ControlPaint {
+                    kind: crate::looks::ControlKind::Nav,
+                    rect: r,
+                    radius: rad4,
+                    fill: sel_fill,
+                    border: tk.border2,
+                    hover,
+                    pressed,
+                    focus: false,
+                    selected: sel,
+                    enabled: true,
+                    scale: self.dpi as f32 / 96.0,
+                    tk: &tk,
+                },
+            );
+        if !own {
+            let fill = if pressed {
+                Some(p.nav_press)
+            } else if sel {
+                Some(sel_fill)
+            } else if hover {
+                Some(p.nav_hover)
+            } else {
+                None
+            };
+            if let Some(fl) = fill {
+                cv.fill_round(r, rad4, fl);
+            }
+            if sel && tk.look.family() == crate::look::Look::Tactile {
+                cv.stroke_round(r, rad4, tk.border2);
+            }
         }
-        if sel && tk.look.family() == crate::look::Look::Tactile {
-            cv.stroke_round(r, rad4, tk.border2);
-        }
+        let sel_ink = if own { crate::looks::nav_ink(tk.look, &tk).unwrap_or(sel_ink) } else { sel_ink };
         let ink = if sel && !pressed { sel_ink } else { p.fg };
         let gx = r.l + self.sc(20);
         glyph(cv, f.icon, pg.glyph(), gx, cy, ink);
