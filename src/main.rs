@@ -29,6 +29,7 @@ mod report;
 mod sensors;
 mod settings;
 mod settings_ui;
+mod shots;
 mod shell_icons;
 mod sounds;
 mod taskbar;
@@ -151,6 +152,12 @@ fn main() {
         if full_speed {
             if let Some(a) = app::app() {
                 settings_ui::open(a, nav::Page::FullSpeed);
+            }
+        }
+        // CI screenshots only (RESMON_SHOTS): open the main window on the page asked for.
+        if let Some(p) = shots::start_page() {
+            if let Some(a) = app::app() {
+                settings_ui::open(a, p);
             }
         }
 

@@ -921,6 +921,7 @@ impl App {
         }
         self.check_alerts();
         self.insights_sample(opts.procs);
+        crate::shots::tick(self);
         if self.m.s.achievements {
             self.ach_sample(opts.gpu);
         } else {
@@ -1040,7 +1041,7 @@ impl App {
     }
 
     /// New achievement moments are ready to show.
-    fn ach_unlocked(&mut self, moments: Vec<crate::achievements::Moment>) {
+    pub fn ach_unlocked(&mut self, moments: Vec<crate::achievements::Moment>) {
         let st = self.ach.state().clone();
         crate::achievements::ui::refresh(&st);
         let at = crate::flyout::unlock_pos(self);

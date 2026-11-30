@@ -707,6 +707,13 @@ pub fn confirm_end(a: &mut App, pid: u32, name: &str) -> bool {
     show_with(a, d, Some(pid))
 }
 
+/// CI screenshots: press End task as a finger would (the hold then shows frozen, `shots::frozen_hold`).
+pub fn press_end() {
+    if let Some(f) = fly() {
+        f.press(Btn::End);
+    }
+}
+
 /// `show` with the culprit's PID given (a confirmation knows it; an incident looks it up).
 fn show_with(a: &mut App, d: Incident, known_pid: Option<u32>) -> bool {
     let now = crate::insights::unix_ms();
@@ -864,7 +871,7 @@ impl Fly {
     }
 
     fn hold(&self) -> f32 {
-        self.hold_since.map_or(0.0, |t| (t.elapsed().as_secs_f32() / HOLD_S).clamp(0.0, 1.0))
+        self.hold_since.map_or(0.0, |t| crate::shots::frozen_hold().unwrap_or_else(|| (t.elapsed().as_secs_f32() / HOLD_S).clamp(0.0, 1.0)))
     }
 
     fn can_end(&self) -> bool {

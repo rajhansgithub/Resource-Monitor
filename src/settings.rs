@@ -389,6 +389,7 @@ impl Settings {
             Err(_) if !path.exists() => s.import_legacy(),
             Err(_) => s.first_run = false,
         }
+        crate::shots::apply(&mut s);
         s
     }
 
@@ -403,6 +404,7 @@ impl Settings {
             ..self.clone()
         };
         s.apply(&decode(&bytes));
+        crate::shots::apply(&mut s);
         Some(s)
     }
 
@@ -593,6 +595,10 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        // CI screenshot runs force a look and mode and must leave the settings file alone.
+        if crate::shots::on() {
+            return;
+        }
         let _ = crate::util::write_atomic(&Self::path(), self.to_text().as_bytes());
     }
 

@@ -1,0 +1,59 @@
+name: look-shots
+
+# Real Windows screenshots of the five 2.32 looks (lime_up, tactile_up, bento_up, hud, flash), dark and
+# light, for a visual review before release. Not part of the normal build: it runs on the look branches
+# and by hand. The app is started with RESMON_SHOTS (see src/shots.rs), which forces the look and mode
+# without touching settings.ini and opens each surface directly.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/new-looks*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        shell: pwsh
+        run: |
+          # The helper module first: its SHA-256 is baked into the app (see build.yml).
+          cargo build --release --bin mod_bluetooth
+          $env:RESMON_MOD_BT_SHA256 = (Get-FileHash target/release/mod_bluetooth.exe -Algorithm SHA256).Hash.ToLower()
+          cargo build --release --bin ResourceMonitor
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bin
+          path: |
+            target/release/ResourceMonitor.exe
+            target/release/mod_bluetooth.exe
+          if-no-files-found: error
+
+  shots:
+    needs: build
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        look: [lime_up, tactile_up, bento_up, hud, flash]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bin
+          path: target/release
+      - name: Screenshot every surface, dark and light
+        shell: pwsh
+        run: ./.github/scripts/look-shots.ps1 -Look ${{ matrix.look }} -Out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.look }}
+          path: out/${{ matrix.look }}
+          if-no-files-found: warn

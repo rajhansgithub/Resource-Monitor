@@ -451,7 +451,7 @@ impl Monitor {
             bt_on: true,
             bt_layout: 1,
             addons_on: crate::sensors::deep::addons::On::default(),
-            addon_open: None,
+            addon_open: crate::shots::addon(),
             bt_fix: btpage::FixState::default(),
             bt_get: Default::default(),
             sp: speedpage::SpeedState::default(),
