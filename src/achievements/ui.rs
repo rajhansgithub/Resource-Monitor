@@ -1040,6 +1040,8 @@ struct Medals {
     age: Option<(MedalKey, Vec<u32>, Vec<u32>)>,
     /// The tiles in `cache` are coins (the coin programs were ready when they were drawn).
     coins: bool,
+    /// The coin finish the tiles in `cache` were drawn with.
+    fx: crate::looks::CoinFx,
     /// Ring text per tier, and the reverse of the coin in the full view (id, tier, mask).
     rings: HashMap<u8, Vec<u8>>,
     back: Option<(&'static str, u8, Vec<u8>)>,
@@ -1092,6 +1094,7 @@ impl Medals {
                 back: self.back.as_ref().filter(|b| b.0 == id && b.1 == tier).map(|b| &b.2[..]),
                 age_px,
                 ss,
+                fx: crate::looks::coin_fx(crate::look::current()),
             }),
         };
         let mut out = Vec::new();
@@ -1103,9 +1106,12 @@ impl Medals {
     /// (8 samples in all): clean edges and smooth ring text on small tiles.
     fn ensure(&mut self, reqs: &[MedalKey]) {
         let coins = gpu::coins_ready();
-        if coins != self.coins {
+        // The look's coin finish is part of the picture: a new look (or none) draws the tiles again.
+        let fx = crate::looks::coin_fx(crate::look::current());
+        if coins != self.coins || fx != self.fx {
             self.cache.clear();
             self.coins = coins;
+            self.fx = fx;
         }
         let mut need: Vec<MedalKey> = Vec::new();
         for r in reqs {
@@ -1146,6 +1152,7 @@ impl Medals {
                         back: None,
                         age_px: 0,
                         ss: if gpu::is_hardware() { 2 } else { 1 },
+                        fx,
                     }),
                 })
                 .collect();
@@ -3501,6 +3508,16 @@ const POP_W: i32 = 400;
 const POP_H: i32 = 176;
 const RISE_S: f64 = 1.1;
 
+/// Size of the unlock toast at `dpi`, so the caller can place it.
+pub fn pop_size(dpi: u32) -> (i32, i32) {
+    (sc_dpi(POP_W, dpi), sc_dpi(POP_H, dpi))
+}
+
+/// DPI the toast is drawn at (the primary work area's monitor).
+pub fn pop_dpi() -> u32 {
+    unsafe { crate::taskbar::monitor_dpi(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)) }
+}
+
 struct Cur {
     key: String,
     /// Medal: cache id, tier (1..=7).
@@ -3533,6 +3550,8 @@ struct Pop {
     cur: Option<Cur>,
     medals: Medals,
     reduced: bool,
+    /// Where the 2.32 looks' toast goes (above the tray, `popup::place_gap`); `None` = the work-area corner.
+    at: Option<(i32, i32)>,
 }
 
 static mut POP: *mut Pop = std::ptr::null_mut();
@@ -3648,6 +3667,7 @@ impl Pop {
             self.cur = Some(cur);
             self.place();
             self.draw();
+            crate::sounds::play(crate::looks::SoundEvent::Unlock);
             unsafe {
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 SetTimer(hwnd, T_CLOSE, (dur * 1000.0) as u32 + 40, None);
@@ -3665,7 +3685,11 @@ impl Pop {
             let mut work: RECT = std::mem::zeroed();
             SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut _ as _, 0);
             let (w, h, m) = (self.sc(POP_W), self.sc(POP_H), self.sc(16));
-            SetWindowPos(self.hwnd, HWND_TOPMOST, work.right - w - m, work.bottom - h - m, w, h, SWP_NOACTIVATE);
+            let (x, y) = match self.at.filter(|_| crate::flyout::unlock_custom()) {
+                Some(p) => p,
+                None => (work.right - w - m, work.bottom - h - m),
+            };
+            SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         }
     }
 
@@ -3687,6 +3711,11 @@ impl Pop {
     fn draw(&mut self) {
         let Some(cur) = self.cur.as_ref() else { return };
         let (w, h) = (self.sc(POP_W), self.sc(POP_H));
+        // The 2.32 looks paint the card and its texts themselves (`looks::paint_unlock`).
+        let custom = crate::flyout::unlock_custom();
+        if self.f.look != crate::look::current() {
+            self.f = Fonts::gray(dpi_scale(self.dpi));
+        }
         let mut surf = match self.surf.take() {
             Some(s) if s.w == w && s.h == h => s,
             _ => match Surface::new(w, h) {
@@ -3716,8 +3745,37 @@ impl Pop {
         let bg = if c.dark { Rgba(32, 32, 36, 246) } else { Rgba(250, 250, 250, 246) };
         let toast_bg = bg.with_a(255);
         cv.clear(Rgba(0, 0, 0, 0));
-        cv.fill_round(Rect { l: 1, t: 1, r: w - 1, b: h - 1 }, rad, with_alpha(bg, all));
-        cv.stroke_round(Rect { l: 1, t: 1, r: w - 1, b: h - 1 }, rad, with_alpha(if c.dark { Rgba(255, 255, 255, 40) } else { Rgba(0, 0, 0, 40) }, all));
+        if custom {
+            let tk = crate::look::tokens(c.dark);
+            let (mx, my) = (sc(16) + sc(52), h / 2);
+            let half = sc(52);
+            let view = crate::flyout::UnlockView {
+                tk: &tk,
+                f,
+                scale: dpi_scale(self.dpi),
+                w,
+                h,
+                coin: Rect { l: mx - half, t: my - half, r: mx + half, b: my + half },
+                eyebrow: &cur.eyebrow,
+                title: &cur.title,
+                tier_name: &cur.tier_name,
+                line: &cur.line,
+                xp: cur.xp,
+                level: cur.level.as_ref().map(|(lv, t, nr)| (*lv, t.as_str(), nr.as_str())),
+                tier_col: tc,
+                t: t as f32,
+                life: (1.0 - t / cur.dur).clamp(0.0, 1.0) as f32,
+                fade: all,
+                text_a: if self.reduced { 1.0 } else { ((t - 0.35) / 0.45).clamp(0.0, 1.0) as f32 } * fade_out,
+                reduced: self.reduced,
+            };
+            if !crate::looks::paint_unlock(&mut cv, tk.look, &view) {
+                crate::flyout::paint_unlock_default(&mut cv, &view);
+            }
+        } else {
+            cv.fill_round(Rect { l: 1, t: 1, r: w - 1, b: h - 1 }, rad, with_alpha(bg, all));
+            cv.stroke_round(Rect { l: 1, t: 1, r: w - 1, b: h - 1 }, rad, with_alpha(if c.dark { Rgba(255, 255, 255, 40) } else { Rgba(0, 0, 0, 40) }, all));
+        }
         let _ = r;
         surf.load(&cv);
 
@@ -3760,13 +3818,15 @@ impl Pop {
             }
         }
 
-        // Text and bar on a clear layer.
+        // Text and bar on a clear layer (already part of the card in the 2.32 looks).
         cv.clear(Rgba(0, 0, 0, 0));
         let ta = if self.reduced { 1.0 } else { ((t - 0.35) / 0.45).clamp(0.0, 1.0) as f32 } * fade_out;
         let tx = sc(136);
         let tw = w - tx - sc(16);
         let th = |font: HFONT| cv.measure(font, "Ag").1;
-        if let Some((lv, title, new_rank)) = &cur.level {
+        if custom {
+            // nothing: painted above
+        } else if let Some((lv, title, new_rank)) = &cur.level {
             let (h_eb, h_num, h_t, h_nr) = (th(f.caps), th(self.x.num), th(f.mid), th(f.normal));
             let total = h_eb + h_num + h_t + if new_rank.is_empty() { 0 } else { h_nr };
             let mut y = (h - total) / 2;
@@ -3907,7 +3967,7 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
 
 /// Queue unlock pop-ups and show them one at a time near the tray corner. Quiet moments are not shown; each
 /// shown moment is removed from the pending file when it closes.
-pub fn show_moments(owner: HWND, moments: &[Moment], state: &State, dark: bool) {
+pub fn show_moments(owner: HWND, moments: &[Moment], state: &State, dark: bool, at: Option<(i32, i32)>) {
     unsafe {
         if pop().is_none() {
             let hinst = GetModuleHandleW(std::ptr::null());
@@ -3949,11 +4009,13 @@ pub fn show_moments(owner: HWND, moments: &[Moment], state: &State, dark: bool) 
                 cur: None,
                 medals: Medals::default(),
                 reduced: false,
+                at,
             }));
         }
         let Some(p) = pop() else { return };
         p.state = state.clone();
         p.col = make_colors(dark, false);
+        p.at = at;
         for m in moments {
             let key = m.key();
             if p.cur.as_ref().is_some_and(|c| c.key == key) || p.queue.iter().any(|q| q.key() == key) {

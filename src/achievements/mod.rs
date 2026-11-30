@@ -2,6 +2,7 @@
 //! The observer is wired into the app; unused items are still allowed for the UI to pick up.
 
 
+pub mod coinfx;
 pub mod core;
 pub mod gpu;
 pub mod json;

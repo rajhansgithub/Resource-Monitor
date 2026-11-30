@@ -123,11 +123,13 @@ impl Engine {
         let mut stretch = DWRITE_FONT_STRETCH_NORMAL;
         let mut family = family;
         if !Self::has(coll, family) {
-            const WIDTHS: [(&str, DWRITE_FONT_STRETCH); 4] = [
+            const WIDTHS: [(&str, DWRITE_FONT_STRETCH); 6] = [
                 (" Semi Condensed", DWRITE_FONT_STRETCH_SEMI_CONDENSED),
                 (" Extra Condensed", DWRITE_FONT_STRETCH_EXTRA_CONDENSED),
                 (" Condensed", DWRITE_FONT_STRETCH_CONDENSED),
                 (" Semi Expanded", DWRITE_FONT_STRETCH_SEMI_EXPANDED),
+                (" Expanded", DWRITE_FONT_STRETCH_EXPANDED),
+                (" Narrow", DWRITE_FONT_STRETCH_CONDENSED),
             ];
             let (base, st) = WIDTHS.iter().find_map(|&(w, st)| family.strip_suffix(w).map(|b| (b, st)))?;
             if !Self::has(coll, base) {

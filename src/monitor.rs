@@ -451,7 +451,7 @@ impl Monitor {
             bt_on: true,
             bt_layout: 1,
             addons_on: crate::sensors::deep::addons::On::default(),
-            addon_open: None,
+            addon_open: crate::shots::addon(),
             bt_fix: btpage::FixState::default(),
             bt_get: Default::default(),
             sp: speedpage::SpeedState::default(),
@@ -844,6 +844,17 @@ impl Monitor {
     /// Narrowest slot tile: the widest size ("88.8 GB") in the look's
     /// semibold face plus the tile's padding, so Lime's wide mono wraps
     /// sooner than Tactile's condensed face.
+    /// A fixed control width of `base` DIP, wider when `text` in the page's face needs more than the
+    /// control has beside `pad` px of room (the wide mono faces of HUD, Flash and Lime Up; the three
+    /// older looks never reach it, so their layouts stay as they were).
+    pub(crate) fn fit_w(&self, base: i32, text: &str, pad: i32) -> i32 {
+        let w = self.sc(base);
+        if self.tab_font.is_null() {
+            return w;
+        }
+        w.max(crate::render::measure_text(self.tab_font, text).0 + pad)
+    }
+
     pub(crate) fn dimm_min_w(&self) -> i32 {
         if self.semi_font.is_null() {
             return self.sc(DIMM_MIN_W);
@@ -1616,6 +1627,11 @@ impl Draw<'_> {
         let rad = self.sf(crate::look::current_card_radius() as f32);
         cv.fill_round(r, rad, self.col.card);
         cv.stroke_round(r, rad, self.col.card_border);
+        let tk = crate::look::tokens(self.dark());
+        if tk.look.is_new() {
+            let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &tk, scale: self.sf(1.0), t: 0.0, reduced: true };
+            crate::looks::decor(cv, tk.look, &ctx);
+        }
     }
 
     /// Small uppercase label.
@@ -1640,14 +1656,29 @@ impl Draw<'_> {
         r.t + self.s(14 + 20 + 12)
     }
 
+    /// A chip / segmented control / segment in a 2.32 look's own style; the ink of a label on it.
+    fn look_chip(&self, cv: &mut Canvas, r: Rect, selected: bool, hover: bool) -> Option<Rgba> {
+        let tk = crate::look::tokens(self.dark());
+        if !tk.look.is_new() {
+            return None;
+        }
+        crate::looks::chip(cv, tk.look, &crate::looks::ChipPaint { rect: r, selected, hover, scale: self.sf(1.0), tk: &tk })
+    }
+
     /// Pill at the top right of a card: returns its width.
     fn pill(&self, cv: &mut Canvas, r: Rect, text: &str, c: Rgba, dot: bool) -> i32 {
         let (tw, th) = cv.measure(self.f.small, text);
         let h = self.s(20);
         let w = tw + self.s(if dot { 26 } else { 16 });
         let pr = Rect { l: r.r - self.s(16) - w, t: r.t + self.s(14), r: r.r - self.s(16), b: r.t + self.s(14) + h };
-        let tint = c.with_a(if self.dark() { 40 } else { 32 });
-        cv.fill_round(pr, h as f32 / 2.0, tint);
+        let mut tint = c.with_a(if self.dark() { 40 } else { 32 });
+        if self.look_chip(cv, pr, false, false).is_some() {
+            // The look's own chip ground: the tone stays in the dot and the (legible) text.
+            let tk = crate::look::tokens(self.dark());
+            tint = crate::look::over(tk.raised, tk.panel);
+        } else {
+            cv.fill_round(pr, h as f32 / 2.0, tint);
+        }
         let mut x = pr.l + self.s(8);
         if dot {
             let cy = (pr.t + pr.b) / 2;
@@ -1715,14 +1746,17 @@ impl Draw<'_> {
     fn kv(&self, cv: &mut Canvas, r: Rect, k: &str, v: &str) {
         cv.fill_round(r, self.sf(6.0), self.sub);
         let room = r.w() - self.s(20);
-        // "CORES / THREADS" closes up to "CORES/THREADS", then "CORES/THR", before it loses letters.
-        let k = if cv.measure(self.f.tiny, k).0 > room && k.contains(" / ") {
-            let closed = k.replace(" / ", "/");
-            let k = if cv.measure(self.f.tiny, &closed).0 > room { short_key(&closed).unwrap_or(&closed).to_string() } else { closed };
-            std::borrow::Cow::Owned(cv.ellipsize(self.f.tiny, &k, room))
+        // A key too wide for the tile closes up ("CORES / THREADS" -> "CORES/THREADS"), then takes its short
+        // form ("CORES/THR", "PERF"), before it loses letters (the wide faces of HUD and Bento at some scales).
+        let closed = k.replace(" / ", "/");
+        let draw = if cv.measure(self.f.tiny, k).0 <= room {
+            k
+        } else if cv.measure(self.f.tiny, &closed).0 <= room {
+            &closed
         } else {
-            cv.fit_text(&[self.f.tiny], k, room).1
+            short_key(&closed).unwrap_or(&closed)
         };
+        let k = cv.ellipsize(self.f.tiny, draw, room);
         self.cap(cv, &k, r.l + self.s(10), r.t + self.s(6));
         // A long value steps down a size before it loses characters.
         let (f, v) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], v, room);
@@ -1818,8 +1852,10 @@ impl Draw<'_> {
                 break;
             }
             let r = Rect { l: x, t: y + self.s(2), r: x + w, b: y + self.s(2) + h };
-            cv.fill_round(r, h as f32 / 2.0, self.col.card);
-            cv.stroke_round(r, h as f32 / 2.0, self.col.card_border);
+            if self.look_chip(cv, r, false, false).is_none() {
+                cv.fill_round(r, h as f32 / 2.0, self.col.card);
+                cv.stroke_round(r, h as f32 / 2.0, self.col.card_border);
+            }
             cv.text(self.f.cap, v, r.l + self.s(10), r.t + (h - th) / 2, self.col.fg);
             cv.text(self.f.small, label, r.l + self.s(16) + vw, r.t + (h - th) / 2 + self.s(1), self.col.dim);
             x += w + self.s(8);
@@ -1827,29 +1863,41 @@ impl Draw<'_> {
         // Gauges | Icons.
         if let (Some(a), Some(b)) = (self.hit_rect(Hit::TileStyle(false)), self.hit_rect(Hit::TileStyle(true))) {
             let r = Rect { l: a.l - self.s(2), t: a.t - self.s(2), r: b.r + self.s(2), b: b.b + self.s(2) };
-            cv.fill_round(r, r.h() as f32 / 2.0, self.col.card);
-            cv.stroke_round(r, r.h() as f32 / 2.0, self.col.card_border);
+            if self.look_chip(cv, r, false, false).is_none() {
+                cv.fill_round(r, r.h() as f32 / 2.0, self.col.card);
+                cv.stroke_round(r, r.h() as f32 / 2.0, self.col.card_border);
+            }
             for (seg, on, label) in [(a, false, "Gauges"), (b, true, "Icons")] {
                 let sel = m.icons == on;
+                let mut sel_ink = None;
                 if sel {
-                    cv.fill_round(seg, seg.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 40 } else { 30 }));
+                    sel_ink = self.look_chip(cv, seg, true, self.is_hot(Hit::TileStyle(on)));
+                    if sel_ink.is_none() {
+                        cv.fill_round(seg, seg.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 40 } else { 30 }));
+                    }
                 }
-                let c = if sel || self.is_hot(Hit::TileStyle(on)) { self.col.fg } else { self.col.dim };
+                let c = sel_ink.unwrap_or(if sel || self.is_hot(Hit::TileStyle(on)) { self.col.fg } else { self.col.dim });
                 self.text_c(cv, self.f.small, label, (seg.l + seg.r) / 2, (seg.t + seg.b) / 2, c);
             }
         }
         // Range control.
         if let (Some(first), Some(last)) = (self.hit_rect(Hit::Range(RANGES[0].1)), self.hit_rect(Hit::Range(RANGES[2].1))) {
             let r = Rect { l: first.l - self.s(2), t: first.t - self.s(2), r: last.r + self.s(2), b: last.b + self.s(2) };
-            cv.fill_round(r, r.h() as f32 / 2.0, self.col.card);
-            cv.stroke_round(r, r.h() as f32 / 2.0, self.col.card_border);
+            if self.look_chip(cv, r, false, false).is_none() {
+                cv.fill_round(r, r.h() as f32 / 2.0, self.col.card);
+                cv.stroke_round(r, r.h() as f32 / 2.0, self.col.card_border);
+            }
             for (label, secs) in RANGES {
                 let Some(seg) = self.hit_rect(Hit::Range(secs)) else { continue };
                 let on = m.range == secs;
+                let mut sel_ink = None;
                 if on {
-                    cv.fill_round(seg, seg.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 40 } else { 30 }));
+                    sel_ink = self.look_chip(cv, seg, true, self.is_hot(Hit::Range(secs)));
+                    if sel_ink.is_none() {
+                        cv.fill_round(seg, seg.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 40 } else { 30 }));
+                    }
                 }
-                let c = if on || self.is_hot(Hit::Range(secs)) { self.col.fg } else { self.col.dim };
+                let c = sel_ink.unwrap_or(if on || self.is_hot(Hit::Range(secs)) { self.col.fg } else { self.col.dim });
                 self.text_c(cv, self.f.small, label, (seg.l + seg.r) / 2, (seg.t + seg.b) / 2, c);
             }
         }
@@ -3343,6 +3391,12 @@ mod tests {
 pub(crate) fn short_key(k: &str) -> Option<&'static str> {
     match k {
         "CORES/THREADS" => Some("CORES/THR"),
+        "PERFORMANCE" => Some("PERF"),
+        "AVAILABLE" => Some("AVAIL"),
+        "COMMITTED" => Some("COMMIT"),
+        "HARD FAULTS" => Some("FAULTS"),
+        "PAGED POOL" => Some("PAGED"),
+        "BASE SPEED" => Some("BASE"),
         _ => None,
     }
 }

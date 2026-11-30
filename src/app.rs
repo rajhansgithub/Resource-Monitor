@@ -458,6 +458,7 @@ pub fn create(hinst: HINSTANCE, after_update: bool) -> Option<()> {
         RegisterClassExW(&wc);
         crate::overlay::register(hinst, Some(overlay_proc));
         popup::register(hinst);
+        crate::flyout::register(hinst);
         crate::update_ui::register(hinst);
         report::register(hinst);
         crate::settings_ui::register(hinst);
@@ -920,6 +921,7 @@ impl App {
         }
         self.check_alerts();
         self.insights_sample(opts.procs);
+        crate::shots::tick(self);
         if self.m.s.achievements {
             self.ach_sample(opts.gpu);
         } else {
@@ -953,8 +955,16 @@ impl App {
     pub fn insight_notices(&mut self, notes: Vec<crate::insights::Notice>) {
         for n in notes {
             crate::util::diag(&format!("insight: {} \u{2014} {}", n.title, n.text));
-            if self.m.s.insight_toasts {
-                self.tray.balloon_from(&n.title, &n.text, n.key);
+            if !self.m.s.insight_toasts {
+                continue;
+            }
+            // The newer looks draw their own flyout above the tray; the old three (and "Use Windows
+            // notifications") keep the Windows balloon.
+            match n.fly {
+                Some(d) if crate::flyout::wanted(self) => {
+                    crate::flyout::show(self, d);
+                }
+                _ => self.tray.balloon_from(&n.title, &n.text, n.key),
             }
         }
     }
@@ -1031,10 +1041,11 @@ impl App {
     }
 
     /// New achievement moments are ready to show.
-    fn ach_unlocked(&mut self, moments: Vec<crate::achievements::Moment>) {
+    pub fn ach_unlocked(&mut self, moments: Vec<crate::achievements::Moment>) {
         let st = self.ach.state().clone();
         crate::achievements::ui::refresh(&st);
-        crate::achievements::ui::show_moments(self.hwnd, &moments, &st, self.m.dark);
+        let at = crate::flyout::unlock_pos(self);
+        crate::achievements::ui::show_moments(self.hwnd, &moments, &st, self.m.dark, at);
         crate::settings_ui::ach_changed(self);
     }
 
@@ -1191,7 +1202,13 @@ impl App {
     }
 
     fn apply_settings(&mut self) {
+        let before = crate::look::current();
         crate::look::set(self.m.s.look.unwrap_or(crate::look::Look::Lime));
+        if crate::look::current() != before || self.m.s.native_toasts {
+            crate::flyout::close();
+        }
+        crate::sounds::set_enabled(self.m.s.ui_sounds);
+        crate::flyout::set_native(self.m.s.native_toasts);
         set_accents(&self.m.s);
         crate::sensors::deep::btmod::set_enabled(self.m.s.mod_bt_extras);
         crate::settings_ui::apply_menu_theme(self.m.s.theme, self.hwnd);
@@ -1417,7 +1434,7 @@ impl App {
             SetMenuDefaultItem(hm, ID_WEBSITE as u32, 0);
             sep(hm);
             add(hm, ID_VISIBLE, "Show widget", s.visible);
-            // Look: the three looks, then light / dark. Live, no restart.
+            // Look: the eight looks, then light / dark. Live, no restart.
             let lm = CreatePopupMenu();
             let cur = s.look.unwrap_or(crate::look::Look::Lime);
             for l in crate::look::Look::ALL {
@@ -1474,7 +1491,7 @@ impl App {
                 self.save_settings();
                 self.apply_settings();
             }
-            id if (ID_LOOK..ID_LOOK + 3).contains(&id) => {
+            id if (ID_LOOK..ID_LOOK + crate::look::Look::ALL.len()).contains(&id) => {
                 self.m.s.look = Some(crate::look::Look::from_idx(id - ID_LOOK));
                 self.save_settings();
                 self.apply_settings();

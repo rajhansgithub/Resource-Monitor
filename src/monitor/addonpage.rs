@@ -667,7 +667,7 @@ impl Draw<'_> {
     fn vcol(&self, cv: &mut Canvas, r: Rect, now: f32, can: f32, c: Rgba) {
         use crate::look::Look;
         let faint = c.with_a(if self.dark() { 70 } else { 80 });
-        match crate::look::current() {
+        match crate::look::current().family() {
             Look::Bento => {
                 let rad = (r.w() as f32 / 2.0).min(self.sf(4.0));
                 cv.fill_round(r, rad, self.track);

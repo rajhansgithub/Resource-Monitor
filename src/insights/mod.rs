@@ -156,6 +156,8 @@ pub struct Notice {
     pub key: &'static str,
     pub title: String,
     pub text: String,
+    /// The same thing for the newer looks' flyout (`crate::flyout`); `None` for notices that stay a plain balloon.
+    pub fly: Option<crate::flyout::Incident>,
 }
 
 /// Per-tick input. Built in `App::sample()` from data already collected.

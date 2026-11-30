@@ -625,6 +625,14 @@ pub fn demo_panels(now: u64, battery: bool) -> Vec<Panel> {
 
 // ------------------------------------------------------------------ drawing helpers
 
+/// The 2.32 looks' signature on a card ground (volume, shadow); nothing for the original three.
+fn look_card(cv: &mut Canvas, r: Rect, dpi: u32, dark: bool) {
+    let tk = crate::look::tokens(dark);
+    if tk.look.is_new() {
+        crate::looks::decor(cv, tk.look, &crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &tk, scale: dpi as f32 / 96.0, t: 0.0, reduced: true });
+    }
+}
+
 fn shift(r: Rect, dy: i32) -> Rect {
     Rect { t: r.t + dy, b: r.b + dy, ..r }
 }
@@ -651,8 +659,13 @@ pub fn draw_pill(cv: &mut Canvas, f: &Fonts, c: &Colors, dpi: u32, x: i32, y: i3
     let dot = sc(8);
     let w = sc(10) + dot + sc(6) + tw + sc(12);
     let r = Rect { l: x, t: y, r: x + w, b: y + h };
-    cv.fill_round(r, h as f32 / 2.0, col.with_a(if c.dark { 0x2E } else { 0x26 }));
-    cv.stroke_round(r, h as f32 / 2.0, col.with_a(0x55));
+    // A 2.32 look draws the chip itself; its dot still carries the tone.
+    let tk = crate::look::tokens(c.dark);
+    let own = tk.look.is_new() && crate::looks::chip(cv, tk.look, &crate::looks::ChipPaint { rect: r, selected: false, hover: false, scale: dpi as f32 / 96.0, tk: &tk }).is_some();
+    if !own {
+        cv.fill_round(r, h as f32 / 2.0, col.with_a(if c.dark { 0x2E } else { 0x26 }));
+        cv.stroke_round(r, h as f32 / 2.0, col.with_a(0x55));
+    }
     let cy = y + h / 2;
     let dl = x + sc(10);
     cv.fill_round(Rect { l: dl, t: cy - dot / 2, r: dl + dot, b: cy - dot / 2 + dot }, dot as f32 / 2.0, col);
@@ -919,6 +932,7 @@ impl View {
                     }
                     cv.fill_round(card, rad, c.card);
                     cv.stroke_round(card, rad, c.card_border);
+                    look_card(cv, card, self.dpi, c.dark);
                     self.draw_gauge(cv, f, c, shift(*ring, dy), *ceiling, *used);
                     let (lx, ly) = (list.0, list.1 + dy);
                     let row_h = lh(cv, f.small) + self.sc(4);
@@ -945,25 +959,36 @@ impl View {
                     if r.b < vt || r.t > vb {
                         continue;
                     }
-                    cv.fill_round(r, rad, c.card);
-                    cv.stroke_round(r, rad, c.card_border);
                     let pad = self.sc(CARD_PAD);
-                    let stripe = Rect { l: r.l + self.sc(8), t: r.t + self.sc(10), r: r.l + self.sc(11), b: r.b - self.sc(10) };
-                    cv.fill_round(stripe, stripe.w() as f32 / 2.0, c.tone(*tone));
+                    // A 2.32 look may paint the whole item (its own incident object) and say what ink its text takes.
+                    let own = crate::look::tokens(c.dark);
+                    let ground = if own.look.is_new() {
+                        crate::looks::item(cv, own.look, &crate::looks::ItemPaint { rect: r, radius: rad, tone: c.tone(*tone), kind: *tone, fg: c.fg, dim: c.dim, scale: self.dpi as f32 / 96.0, tk: &own })
+                    } else {
+                        None
+                    };
+                    let (fg, dim) = ground.unwrap_or((c.fg, c.dim));
+                    if ground.is_none() {
+                        cv.fill_round(r, rad, c.card);
+                        cv.stroke_round(r, rad, c.card_border);
+                        look_card(cv, r, self.dpi, c.dark);
+                        let stripe = Rect { l: r.l + self.sc(8), t: r.t + self.sc(10), r: r.l + self.sc(11), b: r.b - self.sc(10) };
+                        cv.fill_round(stripe, stripe.w() as f32 / 2.0, c.tone(*tone));
+                    }
                     let ty = r.t + pad - self.sc(2);
                     let sh = lh(cv, f.semi);
                     if !time.is_empty() {
                         let th = lh(cv, f.small);
-                        cv.text(f.small, time, r.l + self.sc(24), ty + (sh - th) / 2 + self.sc(1), c.dim);
+                        cv.text(f.small, time, r.l + self.sc(24), ty + (sh - th) / 2 + self.sc(1), dim);
                     }
                     let maxw = r.r - pad - tx;
                     let t = cv.ellipsize(f.semi, title, maxw);
-                    cv.text(f.semi, &t, *tx, ty, c.fg);
+                    cv.text(f.semi, &t, *tx, ty, fg);
                     let mut yy = ty + sh + self.sc(2);
                     let smh = lh(cv, f.small);
                     for d in detail {
                         let d = cv.ellipsize(f.small, d, maxw);
-                        cv.text(f.small, &d, *tx, yy, c.dim);
+                        cv.text(f.small, &d, *tx, yy, dim);
                         yy += smh;
                     }
                 }
@@ -1039,6 +1064,7 @@ impl View {
         let rad = self.sc(crate::look::current_card_radius()) as f32;
         cv.fill_round(card, rad, p.card);
         cv.stroke_round(card, rad, p.card_border);
+        look_card(cv, card, self.dpi, p.dark);
         let pad = self.sc(CARD_PAD);
         let max = chart_max(c);
         let max_s = format!("max {}", fmt_val(max, c.unit));
@@ -1118,7 +1144,29 @@ impl View {
             }
         } else {
             let th = (self.sc(2) as f32).max(1.5);
-            if n > 1 {
+            // A 2.32 look draws the line chart itself: each unbroken run goes through its chart hook.
+            let tk = crate::look::tokens(p.dark);
+            let mut hooked = false;
+            if tk.look.is_new() && n > 1 {
+                let mut i = 0;
+                while i < n {
+                    if val(i).is_none() {
+                        i += 1;
+                        continue;
+                    }
+                    let mut j = i;
+                    while j + 1 < n && val(j + 1).is_some() {
+                        j += 1;
+                    }
+                    if j > i {
+                        let data: Vec<f32> = (i..=j).map(|k| (val(k).unwrap_or(0.0) / max).clamp(0.0, 1.0)).collect();
+                        let (x0, x1) = (pr.l + x_of(i, w, n, false).round() as i32, pr.l + x_of(j, w, n, false).round() as i32 + 1);
+                        hooked |= crate::looks::spark(cv, tk.look, Rect { l: x0, t: pr.t, r: x1.min(pr.r), b: pr.b - 1 }, &data, acc, false);
+                    }
+                    i = j + 1;
+                }
+            }
+            if n > 1 && !hooked {
                 let mut prev: Option<f32> = None;
                 for col in 0..w {
                     let pos = col as f32 * (n - 1) as f32 / (w - 1) as f32;

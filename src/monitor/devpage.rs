@@ -617,7 +617,7 @@ impl Monitor {
         let first_r = if is_admin() {
             rx - self.sc(12)
         } else {
-            let aw = self.sc(172);
+            let aw = self.fit_w(172, "Run as administrator", self.sc(26 + 4));
             let b = Rect { l: rx - self.sc(12) - aw, t: y + self.sc(2), r: rx - self.sc(12), b: y + th - self.sc(2) };
             self.hits.push((b, Hit::RunAdmin(0)));
             b.l - self.sc(12)
@@ -659,7 +659,7 @@ impl Monitor {
             self.dp.chart = Rect::default();
             self.dp.cards.clear();
             let v = self.dp.verdict;
-            let bw = self.sc(150);
+            let bw = self.fit_w(150, "Bluetooth settings", self.sc(8));
             let bs = Rect { l: v.r - self.sc(16) - bw, t: v.t + self.sc(24), r: v.r - self.sc(16), b: v.t + self.sc(54) };
             self.hits.push((bs, Hit::BtSettings));
             // Debug report button left of it, when the card is wide enough for both.
@@ -868,7 +868,8 @@ impl Monitor {
                 }
             }
             Card::Outages => {
-                let b = Rect { l: r.r - s(16) - s(120), t: r.t + s(12), r: r.r - s(16), b: r.t + s(36) };
+                let cw = self.fit_w(120, "Copy for my ISP", s(12));
+                let b = Rect { l: r.r - s(16) - cw, t: r.t + s(12), r: r.r - s(16), b: r.t + s(36) };
                 self.hits.push((b, Hit::CopyOutages));
             }
             Card::Admin => {
@@ -1965,9 +1966,14 @@ impl Draw<'_> {
             let w = (p.w() as f64 * have as f64 / n as f64).round() as i32;
             let x0 = p.r - w.max(2);
             let k = pts_v.len();
-            if s.fill {
+            let own = crate::look::tokens(self.dark()).look.is_new();
+            if s.fill || own {
                 let v: Vec<f32> = pts_v.iter().map(|v| if v.is_finite() { (v / max).clamp(0.0, 1.0) } else { 0.0 }).collect();
                 cv.spark(Rect { l: x0, ..p }, &v, s.c);
+            }
+            if own {
+                // A 2.32 look's chart hook draws the line as well as the area.
+                continue;
             }
             // Line, split at gaps.
             let mut run: Vec<(f32, f32)> = Vec::new();
@@ -3557,7 +3563,16 @@ mod tests {
         each_look(|look, dpi, f| {
             let s = |v: i32| (v * dpi as i32 + 48) / 96;
             let ctx = |what: &str| format!("{look:?} {dpi} dpi: {what}");
-            let up = |t: &str| if look == Look::Bento { t.to_string() } else { t.to_uppercase() };
+            let up = |t: &str| if look.family() == Look::Bento { t.to_string() } else { t.to_uppercase() };
+            // The widths the layout gives the three buttons whose label is the widest of its row: the
+            // fixed width, or more where the look's face needs it (`fit_w`); the old looks never do.
+            let mut m = Monitor::new();
+            m.tab_font = f.small;
+            m.dpi = dpi;
+            let (admin_w, bt_w, isp_w) = (m.fit_w(172, "Run as administrator", s(26 + 4)), m.fit_w(150, "Bluetooth settings", s(8)), m.fit_w(120, "Copy for my ISP", s(12)));
+            if look == look.family() {
+                assert_eq!((admin_w, bt_w, isp_w), (s(172), s(150), s(120)), "{}", ctx("old looks keep their widths"));
+            }
             // Sort tabs (60 DIP when the Processes card is narrow): dot, gap, label.
             for t in SORTS {
                 assert!(whole(&[f.small, f.tiny], t, s(60) - s(6) - s(5 + 4)), "{}", ctx(t));
@@ -3574,11 +3589,11 @@ mod tests {
             for t in ["Task Manager", "Resource Monitor"] {
                 assert!(tw(f.small, t) <= s(130), "{}", ctx(t));
             }
-            assert!(tw(f.small, "Bluetooth settings") + s(8) <= s(150), "{}", ctx("Bluetooth settings"));
+            assert!(tw(f.small, "Bluetooth settings") + s(8) <= bt_w, "{}", ctx("Bluetooth settings"));
             assert!(tw(f.small, "Debug report") + s(8) <= s(120), "{}", ctx("Debug report"));
-            assert!(whole(&[f.semi, f.small, f.tiny], "Run as administrator", s(172) - s(26) - s(4)), "{}", ctx("Run as administrator"));
+            assert!(whole(&[f.semi, f.small, f.tiny], "Run as administrator", admin_w - s(26) - s(4)), "{}", ctx("Run as administrator"));
             assert!(whole(&[f.semi, f.small, f.tiny], "Restart as administrator", s(200) - s(12)), "{}", ctx("Restart as administrator"));
-            assert!(whole(&[f.small, f.tiny], "Copy for my ISP", s(120) - s(12)), "{}", ctx("Copy for my ISP"));
+            assert!(whole(&[f.small, f.tiny], "Copy for my ISP", isp_w - s(12)), "{}", ctx("Copy for my ISP"));
             assert!(whole(&[f.semi, f.small, f.tiny], "Scan again", s(96) - s(12)), "{}", ctx("Scan again"));
             // Full speed page buttons (labels upper case outside Bento).
             assert!(whole(&[f.semi, f.small, f.tiny], &up("Scan"), s(96) - s(16)), "{}", ctx("Scan"));

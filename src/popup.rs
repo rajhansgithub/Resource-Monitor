@@ -326,11 +326,16 @@ pub fn reposition(a: &mut App) {
 /// Where a `w`×`h` box goes next to the taskbar strip: the hover popup's spot.
 /// The update window uses it too, so both sit in the same place.
 pub fn place(a: &App, w: i32, h: i32) -> Option<(i32, i32)> {
+    place_gap(a, w, h, 5)
+}
+
+/// `place` with `tg` px between the box and the taskbar strip it sits next to. The incident flyout
+/// and the 2.32 looks' unlock toast use 12 px (`flyout::GAP`), the details popup 5.
+pub fn place_gap(a: &App, w: i32, h: i32, tg: i32) -> Option<(i32, i32)> {
     let (anchor, tb, _) = a.anchor()?;
     let g = sc(a, 10.0);
-    // Taskbar side: a fixed 5 px at every DPI (the 100% look), so the popup
+    // Taskbar side: a fixed gap at every DPI (the 100% look), so the box
     // sits close to the strip it opened from.
-    let tg = 5;
     let center = POINT { x: (anchor.l + anchor.r) / 2, y: (anchor.t + anchor.b) / 2 };
     let work = crate::taskbar::monitor_info(unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) })
         .map_or(tb.work, |m| m.1);
@@ -390,6 +395,8 @@ struct Env<'a> {
     base: Pal,
     scale: f32,
     hover: Option<(i32, i32)>,
+    /// Corner factor of small shapes (1 = the old rounding; the 2.32 looks scale it with their card radius).
+    rk: f32,
     /// Chart window in samples.
     n: usize,
 }
@@ -561,27 +568,43 @@ fn draw_tip(c: &mut Canvas, e: &Env, t: &Tip) {
         y = t.r.b + e.sc(6.0);
     }
     let r = Rect { l: x, t: y, r: x + w, b: y + h };
-    c.fill_round(r, 6.0 * e.scale, e.base.chip);
-    c.stroke_round(r, 6.0 * e.scale, e.base.dim.with_a(120));
+    c.fill_round(r, 6.0 * e.scale * e.rk, e.base.chip);
+    c.stroke_round(r, 6.0 * e.scale * e.rk, e.base.dim.with_a(120));
     c.text(font, &t.text, x + px, y + py, e.base.fg);
 }
 
 /// Card with hairline border (brighter while hovered).
-fn card(c: &mut Canvas, r: Rect, rad: f32, pal: &Pal, hot: bool) {
+fn card(c: &mut Canvas, r: Rect, rad: f32, pal: &Pal, hot: bool, scale: f32) {
     c.fill_round(Rect { l: r.l + 1, t: r.t + 1, r: r.r - 1, b: r.b - 1 }, rad - 1.0, pal.card);
     c.stroke_round(r, rad, if hot { pal.border.mix(pal.dim, 0.55) } else { pal.border });
+    let tk = crate::look::live();
+    if tk.look.is_new() {
+        let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &tk, scale, t: 0.0, reduced: true };
+        crate::looks::decor(c, tk.look, &ctx);
+    }
+}
+
+/// A chip, segmented control or segment in a 2.32 look's own style (`looks::chip`); the ink of a label on
+/// it, or None for the original three looks (the caller draws its pill).
+fn look_chip(c: &mut Canvas, tk: &crate::look::Tokens, scale: f32, r: Rect, selected: bool, hover: bool) -> Option<Rgba> {
+    if !tk.look.is_new() {
+        return None;
+    }
+    crate::looks::chip(c, tk.look, &crate::looks::ChipPaint { rect: r, selected, hover, scale, tk })
 }
 
 /// Pill-shaped chip right-aligned at `*x`, if it still fits right of `min_x`.
 #[allow(clippy::too_many_arguments)]
-fn chip(c: &mut Canvas, f: HFONT, text: &str, x: &mut i32, min_x: i32, y: i32, h: i32, gap: i32, pal: &Pal) {
+fn chip(c: &mut Canvas, f: HFONT, text: &str, x: &mut i32, min_x: i32, y: i32, h: i32, gap: i32, pal: &Pal, lk: (&crate::look::Tokens, f32)) {
     let (tw, th) = c.measure(f, text);
     let w = tw + h;
     if *x - w < min_x {
         return;
     }
     let r = Rect { l: *x - w, t: y, r: *x, b: y + h };
-    c.fill_round(r, h as f32 / 2.0, pal.chip);
+    if look_chip(c, lk.0, lk.1, r, false, false).is_none() {
+        c.fill_round(r, h as f32 / 2.0, pal.chip);
+    }
     c.text(f, text, r.l + h / 2, y + (h - th) / 2, pal.dim);
     *x -= w + gap;
 }
@@ -643,6 +666,12 @@ pub(crate) fn avatar_col(name: &str) -> Rgba {
 /// 240° dial track plus the value arc (`frac` 0..1).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn dial(c: &mut Canvas, cx: f32, cy: f32, r: f32, thick: f32, frac: f32, col: Rgba, track: Rgba) {
+    // The 2.32 looks draw it as their own ring (HUD's ticks, Lime's dots, Flash's slits...), full circle.
+    if crate::look::current().is_new() {
+        c.ring(cx, cy, r + thick / 2.0, thick, 1.0, track);
+        c.ring(cx, cy, r + thick / 2.0, thick, frac.clamp(0.0, 1.0), col);
+        return;
+    }
     c.stroke_arc(cx, cy, r, thick, DIAL_A0, DIAL_A0 + DIAL_SPAN, track);
     let f = frac.clamp(0.0, 1.0);
     if f > 0.004 {
@@ -702,14 +731,19 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let ink = |col: Rgba| tk.legible(col, tk.panel);
     let pal = if a.popup_acrylic { translucent(palette(a.dark), a.dark) } else { palette(a.dark) };
     let ms = a.s.interval_ms.max(1) as usize;
-    let e = Env { a, f, pal, base, scale, hover: a.popup_hover, n: (a.popup_range * 1000 / ms).clamp(2, HIST) };
+    let rk = if tk.look.is_new() { crate::looks::popup_style(tk.look).radius.map_or(1.0, |r| r as f32 / 10.0) } else { 1.0 };
+    let e = Env { a, f, pal, base, scale, hover: a.popup_hover, rk, n: (a.popup_range * 1000 / ms).clamp(2, HIST) };
     let pal = &e.pal;
     let s = &a.snap;
     let pad = sc(PAD);
     let gap = sc(GAP);
     let right = c.w - pad;
-    let rad = 10.0 * scale;
+    let rad = if tk.look.is_new() { crate::looks::popup_style(tk.look).radius.map_or(10.0, |r| r as f32) * scale } else { 10.0 * scale };
     c.clear(pal.bg);
+    if tk.look.is_new() {
+        let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Popup, rect: Rect { l: 0, t: 0, r: c.w, b: c.h }, tk: &tk, scale, t: 0.0, reduced: true };
+        crate::looks::decor(c, tk.look, &ctx);
+    }
 
     // ---- header: logo + name, range control, uptime (clock icon), battery
     // Two lines beside the logo: "Resource Monitor" over "by Emulsion Labs".
@@ -733,16 +767,22 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let widths: Vec<i32> = RANGES.iter().map(|(t, _)| c.measure(f.small, t).0 + sc(16.0)).collect();
         let total = widths.iter().sum::<i32>() + sc(4.0);
         let r = Rect { l: x - total, t: y, r: x, b: y + chip_h };
-        c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+        if look_chip(c, &tk, scale, r, false, false).is_none() {
+            c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+        }
         let mut sx = r.l + sc(2.0);
         for ((label, secs), w) in RANGES.iter().zip(&widths) {
             let seg = Rect { l: sx, t: y + sc(2.0), r: sx + w, b: y + chip_h - sc(2.0) };
             let on = a.popup_range == *secs;
+            let mut sel_ink = None;
             if on {
-                c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                sel_ink = look_chip(c, &tk, scale, seg, true, e.hot(seg));
+                if sel_ink.is_none() {
+                    c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                }
             }
             let (tw, th) = c.measure(f.small, label);
-            let col = if on || e.hot(seg) { pal.fg } else { pal.dim };
+            let col = sel_ink.unwrap_or(if on || e.hot(seg) { pal.fg } else { pal.dim });
             c.text(f.small, label, seg.l + (seg.w() - tw) / 2, seg.t + (seg.h() - th) / 2, col);
             out.hits.push((seg, PopupHit::Range(*secs)));
             sx += w;
@@ -754,14 +794,20 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let segw = chip_h + sc(4.0);
         let r = Rect { l: x - segw * 2 - sc(4.0), t: y, r: x, b: y + chip_h };
         if r.l >= min_x {
-            c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+            if look_chip(c, &tk, scale, r, false, false).is_none() {
+                c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+            }
             for (i, on) in [false, true].into_iter().enumerate() {
                 let seg = Rect { l: r.l + sc(2.0) + i as i32 * segw, t: y + sc(2.0), r: r.l + sc(2.0) + (i as i32 + 1) * segw, b: y + chip_h - sc(2.0) };
                 let sel = a.s.tile_icons == on;
+                let mut sel_ink = None;
                 if sel {
-                    c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                    sel_ink = look_chip(c, &tk, scale, seg, true, e.hot(seg));
+                    if sel_ink.is_none() {
+                        c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                    }
                 }
-                let col = if sel || e.hot(seg) { pal.fg } else { pal.dim };
+                let col = sel_ink.unwrap_or(if sel || e.hot(seg) { pal.fg } else { pal.dim });
                 let (cx, cy) = ((seg.l + seg.r) as f32 / 2.0, (seg.t + seg.b) as f32 / 2.0);
                 if on {
                     let h = 4.5 * scale;
@@ -788,7 +834,9 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let w = tw + icon + sc(5.0) + chip_h;
         if x - w >= min_x {
             let r = Rect { l: x - w, t: y, r: x, b: y + chip_h };
-            c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+            if look_chip(c, &tk, scale, r, false, false).is_none() {
+                c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
+            }
             let (icx, icy) = ((r.l + chip_h / 2) as f32 + icon as f32 / 2.0, (y + chip_h / 2) as f32);
             let ir = 4.8 * scale;
             c.stroke_arc(icx, icy, ir, 1.3 * scale, 0.0, std::f32::consts::TAU, pal.dim);
@@ -807,7 +855,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         } else if let (Some(sec), false) = (b.secs_left, b.on_ac) {
             t.push_str(&format!(" \u{00B7} {}", fmt::duration(sec as u64)));
         }
-        chip(c, f.small, &t, &mut x, min_x, y, chip_h, sc(6.0), pal);
+        chip(c, f.small, &t, &mut x, min_x, y, chip_h, sc(6.0), pal, (&tk, scale));
     }
     y = pad + sc(HEADER) + gap;
 
@@ -868,7 +916,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     for (i, g) in gauges.iter().enumerate() {
         let x = pad + i as i32 * (gw + gap);
         let r = Rect { l: x, t: y, r: x + gw, b: y + gh };
-        card(c, r, rad, pal, e.hot(r));
+        card(c, r, rad, pal, e.hot(r), scale);
         out.hits.push((r, g.hit));
         let acc = accent(g.m, a.dark);
         let col = a.heat(acc, g.pct);
@@ -912,7 +960,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     // ---- network: dial (log scale), values, mirror chart
     let nh = sc(DIAL_CARD);
     let r = Rect { l: pad, t: y, r: right, b: y + nh };
-    card(c, r, rad, pal, e.hot(r));
+    card(c, r, rad, pal, e.hot(r), scale);
     out.hits.push((r, PopupHit::NetSettings));
     let down_c = accent(Metric::Down, a.dark);
     let up_c = accent(Metric::Up, a.dark);
@@ -925,8 +973,8 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let (cx, cy) = ((pad + sc(10.0)) as f32 + dial_d as f32 / 2.0, (y + nh / 2) as f32);
         dial(c, cx, cy, 32.0 * scale, 5.5 * scale, log_frac(s.net_down), down_c, pal.track);
         dial(c, cx, cy, 25.5 * scale, 4.0 * scale, log_frac(s.net_up), up_c, pal.track);
-        // Decade ticks (KB, MB, GB) between the two arcs.
-        for t in [0.0f32, 0.5, 1.0] {
+        // Decade ticks (KB, MB, GB) between the two arcs (the 2.32 looks draw full rings: no scale).
+        for t in [0.0f32, 0.5, 1.0].into_iter().filter(|_| !tk.look.is_new()) {
             let ang = DIAL_A0 + DIAL_SPAN * t;
             let (tx, ty) = (cx + 21.0 * scale * ang.cos(), cy + 21.0 * scale * ang.sin());
             c.stroke_arc(tx, ty, 0.6 * scale, 1.2 * scale, 0.0, std::f32::consts::TAU, pal.dim);
@@ -955,7 +1003,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let space = has_space(a);
     let dh = sc(DIAL_CARD + if space { DISK_SPACE } else { 0.0 });
     let r = Rect { l: pad, t: y, r: right, b: y + dh };
-    card(c, r, rad, pal, e.hot(r));
+    card(c, r, rad, pal, e.hot(r), scale);
     out.hits.push((r, PopupHit::ResMon));
     let rd_c = accent(Metric::DiskRead, a.dark);
     let mut wr_c = accent(Metric::DiskWrite, a.dark);
@@ -1009,7 +1057,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             for i in 0..cells {
                 let l = bl + (i as f32 * (cw + cell_gap as f32)).round() as i32;
                 let rr = bl + (i as f32 * (cw + cell_gap as f32) + cw).round() as i32;
-                c.fill_round(Rect { l, t: ct, r: rr, b: cb }, 2.0 * scale, if i < filled { col } else { pal.track });
+                c.fill_round(Rect { l, t: ct, r: rr, b: cb }, 2.0 * scale * e.rk, if i < filled { col } else { pal.track });
             }
         }
     }
@@ -1019,7 +1067,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let cap = a.cycle_usage();
     let uh = sc(USAGE) + if cap.is_some() { sc(CAP) } else { 0 };
     let r = Rect { l: pad, t: y, r: right, b: y + uh };
-    card(c, r, rad, pal, e.hot(r));
+    card(c, r, rad, pal, e.hot(r), scale);
     out.hits.push((r, PopupHit::UsageReport));
     let now = usage::today();
     let (yy, mm, _) = usage::ymd(now);
@@ -1062,7 +1110,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             let oh = (u.sent as f32 / max * br.h() as f32).round() as i32;
             if u.total() > 0 {
                 let top = br.b - th.max(sc(2.0));
-                c.fill_round(Rect { t: top, ..col }, 2.0 * scale, down_c.with_a(alpha));
+                c.fill_round(Rect { t: top, ..col }, 2.0 * scale * e.rk, down_c.with_a(alpha));
                 if oh > 0 {
                     c.fill_rect(Rect { t: br.b - oh, ..col }, up_c.with_a(alpha));
                 }
@@ -1105,7 +1153,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             lx -= sc(10.0) + tw;
             c.text(f.small, t, lx, ly, pal.dim);
             lx -= sq + sc(4.0);
-            c.fill_round(Rect { l: lx, t: ly + (dh - sq) / 2, r: lx + sq, b: ly + (dh - sq) / 2 + sq }, 2.0 * scale, col);
+            c.fill_round(Rect { l: lx, t: ly + (dh - sq) / 2, r: lx + sq, b: ly + (dh - sq) / 2 + sq }, 2.0 * scale * e.rk, col);
         }
     }
     if let Some((used, pct)) = cap {
@@ -1121,7 +1169,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
 
     // ---- top processes: one list, CPU / Memory / Disk tabs, bars
     let ph = sc(PROCS);
-    card(c, Rect { l: pad, t: y, r: right, b: y + ph }, rad, pal, false);
+    card(c, Rect { l: pad, t: y, r: right, b: y + ph }, rad, pal, false, scale);
     c.text(f.caps, "TOP", ix, y + sc(14.0), pal.dim);
     let tabs: [(&str, Rgba); 3] = [
         ("CPU", accent(Metric::Cpu, a.dark)),
@@ -1134,19 +1182,25 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let widths: Vec<i32> = tabs.iter().map(|(t, _)| c.measure(f.small, t).0 + dot + sc(5.0) + sc(18.0)).collect();
         let total = widths.iter().sum::<i32>() + sc(4.0);
         let tr = Rect { l: right - sc(10.0) - total, t: y + sc(8.0), r: right - sc(10.0), b: y + sc(8.0) + chip_h };
-        c.fill_round(tr, chip_h as f32 / 2.0, pal.chip);
+        if look_chip(c, &tk, scale, tr, false, false).is_none() {
+            c.fill_round(tr, chip_h as f32 / 2.0, pal.chip);
+        }
         let mut sx = tr.l + sc(2.0);
         for (i, ((label, col), w)) in tabs.iter().zip(&widths).enumerate() {
             let seg = Rect { l: sx, t: tr.t + sc(2.0), r: sx + w, b: tr.b - sc(2.0) };
             let on = i == sel;
+            let mut sel_ink = None;
             if on {
-                c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                sel_ink = look_chip(c, &tk, scale, seg, true, e.hot(seg));
+                if sel_ink.is_none() {
+                    c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
+                }
             }
             let (tw, th) = c.measure(f.small, label);
             let cx = seg.l + (seg.w() - tw - dot - sc(5.0)) / 2;
             let my = seg.t + seg.h() / 2;
             c.fill_round(Rect { l: cx, t: my - dot / 2, r: cx + dot, b: my - dot / 2 + dot }, dot as f32 / 2.0, *col);
-            let tc = if on || e.hot(seg) { pal.fg } else { pal.dim };
+            let tc = sel_ink.unwrap_or(if on || e.hot(seg) { pal.fg } else { pal.dim });
             c.text(f.small, label, cx + dot + sc(5.0), seg.t + (seg.h() - th) / 2, tc);
             out.hits.push((seg, PopupHit::TopTab(i as u8)));
             sx += w;
@@ -1176,12 +1230,12 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             let row = Rect { l: ix - sc(5.0), t: ry, r: inner_r + sc(5.0), b: ry + sc(PROC_ROW) };
             out.hits.push((row, PopupHit::Proc(*pid)));
             if e.hot(row) {
-                c.fill_round(row, 5.0 * scale, pal.chip);
+                c.fill_round(row, 5.0 * scale * e.rk, pal.chip);
             }
             let mid = ry + sc(PROC_ROW) / 2;
             // Avatar: first letter on a colour picked from the name.
             let ar = Rect { l: ix, t: mid - av / 2, r: ix + av, b: mid - av / 2 + av };
-            c.fill_round(ar, 5.0 * scale, avatar_col(name));
+            c.fill_round(ar, 5.0 * scale * e.rk, avatar_col(name));
             let initial: String = name.chars().next().map_or(String::new(), |ch| ch.to_uppercase().collect());
             let (_, ih) = c.measure(f.caps, &initial);
             c.text_center(f.caps, &initial, ar.l + av / 2, mid - ih / 2, tk.on(avatar_col(name)));
@@ -1354,7 +1408,7 @@ fn proc_name(a: &App, pid: u32) -> String {
         .unwrap_or_else(|| format!("PID {}", pid))
 }
 
-fn image_path(pid: u32) -> Option<String> {
+pub(crate) fn image_path(pid: u32) -> Option<String> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
@@ -1418,7 +1472,38 @@ pub(crate) fn proc_menu(pid: u32) {
     }
 }
 
+/// End a process the user already confirmed (the flyout's hold-to-confirm). Same checks as the
+/// menu's End task: the PID must still be that program. Returns whether Windows let it end.
+pub(crate) fn end_task_confirmed(pid: u32, name: &str) -> bool {
+    if let Some(p) = image_path(pid) {
+        let stem = std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        if !stem.eq_ignore_ascii_case(name) {
+            return false;
+        }
+    }
+    let ok = unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        !h.is_null() && {
+            let r = TerminateProcess(h, 1);
+            CloseHandle(h);
+            r != 0
+        }
+    };
+    if let Some(a) = crate::app::app() {
+        a.ach_task_ended(ok);
+    }
+    ok
+}
+
 fn end_task(owner: HWND, pid: u32, name: &str) {
+    // The 2.32 looks ask in the app, in their own style: hold End task to confirm.
+    if crate::look::current().is_new() {
+        if let Some(a) = crate::app::app() {
+            if crate::flyout::confirm_end(a, pid, name) {
+                return;
+            }
+        }
+    }
     // The list may be a moment stale: make sure the PID still is that program.
     if let Some(p) = image_path(pid) {
         let stem = std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();

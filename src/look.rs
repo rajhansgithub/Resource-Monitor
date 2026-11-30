@@ -1,4 +1,7 @@
-//! The three looks: Lime Terminal, Tactile Hardware and Warm Bento.
+//! The eight looks: Lime Terminal, Tactile Hardware and Warm Bento (the first
+//! three, never changed), and the five that came with 2.32: Lime Terminal
+//! Upgraded, Tactile Hardware Upgraded, Warm Bento Upgraded, Signal HUD and
+//! Flash Protocol (`crate::looks`, one file each).
 //!
 //! A look is more than a colour theme: it sets the colours (each look has a
 //! light and a dark pair), the typefaces, the corner radii, how bars and big
@@ -21,17 +24,49 @@ pub enum Look {
     Tactile,
     /// 03: greige base, white and black rounded tiles, yellow accent.
     Bento,
+    /// 2.32: Lime Terminal Upgraded (`looks::lime_up`).
+    LimeUp,
+    /// 2.32: Tactile Hardware Upgraded (`looks::tactile_up`).
+    TactileUp,
+    /// 2.32: Warm Bento Upgraded (`looks::bento_up`).
+    BentoUp,
+    /// 2.32: Signal HUD (`looks::hud`).
+    Hud,
+    /// 2.32: Flash Protocol (`looks::flash`).
+    Flash,
 }
 
 impl Look {
-    pub const ALL: [Look; 3] = [Look::Lime, Look::Tactile, Look::Bento];
+    /// Every look, in menu / card order. Indexes 0..=2 are the original three and never change.
+    pub const ALL: [Look; 8] = [Look::Lime, Look::Tactile, Look::Bento, Look::LimeUp, Look::TactileUp, Look::BentoUp, Look::Hud, Look::Flash];
 
     pub fn key(self) -> &'static str {
         match self {
             Look::Lime => "lime",
             Look::Tactile => "tactile",
             Look::Bento => "bento",
+            Look::LimeUp => "lime_up",
+            Look::TactileUp => "tactile_up",
+            Look::BentoUp => "bento_up",
+            Look::Hud => "hud",
+            Look::Flash => "flash",
         }
+    }
+
+    /// The original look this one draws like wherever a look-specific drawing has not been written
+    /// yet (`looks::*` fill the hooks in). Code that used to branch on the three looks branches on
+    /// this, so the old three take exactly their old path.
+    pub fn family(self) -> Look {
+        match self {
+            Look::Lime | Look::LimeUp | Look::Hud | Look::Flash => Look::Lime,
+            Look::Tactile | Look::TactileUp => Look::Tactile,
+            Look::Bento | Look::BentoUp => Look::Bento,
+        }
+    }
+
+    /// One of the five looks added in 2.32 (the old three route to their original code).
+    pub fn is_new(self) -> bool {
+        self.idx() >= 3
     }
 
     pub fn parse(s: &str) -> Option<Look> {
@@ -39,6 +74,11 @@ impl Look {
             "lime" | "lime_terminal" | "terminal" => Some(Look::Lime),
             "tactile" | "tactile_hardware" | "hardware" => Some(Look::Tactile),
             "bento" | "warm_bento" => Some(Look::Bento),
+            "lime_up" | "lime_terminal_upgraded" | "lime_upgraded" => Some(Look::LimeUp),
+            "tactile_up" | "tactile_hardware_upgraded" | "tactile_upgraded" => Some(Look::TactileUp),
+            "bento_up" | "warm_bento_upgraded" | "bento_upgraded" => Some(Look::BentoUp),
+            "hud" | "signal_hud" => Some(Look::Hud),
+            "flash" | "flash_protocol" => Some(Look::Flash),
             _ => None,
         }
     }
@@ -48,6 +88,11 @@ impl Look {
             Look::Lime => "Lime Terminal",
             Look::Tactile => "Tactile Hardware",
             Look::Bento => "Warm Bento",
+            Look::LimeUp => "Lime Terminal Upgraded",
+            Look::TactileUp => "Tactile Hardware Upgraded",
+            Look::BentoUp => "Warm Bento Upgraded",
+            Look::Hud => "Signal HUD",
+            Look::Flash => "Flash Protocol",
         }
     }
 
@@ -57,6 +102,11 @@ impl Look {
             Look::Lime => "Mono type, dot-matrix bars, LED numbers",
             Look::Tactile => "LCD readouts, VU needles, keycaps",
             Look::Bento => "Rounded tiles, big numbers, warm yellow",
+            Look::LimeUp => "Terminal panes, log rhythm, lime phosphor",
+            Look::TactileUp => "Faceplates, screws, printer slot, LCD",
+            Look::BentoUp => "Squishy tiles, compartments, springy pop",
+            Look::Hud => "Reticle brackets, crosshairs, signal orange",
+            Look::Flash => "Stepped pixels, giant echo words, one flooding hue per page",
         }
     }
 
@@ -65,7 +115,7 @@ impl Look {
     }
 
     pub fn from_idx(i: usize) -> Look {
-        Look::ALL[i.min(2)]
+        Look::ALL[i.min(Look::ALL.len() - 1)]
     }
 
     /// The Bluetooth page layout this look opens with (0 List, 1 Rack, 2 Hero).
@@ -74,6 +124,9 @@ impl Look {
             Look::Lime => 0,
             Look::Tactile => 1,
             Look::Bento => 2,
+            Look::LimeUp | Look::Hud | Look::Flash => 0,
+            Look::TactileUp => 1,
+            Look::BentoUp => 2,
         }
     }
 
@@ -83,6 +136,7 @@ impl Look {
             Look::Lime => (Transition::Boot, 0.550),
             Look::Tactile => (Transition::Flap, 0.813),
             Look::Bento => (Transition::Splash, 0.406),
+            l => crate::looks::transition(l),
         }
     }
 }
@@ -97,6 +151,36 @@ pub enum Transition {
     Flap,
     /// Bento: a yellow panel with a bowed edge sweeps across and lifts off.
     Splash,
+    /// The 2.32 looks' own transitions (`looks::<look>::transition`). Until a look draws its own
+    /// (`looks::transition_frame` returns true) they play their family's `base()`.
+    LimeUp,
+    TactileUp,
+    BentoUp,
+    Hud,
+    Flash,
+}
+
+impl Transition {
+    /// The 2.32 look this transition belongs to (`None` for the original three).
+    pub fn look(self) -> Option<Look> {
+        match self {
+            Transition::LimeUp => Some(Look::LimeUp),
+            Transition::TactileUp => Some(Look::TactileUp),
+            Transition::BentoUp => Some(Look::BentoUp),
+            Transition::Hud => Some(Look::Hud),
+            Transition::Flash => Some(Look::Flash),
+            Transition::Boot | Transition::Flap | Transition::Splash => None,
+        }
+    }
+
+    /// The original transition this one falls back to.
+    pub fn base(self) -> Transition {
+        match self {
+            Transition::Boot | Transition::LimeUp | Transition::Hud | Transition::Flash => Transition::Boot,
+            Transition::Flap | Transition::TactileUp => Transition::Flap,
+            Transition::Splash | Transition::BentoUp => Transition::Splash,
+        }
+    }
 }
 
 static LOOK: AtomicU8 = AtomicU8::new(0);
@@ -121,11 +205,11 @@ pub fn live() -> Tokens {
     tokens(DARK.load(Relaxed))
 }
 
-const fn hx(v: u32) -> Rgba {
+pub(crate) const fn hx(v: u32) -> Rgba {
     Rgba((v >> 16) as u8, (v >> 8) as u8, v as u8, 255)
 }
 
-const fn hxa(v: u32, a: u8) -> Rgba {
+pub(crate) const fn hxa(v: u32, a: u8) -> Rgba {
     Rgba((v >> 16) as u8, (v >> 8) as u8, v as u8, a)
 }
 
@@ -138,6 +222,22 @@ pub enum Numerals {
     Lcd,
     /// Large light sans with smaller units.
     Display,
+    /// The 2.32 looks' numerals (`looks::numeral`); `base()` until drawn.
+    TermUp,
+    LcdUp,
+    DisplayUp,
+    Hud,
+    Flash,
+}
+
+impl Numerals {
+    pub fn base(self) -> Numerals {
+        match self {
+            Numerals::Led | Numerals::TermUp | Numerals::Hud | Numerals::Flash => Numerals::Led,
+            Numerals::Lcd | Numerals::LcdUp => Numerals::Lcd,
+            Numerals::Display | Numerals::DisplayUp => Numerals::Display,
+        }
+    }
 }
 
 /// How bars and meters are drawn.
@@ -149,6 +249,22 @@ pub enum Bars {
     Ladder,
     /// Thick rounded pill on a soft track.
     Pill,
+    /// The 2.32 looks' bars (`looks::meter`); `base()` until drawn.
+    TermUp,
+    LadderUp,
+    PillUp,
+    Hud,
+    Flash,
+}
+
+impl Bars {
+    pub fn base(self) -> Bars {
+        match self {
+            Bars::Dots | Bars::TermUp | Bars::Hud | Bars::Flash => Bars::Dots,
+            Bars::Ladder | Bars::LadderUp => Bars::Ladder,
+            Bars::Pill | Bars::PillUp => Bars::Pill,
+        }
+    }
 }
 
 /// Every colour and shape decision of a look, for one light/dark pair.
@@ -411,6 +527,8 @@ pub fn tokens_for(look: Look, dark: bool) -> Tokens {
             bars: Bars::Pill,
             caps: false,
         },
+        // The 2.32 looks keep their tokens in their own files.
+        _ => crate::looks::tokens(look, dark),
     }
 }
 
@@ -566,6 +684,7 @@ impl Tokens {
 /// Typefaces of a look. Only fonts that ship with Windows 10/11 are used,
 /// each with a fallback that is always present.
 #[derive(Clone, Copy, Debug)]
+#[allow(dead_code)] // `lcd` is read by the Tactile Up numerals
 pub struct Faces {
     /// Body text and controls.
     pub ui: &'static str,
@@ -575,6 +694,9 @@ pub struct Faces {
     pub mono: &'static str,
     /// Big numbers.
     pub num: &'static str,
+    /// The face of numerals 28 px and larger (pixel / LED / LCD faces are only readable that big);
+    /// the same as `num` in the original three looks.
+    pub lcd: &'static str,
     /// Weight of titles (Bento is bold, the others regular-ish).
     pub title_weight: i32,
     /// Weight of the big numbers.
@@ -615,9 +737,11 @@ pub fn faces_for(look: Look) -> Faces {
     });
     let ui = if bundled { sans } else { crate::render::ui_face() };
     match look {
-        Look::Lime => Faces { ui: mono, display: mono, mono, num: mono, title_weight: 600, num_weight: 300 },
-        Look::Tactile => Faces { ui: din, display: din, mono, num: mono, title_weight: 600, num_weight: 400 },
-        Look::Bento => Faces { ui, display: sans, mono, num: sans, title_weight: 700, num_weight: 600 },
+        Look::Lime => Faces { ui: mono, display: mono, mono, num: mono, lcd: mono, title_weight: 600, num_weight: 300 },
+        Look::Tactile => Faces { ui: din, display: din, mono, num: mono, lcd: mono, title_weight: 600, num_weight: 400 },
+        Look::Bento => Faces { ui, display: sans, mono, num: sans, lcd: sans, title_weight: 700, num_weight: 600 },
+        // The 2.32 looks start from their family's faces and set their own (bundled, see `fonts`).
+        l => crate::looks::faces(l, faces_for(l.family()), bundled),
     }
 }
 
@@ -652,10 +776,10 @@ pub fn current_card_radius() -> i32 {
 
 /// A label as the look writes it: capitals for Lime and Tactile.
 pub fn label(s: &str) -> String {
-    if current() == Look::Bento {
-        s.to_string()
-    } else {
+    if crate::looks::caps(current()) {
         s.to_uppercase()
+    } else {
+        s.to_string()
     }
 }
 
@@ -876,6 +1000,11 @@ mod tests {
         let mut files = Vec::new();
         walk(&src, &mut files);
         assert!(files.len() > 20, "found only {} sources under {}", files.len(), src.display());
+        // The five 2.32 looks, their hook table and the flyout are part of the scan, so a look builder who
+        // writes a fixed ink in a `.text(` call fails here.
+        for want in ["looks/mod.rs", "looks/lime_up.rs", "looks/tactile_up.rs", "looks/bento_up.rs", "looks/hud.rs", "looks/flash.rs", "flyout.rs"] {
+            assert!(files.iter().any(|f| f.strip_prefix(&src).is_ok_and(|r| r.to_string_lossy().replace('\\', "/") == want)), "{want} is not scanned");
+        }
         let calls = [".text(", ".text_right(", ".text_center(", ".numeral(", ".numeral_center(", ".text_wrap(", "text_c(", "text_mid("];
         let banned = ["Rgba(", "Rgba::rgb(", "hx(", "hxa(", "white", "black", "WHITE", "BLACK", "C_WARN", "C_CRIT"];
         let mut bad = Vec::new();
@@ -961,5 +1090,29 @@ mod tests {
         assert_eq!(Look::Tactile.transition(), (Transition::Flap, 0.813));
         assert_eq!(Look::Bento.transition(), (Transition::Splash, 0.406));
         assert_eq!([Look::Lime.bt_layout(), Look::Tactile.bt_layout(), Look::Bento.bt_layout()], [0, 1, 2]);
+    }
+
+    /// The original three looks are untouched by the 2.32 work: every token of both modes, as text, hashes
+    /// to the value it had at 2.31.0. (Change a colour on purpose: run this, copy the new value.)
+    #[test]
+    fn original_looks_tokens_are_byte_identical_to_2_31() {
+        let mut dump = String::new();
+        for l in [Look::Lime, Look::Tactile, Look::Bento] {
+            for dark in [false, true] {
+                dump.push_str(&format!("{:?}\n", tokens_for(l, dark)));
+            }
+        }
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in dump.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        assert_eq!(h, 0xee35_9568_afe4_110e, "the Lime / Tactile / Bento tokens changed:\n{dump}");
+        // And the old looks still use the old numerals, bars and transitions.
+        for l in [Look::Lime, Look::Tactile, Look::Bento] {
+            let t = tokens_for(l, true);
+            assert_eq!((t.numerals.base(), t.bars.base()), (t.numerals, t.bars), "{l:?} uses a base numeral and bar");
+            assert!(!l.is_new());
+        }
     }
 }

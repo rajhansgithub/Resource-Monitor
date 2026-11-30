@@ -693,7 +693,7 @@ impl Draw<'_> {
         let k = self.tok();
         let r = self.sh(r);
         let rad = self.sf(k.r_ctl.min(r.h() / 2) as f32).max(2.0);
-        let rad = if k.look == crate::look::Look::Bento { r.h() as f32 / 2.0 } else { rad };
+        let rad = if k.look.family() == crate::look::Look::Bento { r.h() as f32 / 2.0 } else { rad };
         let hot = self.is_hot(hit);
         let (bg, fg) = if primary { (k.accent_fill, k.on_accent) } else { (k.raised, k.fg) };
         let bg = if hot { bg.mix(k.fg, 0.12) } else { bg };
@@ -756,7 +756,7 @@ impl Draw<'_> {
         // ---- missing driver banner
         if let (Some(b), Some(btn)) = (sp.banner, sp.drv_btn) {
             let b = self.sh(b);
-            let bento = k.look == crate::look::Look::Bento;
+            let bento = k.look.family() == crate::look::Look::Bento;
             let rad = self.sf(k.r_card as f32);
             let (bg, fg, dim) = if bento { (k.alt, k.alt_fg, k.alt_dim) } else { (k.crit.with_a(if self.dark() { 38 } else { 30 }), k.fg, k.dim) };
             // What the banner text really sits on, for its ink.
@@ -839,7 +839,7 @@ impl Draw<'_> {
 
         // ---- part cards
         let rad = self.sf(k.r_card as f32);
-        let lcd = k.numerals == crate::look::Numerals::Lcd;
+        let lcd = k.numerals.base() == crate::look::Numerals::Lcd;
         for (i, (c, r)) in sp.checks.iter().zip(&sp.cards).enumerate() {
             let r = self.sh(*r);
             let tone = self.tone_col(c.tone);
@@ -857,7 +857,7 @@ impl Draw<'_> {
             let name = cv.ellipsize(self.f.cap, &crate::look::label(&c.name), r.r - s(32) - (x + tw + s(8)));
             cv.text(self.f.cap, &name, x + tw + s(8), r.t + s(10), k.fg);
             let dot = Rect { l: r.r - s(20), t: r.t + s(13), r: r.r - s(11), b: r.t + s(22) };
-            let dr = if k.look == crate::look::Look::Lime { self.sf(1.0) } else { self.sf(4.5) };
+            let dr = if k.look.family() == crate::look::Look::Lime { self.sf(1.0) } else { self.sf(4.5) };
             cv.fill_round(dot, dr, tone);
             // Value: big now, small "/ max".
             let vy = r.t + s(34);
