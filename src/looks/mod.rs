@@ -132,6 +132,8 @@ pub enum ControlKind {
     Row,
     /// A card / panel ground.
     Card,
+    /// A switch track (`selected` = on); the caller draws its label.
+    Toggle { on: bool },
 }
 
 /// Everything a look needs to paint the SURFACE of a control. The label is drawn by the caller.

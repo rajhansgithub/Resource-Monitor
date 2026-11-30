@@ -625,6 +625,14 @@ pub fn demo_panels(now: u64, battery: bool) -> Vec<Panel> {
 
 // ------------------------------------------------------------------ drawing helpers
 
+/// The 2.32 looks' signature on a card ground (volume, shadow); nothing for the original three.
+fn look_card(cv: &mut Canvas, r: Rect, dpi: u32, dark: bool) {
+    let tk = crate::look::tokens(dark);
+    if tk.look.is_new() {
+        crate::looks::decor(cv, tk.look, &crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &tk, scale: dpi as f32 / 96.0, t: 0.0, reduced: true });
+    }
+}
+
 fn shift(r: Rect, dy: i32) -> Rect {
     Rect { t: r.t + dy, b: r.b + dy, ..r }
 }
@@ -919,6 +927,7 @@ impl View {
                     }
                     cv.fill_round(card, rad, c.card);
                     cv.stroke_round(card, rad, c.card_border);
+                    look_card(cv, card, self.dpi, c.dark);
                     self.draw_gauge(cv, f, c, shift(*ring, dy), *ceiling, *used);
                     let (lx, ly) = (list.0, list.1 + dy);
                     let row_h = lh(cv, f.small) + self.sc(4);
@@ -947,6 +956,7 @@ impl View {
                     }
                     cv.fill_round(r, rad, c.card);
                     cv.stroke_round(r, rad, c.card_border);
+                    look_card(cv, r, self.dpi, c.dark);
                     let pad = self.sc(CARD_PAD);
                     let stripe = Rect { l: r.l + self.sc(8), t: r.t + self.sc(10), r: r.l + self.sc(11), b: r.b - self.sc(10) };
                     cv.fill_round(stripe, stripe.w() as f32 / 2.0, c.tone(*tone));
@@ -1039,6 +1049,7 @@ impl View {
         let rad = self.sc(crate::look::current_card_radius()) as f32;
         cv.fill_round(card, rad, p.card);
         cv.stroke_round(card, rad, p.card_border);
+        look_card(cv, card, self.dpi, p.dark);
         let pad = self.sc(CARD_PAD);
         let max = chart_max(c);
         let max_s = format!("max {}", fmt_val(max, c.unit));
