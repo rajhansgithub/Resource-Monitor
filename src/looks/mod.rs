@@ -628,7 +628,13 @@ pub fn paint_unlock(cv: &mut Canvas, look: Look, v: &UnlockView) -> bool {
 
 /// The coin's finish pass for `look` (`CoinFx::NONE` for the original three).
 pub fn coin_fx(look: Look) -> CoinFx {
-    kit(look).map_or(CoinFx::NONE, |k| k.coin_fx)
+    let mut fx = kit(look).map_or(CoinFx::NONE, |k| k.coin_fx);
+    if look == Look::Flash && !fx.is_none() {
+        // Flash floods every page in its own hue: the coin's CRT print follows the page last drawn.
+        let h = flash::last_hue().h;
+        fx.hue = [h.0 as f32 / 255.0, h.1 as f32 / 255.0, h.2 as f32 / 255.0];
+    }
+    fx
 }
 
 pub fn icon_preset(look: Look) -> Option<IconPreset> {

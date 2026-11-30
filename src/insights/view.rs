@@ -1144,7 +1144,29 @@ impl View {
             }
         } else {
             let th = (self.sc(2) as f32).max(1.5);
-            if n > 1 {
+            // A 2.32 look draws the line chart itself: each unbroken run goes through its chart hook.
+            let tk = crate::look::tokens(p.dark);
+            let mut hooked = false;
+            if tk.look.is_new() && n > 1 {
+                let mut i = 0;
+                while i < n {
+                    if val(i).is_none() {
+                        i += 1;
+                        continue;
+                    }
+                    let mut j = i;
+                    while j + 1 < n && val(j + 1).is_some() {
+                        j += 1;
+                    }
+                    if j > i {
+                        let data: Vec<f32> = (i..=j).map(|k| (val(k).unwrap_or(0.0) / max).clamp(0.0, 1.0)).collect();
+                        let (x0, x1) = (pr.l + x_of(i, w, n, false).round() as i32, pr.l + x_of(j, w, n, false).round() as i32 + 1);
+                        hooked |= crate::looks::spark(cv, tk.look, Rect { l: x0, t: pr.t, r: x1.min(pr.r), b: pr.b - 1 }, &data, acc, false);
+                    }
+                    i = j + 1;
+                }
+            }
+            if n > 1 && !hooked {
                 let mut prev: Option<f32> = None;
                 for col in 0..w {
                     let pos = col as f32 * (n - 1) as f32 / (w - 1) as f32;

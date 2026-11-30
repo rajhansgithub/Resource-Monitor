@@ -1965,9 +1965,14 @@ impl Draw<'_> {
             let w = (p.w() as f64 * have as f64 / n as f64).round() as i32;
             let x0 = p.r - w.max(2);
             let k = pts_v.len();
-            if s.fill {
+            let own = crate::look::tokens(self.dark()).look.is_new();
+            if s.fill || own {
                 let v: Vec<f32> = pts_v.iter().map(|v| if v.is_finite() { (v / max).clamp(0.0, 1.0) } else { 0.0 }).collect();
                 cv.spark(Rect { l: x0, ..p }, &v, s.c);
+            }
+            if own {
+                // A 2.32 look's chart hook draws the line as well as the area.
+                continue;
             }
             // Line, split at gaps.
             let mut run: Vec<(f32, f32)> = Vec::new();

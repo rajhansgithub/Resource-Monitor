@@ -289,6 +289,33 @@ impl Canvas {
         *dst = (na << 24) | ch(16, c.0) | ch(8, c.1) | ch(0, c.2);
     }
 
+    /// Composite a run of premultiplied BGRA pixels (`src`, on row `y` from column `x`) over the canvas,
+    /// inside the clip: a cached layer drawn again without redoing the work that made it.
+    pub fn over_run(&mut self, x: i32, y: i32, src: &[u32]) {
+        let (l, t, r, b) = self.bounds(x, y, x + src.len() as i32, y + 1);
+        if l >= r || t >= b {
+            return;
+        }
+        let w = self.w;
+        let buf = self.buf();
+        let row = &mut buf[(y * w) as usize..((y + 1) * w) as usize];
+        for xx in l..r {
+            let s = src[(xx - x) as usize];
+            let sa = s >> 24;
+            if sa == 0 {
+                continue;
+            }
+            if sa == 255 {
+                row[xx as usize] = s;
+                continue;
+            }
+            let (d, ia) = (row[xx as usize], 255 - sa);
+            let ch = |sh: u32| (((s >> sh) & 255) + (((d >> sh) & 255) * ia + 127) / 255).min(255) << sh;
+            let na = (sa + ((d >> 24) * ia + 127) / 255).min(255);
+            row[xx as usize] = (na << 24) | ch(16) | ch(8) | ch(0);
+        }
+    }
+
     pub fn fill_rect(&mut self, r: Rect, c: Rgba) {
         let w = self.w;
         let (l, t, rr, b) = self.bounds(r.l, r.t, r.r, r.b);

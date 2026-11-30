@@ -60,11 +60,69 @@ pub fn decor(cv: &mut Canvas, ctx: &DecorCtx) {
 
 // ------------------------------------------------------------------ window
 
-fn page(cv: &mut Canvas, ctx: &DecorCtx, page: Page) {
+/// The window decor of a page, drawn once into a transparent layer and kept as runs of pixels: the giant
+/// echo word is a DirectWrite text of several hundred pixels, and Flash redraws the page on every
+/// scroll step (its gutters belong to the window, not to the content). The layer is made again only when
+/// the page, its hue, the window size or the scale change.
+struct Layer {
+    key: (i32, i32, i32, u8, i32, u8, u32),
+    /// (row, first column, premultiplied pixels) of every run that is not clear.
+    runs: Vec<(i32, i32, Vec<u32>)>,
+}
+
+thread_local! {
+    static LAYER: std::cell::RefCell<Option<Layer>> = const { std::cell::RefCell::new(None) };
+}
+
+fn page(cv: &mut Canvas, ctx: &DecorCtx, pg: Page) {
     let (tk, s, r) = (ctx.tk, ctx.scale, ctx.rect);
     if r.w() < 160 || r.h() < 120 {
         return;
     }
+    let key = (r.w(), r.h(), (s * 100.0).round() as i32, HUE.load(Relaxed), pg as i32, DEV.load(Relaxed), (tk.bg.0 as u32) << 16 | (tk.bg.1 as u32) << 8 | tk.bg.2 as u32);
+    LAYER.with(|l| {
+        let mut l = l.borrow_mut();
+        if l.as_ref().is_none_or(|c| c.key != key) {
+            let mut tmp = Canvas::new();
+            tmp.resize(r.w(), r.h());
+            tmp.clear(Rgba(0, 0, 0, 0));
+            paint_page(&mut tmp, &DecorCtx { zone: ctx.zone, rect: rect(0, 0, r.w(), r.h()), tk, scale: s, t: 0.0, reduced: true }, pg);
+            let (w, h) = (tmp.w as usize, tmp.h as usize);
+            let px = tmp.pixels();
+            let mut runs: Vec<(i32, i32, Vec<u32>)> = Vec::new();
+            for y in 0..h {
+                let row = &px[y * w..(y + 1) * w];
+                let mut x = 0;
+                while x < w {
+                    if row[x] >> 24 == 0 {
+                        x += 1;
+                        continue;
+                    }
+                    // A run goes on across short clear gaps (a few columns) to keep the list small.
+                    let x0 = x;
+                    let mut last = x;
+                    while x < w && x <= last + 8 {
+                        if row[x] >> 24 != 0 {
+                            last = x;
+                        }
+                        x += 1;
+                    }
+                    runs.push((y as i32, x0 as i32, row[x0..=last].to_vec()));
+                    x = last + 1;
+                }
+            }
+            *l = Some(Layer { key, runs });
+        }
+        if let Some(c) = l.as_ref() {
+            for (y, x, px) in &c.runs {
+                cv.over_run(r.l + x, r.t + y, px);
+            }
+        }
+    });
+}
+
+fn paint_page(cv: &mut Canvas, ctx: &DecorCtx, page: Page) {
+    let (tk, s, r) = (ctx.tk, ctx.scale, ctx.rect);
     let hu = hue();
     let prev = cv.clip();
     cv.set_clip(Some(clip_to(prev, r)));
