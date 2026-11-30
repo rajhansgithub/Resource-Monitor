@@ -955,11 +955,15 @@ impl View {
                         continue;
                     }
                     let pad = self.sc(CARD_PAD);
-                    // The 2.32 looks may paint the whole item surface (terminal alert pane ...).
-                    let tkn = crate::look::tokens(c.dark);
-                    let own = tkn.look.is_new()
-                        && crate::looks::item(cv, tkn.look, &crate::looks::ItemPaint { rect: r, tone: c.tone(*tone), scale: self.dpi as f32 / 96.0, tk: &tkn });
-                    if !own {
+                    // A 2.32 look may paint the whole item (its own incident object) and say what ink its text takes.
+                    let own = crate::look::tokens(c.dark);
+                    let ground = if own.look.is_new() {
+                        crate::looks::item(cv, own.look, &crate::looks::ItemPaint { rect: r, radius: rad, tone: c.tone(*tone), fg: c.fg, dim: c.dim, scale: self.dpi as f32 / 96.0, tk: &own })
+                    } else {
+                        None
+                    };
+                    let (fg, dim) = ground.unwrap_or((c.fg, c.dim));
+                    if ground.is_none() {
                         cv.fill_round(r, rad, c.card);
                         cv.stroke_round(r, rad, c.card_border);
                         look_card(cv, r, self.dpi, c.dark);
@@ -970,16 +974,16 @@ impl View {
                     let sh = lh(cv, f.semi);
                     if !time.is_empty() {
                         let th = lh(cv, f.small);
-                        cv.text(f.small, time, r.l + self.sc(24), ty + (sh - th) / 2 + self.sc(1), c.dim);
+                        cv.text(f.small, time, r.l + self.sc(24), ty + (sh - th) / 2 + self.sc(1), dim);
                     }
                     let maxw = r.r - pad - tx;
                     let t = cv.ellipsize(f.semi, title, maxw);
-                    cv.text(f.semi, &t, *tx, ty, c.fg);
+                    cv.text(f.semi, &t, *tx, ty, fg);
                     let mut yy = ty + sh + self.sc(2);
                     let smh = lh(cv, f.small);
                     for d in detail {
                         let d = cv.ellipsize(f.small, d, maxw);
-                        cv.text(f.small, &d, *tx, yy, c.dim);
+                        cv.text(f.small, &d, *tx, yy, dim);
                         yy += smh;
                     }
                 }

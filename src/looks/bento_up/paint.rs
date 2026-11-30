@@ -404,7 +404,7 @@ pub fn control(cv: &mut Canvas, p: &ControlPaint) -> bool {
             inset(cv, k, k.h() as f32 / 2.0, Rgba(60, 40, 10, 40), -(2.0 * s), 3.0 * s);
             true
         }
-        ControlKind::Row | ControlKind::Card => false,
+        ControlKind::Row | ControlKind::Card | ControlKind::Fader { .. } => false,
     }
 }
 

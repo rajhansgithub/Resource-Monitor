@@ -128,11 +128,6 @@ impl Layout {
 
 /// Lay a `w` x `h` flyout out for device scale `scale` (dpi / 96).
 pub fn layout(w: i32, h: i32, scale: f32) -> Layout {
-    crate::looks::flyout_layout(crate::look::current(), plain_layout(w, h, scale), scale)
-}
-
-/// The plain layout every look starts from (`looks::flyout_layout` may rearrange it).
-pub fn plain_layout(w: i32, h: i32, scale: f32) -> Layout {
     let s = |v: f32| (v * scale).round() as i32;
     let pad = s(16.0);
     let card = Rect { l: 0, t: 0, r: w, b: h };
@@ -153,6 +148,11 @@ pub fn plain_layout(w: i32, h: i32, scale: f32) -> Layout {
     let end = Rect { l: snooze.r + gap, t: by, r: w - pad, b: by + bh };
     let timer = Rect { l: 0, t: h - s(4.0), r: w, b: h };
     Layout { card, head, spark, avatar, culprit, times, open, snooze, end, close, timer, pad }
+}
+
+/// The layout for `look`: its own (`looks::flyout_layout`) or the plain one.
+pub fn layout_for(look: Look, w: i32, h: i32, scale: f32) -> Layout {
+    crate::looks::flyout_layout(look, w, h, scale).unwrap_or_else(|| layout(w, h, scale))
 }
 
 /// Everything a flyout painter reads. It draws into the whole canvas, which starts clear (alpha 0):
@@ -550,7 +550,7 @@ pub fn show(a: &mut App, d: Incident) -> bool {
             f.w = w;
             f.h = h;
             f.pos = pos;
-            f.lay = layout(w, h, scale);
+            f.lay = layout_for(look, w, h, scale);
             f.opened = Instant::now();
             f.used = 0.0;
             f.last_tick = Instant::now();
@@ -590,7 +590,7 @@ pub fn show(a: &mut App, d: Incident) -> bool {
                 pos,
                 cv: Canvas::new(),
                 fonts: None,
-                lay: layout(w, h, scale),
+                lay: layout_for(look, w, h, scale),
                 d,
                 opened: Instant::now(),
                 used: 0.0,

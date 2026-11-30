@@ -169,8 +169,7 @@ mod tests {
     fn flyout_layout_fits_every_scale() {
         for sc in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
             let (w, h) = ((panes::FLY_SIZE.0 as f32 * sc).round() as i32, (panes::FLY_SIZE.1 as f32 * sc).round() as i32);
-            let l = crate::flyout::plain_layout(w, h, sc);
-            let l = panes::fly_layout(l, sc);
+            let l = panes::fly_layout(w, h, sc).unwrap();
             let inside = |r: Rect| r.l >= 0 && r.t >= 0 && r.r <= w && r.b <= h && !r.is_empty();
             for r in [l.close, l.head, l.spark, l.avatar, l.culprit, l.times, l.open, l.snooze, l.end, l.timer] {
                 assert!(inside(r), "{sc}: {r:?}");

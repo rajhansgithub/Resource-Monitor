@@ -3142,10 +3142,10 @@ impl Ui {
             cv.fill_rect(Rect { l: pw - 1, t: 0, r: pw, b: self.ch }, p.card_border);
         }
         let clip_r = pw;
-        let tkn = crate::look::tokens(self.dark);
-        if tkn.look.is_new() {
-            let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Nav, rect: Rect { l: 0, t: 0, r: pw, b: self.ch }, tk: &tkn, scale: self.dpi as f32 / 96.0, t: 0.0, reduced: true };
-            crate::looks::decor(cv, tkn.look, &ctx);
+        let own = crate::look::tokens(self.dark);
+        if own.look.is_new() {
+            let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Nav, rect: Rect { l: 0, t: 0, r: pw, b: self.ch }, tk: &own, scale: self.dpi as f32 / 96.0, t: 0.0, reduced: true };
+            crate::looks::decor(cv, own.look, &ctx);
         }
         let (mt, mb) = self.menu_band();
         let my = mt - self.nav_scroll;
@@ -3496,24 +3496,25 @@ impl Ui {
         cv.text(f.body, pg.title(), l + self.sc(8), t + self.sc(5), p.fg);
     }
 
-    /// A 2.32 look's own field surface (dropdown, stepper body); false = the caller's fill.
-    fn look_field(&self, cv: &mut Canvas, r: Rect, rad: f32, hover: bool, pressed: bool, en: bool) -> bool {
+    /// A 2.32 look may paint the surface of a control itself (`looks::control`); false = the caller's old fill.
+    #[allow(clippy::too_many_arguments)]
+    fn look_ctl(&self, cv: &mut Canvas, kind: crate::looks::ControlKind, rect: Rect, radius: f32, fill: Rgba, hover: bool, pressed: bool, enabled: bool, selected: bool) -> bool {
         let own = crate::look::tokens(self.dark);
         own.look.is_new()
             && crate::looks::control(
                 cv,
                 own.look,
                 &crate::looks::ControlPaint {
-                    kind: crate::looks::ControlKind::Field,
-                    rect: r,
-                    radius: rad,
-                    fill: self.pal.ctl,
+                    kind,
+                    rect,
+                    radius,
+                    fill,
                     border: self.pal.ctl_border,
                     hover,
                     pressed,
                     focus: false,
-                    selected: false,
-                    enabled: en,
+                    selected,
+                    enabled,
                     scale: self.dpi as f32 / 96.0,
                     tk: &own,
                 },
@@ -3601,27 +3602,8 @@ impl Ui {
                 } else {
                     (self.sc(12), self.sc(12))
                 };
-                // A 2.32 look may paint the whole switch (track and knob); the label below stays ours.
-                let own = crate::look::tokens(self.dark);
-                let custom = own.look.is_new() && {
-                    let cp = crate::looks::ControlPaint {
-                        kind: crate::looks::ControlKind::Toggle { on },
-                        rect: track,
-                        radius: trad,
-                        fill: if on { p.accent } else { p.tog_fill },
-                        border: p.tog_stroke,
-                        hover,
-                        pressed,
-                        focus: false,
-                        selected: on,
-                        enabled: en,
-                        scale: self.dpi as f32 / 96.0,
-                        tk: &own,
-                    };
-                    crate::looks::control(cv, own.look, &cp)
-                };
-                if custom {
-                    // painted by the look
+                if self.look_ctl(cv, crate::looks::ControlKind::Toggle { on }, track, trad, p.tog_fill, hover, pressed, en, on) {
+                    // Painted by the look.
                 } else if on {
                     let fill = if !en {
                         p.tog_dis
@@ -3647,7 +3629,7 @@ impl Ui {
                 ring_r = (inflate(track, self.sc(3)), trad + self.sc(3) as f32);
             }
             Kind::Dropdown => {
-                if !self.look_field(cv, r, rad4, hover, pressed, en) {
+                if !self.look_ctl(cv, crate::looks::ControlKind::Field, r, rad4, ctl_fill, hover, pressed, en, false) {
                     cv.fill_round(r, rad4, ctl_fill);
                     cv.stroke_round(r, rad4, p.ctl_border);
                 }
@@ -3664,6 +3646,22 @@ impl Ui {
                 let (a, b) = self.slider_span(r);
                 let frac = (v - lo) as f32 / (hi - lo).max(1) as f32;
                 let cx = a + ((b - a) as f32 * frac).round() as i32;
+                // A 2.32 look draws the whole slider (a fader); the old drawing below is then clipped away.
+                let keep_clip = cv.clip();
+                let own_fader = self.look_ctl(
+                    cv,
+                    crate::looks::ControlKind::Fader { pm: (frac * 1000.0).round() as i32, a, b, dragging: self.drag == Drag::Slider(c.id) },
+                    r,
+                    rad4,
+                    ctl_fill,
+                    hover,
+                    pressed,
+                    en,
+                    false,
+                );
+                if own_fader {
+                    cv.set_clip(Some(Rect::default()));
+                }
                 let th = self.sc(4).max(2);
                 let rail = Rect { l: a - self.sc(2), t: cy - th / 2, r: b + self.sc(2), b: cy - th / 2 + th };
                 cv.fill_round(rail, th as f32 / 2.0, if en { p.rail } else { p.tog_dis });
@@ -3675,6 +3673,9 @@ impl Ui {
                 cv.stroke_round(Rect { l: cx - d / 2, t: cy - d / 2, r: cx - d / 2 + d, b: cy - d / 2 + d }, d as f32 / 2.0, p.thumb_rim);
                 let dot = if dragging || (hover && en) { self.sc(14) } else { self.sc(12) };
                 pill(cv, cx, cy, dot, dot, accent);
+                if own_fader {
+                    cv.set_clip(keep_clip);
+                }
             }
             Kind::Stepper => {
                 let (hb, _) = self.state(c.id, Part::Body);
@@ -3688,7 +3689,7 @@ impl Ui {
                 } else {
                     p.ctl
                 };
-                if !self.look_field(cv, r, rad4, any, false, en) {
+                if !self.look_ctl(cv, crate::looks::ControlKind::Field, r, rad4, fill, any, false, en, false) {
                     cv.fill_round(r, rad4, fill);
                     cv.stroke_round(r, rad4, p.ctl_border);
                 }

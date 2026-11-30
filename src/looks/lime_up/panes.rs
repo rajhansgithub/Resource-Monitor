@@ -55,9 +55,9 @@ fn tone_of(k: &Ink, t: Tone) -> (Rgba, &'static str) {
 
 /// The flyout's rectangles: title bar with the close box, `$` line, headline, history, culprit
 /// row, three bracketed commands, countdown line, and the thin timer along the bottom.
-pub fn fly_layout(mut l: Layout, sc: f32) -> Layout {
+pub fn fly_layout(w: i32, h: i32, sc: f32) -> Option<Layout> {
+    let mut l = crate::flyout::layout(w, h, sc);
     let s = |v: f32| (v * sc).round() as i32;
-    let (w, h) = (l.card.r, l.card.b);
     let pad = s(12.0);
     l.pad = pad;
     l.close = Rect { l: w - s(34.0), t: s(2.0), r: w - s(4.0), b: s(28.0) };
@@ -73,7 +73,7 @@ pub fn fly_layout(mut l: Layout, sc: f32) -> Layout {
     l.snooze = Rect { l: l.open.r + gap, t: by, r: l.open.r + gap + s(116.0), b: by + bh };
     l.end = Rect { l: l.snooze.r + gap, t: by, r: w - pad, b: by + bh };
     l.timer = Rect { l: 0, t: h - s(3.0), r: w, b: h };
-    l
+    Some(l)
 }
 
 // ------------------------------------------------------------------ pieces
@@ -442,7 +442,7 @@ pub fn unlock(cv: &mut Canvas, v: &UnlockView) -> bool {
 /// and a resting cursor in the bottom-right corner. The caller draws its texts on top: the
 /// colours they use (`Colors::fg` / `dim`) are the app's, so the ground follows the mode's panel
 /// and only the marks are terminal.
-pub fn item(cv: &mut Canvas, p: &ItemPaint) -> bool {
+pub fn item(cv: &mut Canvas, p: &ItemPaint) -> Option<(Rgba, Rgba)> {
     let (r, tk) = (p.rect, p.tk);
     let sc = p.scale;
     let s = |x: f32| ((x * sc).round() as i32).max(1);
@@ -453,5 +453,5 @@ pub fn item(cv: &mut Canvas, p: &ItemPaint) -> bool {
     cv.fill_rect(Rect { l: r.l + s(8.0), t: r.t + s(11.0), r: r.l + s(12.0), b: r.b - s(11.0) }, p.tone);
     ticks(cv, Rect { l: r.l + 1, t: r.t + 1, r: r.r - 1, b: r.b - 1 }, s(6.0), s(1.0), al(mark(tk), 0.55));
     cv.fill_rect(Rect { l: r.r - s(14.0), t: r.b - s(15.0), r: r.r - s(8.0), b: r.b - s(7.0) }, al(mark(tk), 0.9));
-    true
+    Some((p.fg, p.dim))
 }

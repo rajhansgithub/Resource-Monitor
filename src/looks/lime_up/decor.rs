@@ -157,6 +157,6 @@ pub fn control(cv: &mut Canvas, p: &ControlPaint) -> bool {
             }
             true
         }
-        ControlKind::Chip | ControlKind::Card => false,
+        ControlKind::Chip | ControlKind::Card | ControlKind::Toggle { .. } | ControlKind::Fader { .. } => false,
     }
 }
