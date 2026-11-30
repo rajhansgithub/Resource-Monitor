@@ -99,9 +99,13 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
     inset(cv, well, wr, a(Rgba(0, 0, 0, 120)), 3.0 * v.scale, 6.0 * v.scale);
     let lab = "last 3 min";
     let (lw, lh) = cv.measure(f.caps, lab);
-    cv.text(f.caps, lab, well.l + s(10.0), (well.t + well.b) / 2 - lh / 2, a(tk.dim));
+    if v.confirm {
+        v.note(cv, f.small, Rect { l: well.l + s(12.0), r: well.r - s(12.0), ..well }, a(tk.dim));
+    } else {
+        cv.text(f.caps, lab, well.l + s(10.0), (well.t + well.b) / 2 - lh / 2, a(tk.dim));
+    }
     let plot = Rect { l: well.l + s(10.0) + lw + s(10.0), t: well.t + s(5.0), r: well.r - s(8.0), b: well.b - s(5.0) };
-    if v.d.series.len() > 1 && plot.w() > s(40.0) {
+    if !v.confirm && v.d.series.len() > 1 && plot.w() > s(40.0) {
         // Chart inside its own clip so a spike never leaves the compartment.
         let old = cv.clip();
         cv.set_clip(Some(plot));
@@ -114,11 +118,19 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
     if let Some(name) = &v.d.culprit {
         let col = crate::popup::avatar_col(name);
         let av = lay.avatar;
-        cv.fill_round(av, (7.0 * v.scale).min(av.h() as f32 / 2.0), a(col));
-        inset(cv, av, 7.0 * v.scale, a(Rgba(255, 255, 255, 120)), 1.2 * v.scale, 1.0 * v.scale);
-        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-        let ih = cv.measure(f.caps, &initial).1;
-        cv.text_center(f.caps, &initial, (av.l + av.r) / 2, (av.t + av.b) / 2 - ih / 2, a(tk.on(col)));
+        let arad = (7.0 * v.scale).min(av.h() as f32 / 2.0);
+        if v.icon.is_some() {
+            // The program's own icon on a soft raised tile.
+            cv.fill_round(av, arad, a(tk.raised2));
+            inset(cv, av, arad, a(Rgba(255, 255, 255, 60)), 1.2 * v.scale, 1.0 * v.scale);
+            v.paint_icon(cv, Rect { l: av.l + s(3.0), t: av.t + s(3.0), r: av.r - s(3.0), b: av.b - s(3.0) }, ca);
+        } else {
+            cv.fill_round(av, arad, a(col));
+            inset(cv, av, 7.0 * v.scale, a(Rgba(255, 255, 255, 120)), 1.2 * v.scale, 1.0 * v.scale);
+            let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            let ih = cv.measure(f.caps, &initial).1;
+            cv.text_center(f.caps, &initial, (av.l + av.r) / 2, (av.t + av.b) / 2 - ih / 2, a(tk.on(col)));
+        }
         let n = cv.ellipsize(f.bold, name, lay.culprit.w());
         let nh = cv.measure(f.bold, "Ag").1;
         cv.text(f.bold, &n, lay.culprit.l, (lay.culprit.t + lay.culprit.b) / 2 - nh / 2, a(tk.fg));
@@ -169,8 +181,8 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
             cv.stroke_round(Rect { l: fr.l + 1, t: fr.t + 1, r: fr.r - 1, b: fr.b - 1 }, rad + 2.0, a(tk.accent_fill));
         }
     };
-    pill(cv, Btn::Open, "Open", tk.accent_fill, true, 0.0, true);
-    pill(cv, Btn::Snooze, "Snooze 1 h", tk.raised2, true, 0.0, false);
+    pill(cv, Btn::Open, v.open_label(), tk.accent_fill, true, 0.0, true);
+    pill(cv, Btn::Snooze, v.snooze_label(), tk.raised2, true, 0.0, false);
     let end_label = match v.outcome {
         Some(Outcome::Ended) => "Ended",
         Some(Outcome::Refused) => "Windows said no",

@@ -150,13 +150,19 @@ fn paper(cv: &mut Canvas, v: &FlyView, oy: i32) {
         Some(n) => (n.clone(), if d.detail.is_empty() { d.kind.clone() } else { d.detail.clone() }),
         None => (d.kind.clone(), d.detail.clone()),
     };
-    let col = crate::popup::avatar_col(&name);
-    cv.fill_round(av, e(5.0) as f32, col);
-    cv.stroke_round(av, e(5.0) as f32, ink.with_a(150));
-    let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-    let tile_ink = tk.on(col);
     let ih = line_h(cv, fn2);
-    cv.text_center(fn2, &initial, (av.l + av.r) / 2, (av.t + av.b) / 2 - ih / 2, tile_ink);
+    if v.icon.is_some() {
+        // The program's own icon, stamped on a paper-coloured tile.
+        cv.fill_round(av, e(5.0) as f32, pc);
+        cv.stroke_round(av, e(5.0) as f32, ink.with_a(150));
+        v.paint_icon(cv, inflate(av, -e(3.0)), 1.0);
+    } else {
+        let col = crate::popup::avatar_col(&name);
+        cv.fill_round(av, e(5.0) as f32, col);
+        cv.stroke_round(av, e(5.0) as f32, ink.with_a(150));
+        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        cv.text_center(fn2, &initial, (av.l + av.r) / 2, (av.t + av.b) / 2 - ih / 2, tk.on(col));
+    }
     let nx = av.r + e(10.0);
     let n1 = cv.ellipsize(fn2, &name, x1 - e(14.0) - nx);
     cv.text(fn2, &n1, nx, av.t + e(1.0), ink);
@@ -165,6 +171,20 @@ fn paper(cv: &mut Canvas, v: &FlyView, oy: i32) {
 
     // Thermal chart: bars of the last 3 minutes, a dashed line at 90 %, a baseline.
     let ch = Rect { l: ex, t: at(148.0), r: ex + ew, b: at(196.0) };
+    if v.confirm {
+        // A confirmation prints its warning where the chart would be, and what happens next.
+        v.note(cv, fm, ch, ink);
+        let hh = |ms: u64| crate::insights::time::hhmm(ms);
+        dashes(cv, ex, ex + ew, at(218.0), e(4.0).max(2), e(3.0).max(2), e(1.5).max(1), ink2);
+        for (i, l) in [format!("{}  end task requested", hh(d.start_ms)), "       hold the red key for a second".to_string(), "now    nothing has been ended yet".to_string()].iter().enumerate() {
+            let t = cv.ellipsize(fm, l, ew);
+            cv.text(fm, &t, ex, at(224.0 + i as f32 * 16.0), ink);
+        }
+        barcode(cv, d, ex, ew, at(278.0), at(292.0), sc, ink);
+        let foot = concat!("V", env!("CARGO_PKG_VERSION"), "  PRINTED NOW");
+        cv.text_center(fs, foot, v.w / 2, at(296.0), ink2);
+        return;
+    }
     let pitch = e(4.0).max(2);
     let n = (ch.w() / pitch).max(2) as usize;
     let vals = bars(&d.series, n);
@@ -198,8 +218,15 @@ fn paper(cv: &mut Canvas, v: &FlyView, oy: i32) {
     }
 
     // Barcode and footer.
+    barcode(cv, d, ex, ew, at(278.0), at(292.0), sc, ink);
+    let foot = concat!("V", env!("CARGO_PKG_VERSION"), "  PRINTED NOW");
+    cv.text_center(fs, foot, v.w / 2, at(296.0), ink2);
+}
+
+/// The barcode at the foot of the receipt, seeded by the incident.
+#[allow(clippy::too_many_arguments)]
+fn barcode(cv: &mut Canvas, d: &crate::flyout::Incident, ex: i32, ew: i32, bt: i32, bb: i32, sc: f32, ink: Rgba) {
     let mut seed = d.start_ms ^ 0x9E37_79B9;
-    let (bt, bb) = (at(278.0), at(292.0));
     let mut x = ex;
     let mut bar = true;
     while x < ex + ew {
@@ -211,8 +238,6 @@ fn paper(cv: &mut Canvas, v: &FlyView, oy: i32) {
         x += w;
         bar = !bar;
     }
-    let foot = concat!("V", env!("CARGO_PKG_VERSION"), "  PRINTED NOW");
-    cv.text_center(fs, foot, v.w / 2, at(296.0), ink2);
 }
 
 /// The feed ladder: `n` lamps, `lit` of them on.
@@ -337,8 +362,8 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
     ladder(cv, tk, tr, LIFE_S as usize, left, sc);
 
     // Keys.
-    let snz = if v.outcome == Some(Outcome::Snoozed) { "SNOOZED 1 H" } else { "SNOOZE 1 H" };
-    fkey(cv, v, Btn::Open, "OPEN", false, true, 0.0);
+    let snz = if v.confirm { "LOCATION" } else if v.outcome == Some(Outcome::Snoozed) { "SNOOZED 1 H" } else { "SNOOZE 1 H" };
+    fkey(cv, v, Btn::Open, if v.confirm { "CANCEL" } else { "OPEN" }, false, true, 0.0);
     fkey(cv, v, Btn::Snooze, snz, false, v.outcome != Some(Outcome::Snoozed), 0.0);
     let end_label = match v.outcome {
         Some(Outcome::Ended) => "ENDED",

@@ -161,6 +161,7 @@ impl Card {
             start_ms: self.t_ms,
             end_ms: (self.dur_s > 0).then(|| self.t_ms + self.dur_s as u64 * 1000),
             series,
+            confirm: false,
         }
     }
     /// "14:02. CPU held at 97% for 3 min. MsMpEng 38%, disk 100%."

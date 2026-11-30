@@ -1369,7 +1369,7 @@ fn proc_name(a: &App, pid: u32) -> String {
         .unwrap_or_else(|| format!("PID {}", pid))
 }
 
-fn image_path(pid: u32) -> Option<String> {
+pub(crate) fn image_path(pid: u32) -> Option<String> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
@@ -1457,6 +1457,14 @@ pub(crate) fn end_task_confirmed(pid: u32, name: &str) -> bool {
 }
 
 fn end_task(owner: HWND, pid: u32, name: &str) {
+    // The 2.32 looks ask in the app, in their own style: hold End task to confirm.
+    if crate::look::current().is_new() {
+        if let Some(a) = crate::app::app() {
+            if crate::flyout::confirm_end(a, pid, name) {
+                return;
+            }
+        }
+    }
     // The list may be a moment stale: make sure the PID still is that program.
     if let Some(p) = image_path(pid) {
         let stem = std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();

@@ -167,6 +167,11 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
     cv.fill_rect(sr, a(tk.well));
     frame(cv, sr, 1, a(line(tk)));
     let inner = Rect { l: sr.l + 1, t: sr.t + 1, r: sr.r - 1, b: sr.b - 1 };
+    if v.confirm {
+        // A confirmation warns where the trace would be.
+        let w = put_mid(cv, f.caps, "[WARN]", inner.l + sp(8.0), inner, a(sig));
+        v.note(cv, f.small, Rect { l: inner.l + sp(8.0) + w + sp(8.0), r: inner.r - sp(8.0), ..inner }, a(tk.fg));
+    }
     let series = &v.d.series;
     let n = series.len();
     // The critical band: where the trace is at or over 90 %.
@@ -202,7 +207,7 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
         put(cv, f.caps, &tag, bx + sp(5.0), by + sp(2.0), a(tk.alt_fg));
     }
     // Axis labels on solid plates.
-    for (label, left) in [("-3 MIN", true), ("NOW", false)] {
+    for (label, left) in [("-3 MIN", true), ("NOW", false)].into_iter().filter(|_| !v.confirm) {
         let (tw, thh) = cv.measure(f.caps, label);
         let (bw, bh) = (tw + sp(8.0), thh + sp(2.0));
         let bx = if left { inner.l } else { inner.r - bw };
@@ -215,10 +220,15 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
         let av = lay.avatar;
         cv.fill_rect(av, a(tk.raised));
         frame(cv, av, 1, a(line(tk)));
-        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-        let g = display(sp(15.0), 600);
-        let (iw, ih) = cv.measure(g, &initial);
-        cv.text(g, &initial, (av.l + av.r) / 2 - iw / 2, (av.t + av.b) / 2 - ih / 2, a(tk.accent));
+        if v.icon.is_some() {
+            v.paint_icon(cv, Rect { l: av.l + 2, t: av.t + 2, r: av.r - 2, b: av.b - 2 }, pop);
+            brackets(cv, av, sp(4.0), 1, a(sig));
+        } else {
+            let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            let g = display(sp(15.0), 600);
+            let (iw, ih) = cv.measure(g, &initial);
+            cv.text(g, &initial, (av.l + av.r) / 2 - iw / 2, (av.t + av.b) / 2 - ih / 2, a(tk.accent));
+        }
         let nm = cv.ellipsize(f.bold, name, lay.culprit.w());
         put_mid(cv, f.bold, &nm, lay.culprit.l, lay.culprit, a(tk.fg));
     }
@@ -234,7 +244,7 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
         _ if !v.can_end => "[END TASK]".to_string(),
         _ => "[HOLD \u{00B7} END TASK]".to_string(),
     };
-    for (b, label) in [(Btn::Open, "[OPEN]".to_string()), (Btn::Snooze, "[SNOOZE 1 H]".to_string()), (Btn::End, end_label)] {
+    for (b, label) in [(Btn::Open, format!("[{}]", v.open_label().to_uppercase())), (Btn::Snooze, format!("[{}]", v.snooze_label().to_uppercase())), (Btn::End, end_label)] {
         let r = lay.rect(b);
         let end = b == Btn::End;
         let enabled = if end { v.can_end && v.outcome.is_none() } else { true };

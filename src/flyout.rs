@@ -64,6 +64,9 @@ pub struct Incident {
     pub end_ms: Option<u64>,
     /// The last 3 minutes, one value per second, 0..1, oldest first.
     pub series: Vec<f32>,
+    /// An End task confirmation (the tray popup's "End task" in a 2.32 look): the culprit is named,
+    /// Open reads "Cancel", Snooze reads "Location", End task is the hold-to-confirm.
+    pub confirm: bool,
 }
 
 /// The four things a pointer or key can hit.
@@ -155,6 +158,105 @@ pub fn layout_for(look: Look, w: i32, h: i32, scale: f32) -> Layout {
     crate::looks::flyout_layout(look, w, h, scale).unwrap_or_else(|| layout(w, h, scale))
 }
 
+/// A program's icon for the culprit tile: 32 x 32, straight (not premultiplied) RGBA.
+pub struct ProcIcon {
+    n: i32,
+    px: Vec<[u8; 4]>,
+}
+
+impl ProcIcon {
+    /// Paint it into `r` (bilinear), faded by `k` (0..1).
+    pub fn paint(&self, cv: &mut Canvas, r: Rect, k: f32) {
+        if r.is_empty() || self.n < 2 {
+            return;
+        }
+        let n = self.n;
+        let (w, h) = (r.w().max(1) as f32, r.h().max(1) as f32);
+        let at = |x: i32, y: i32| -> [f32; 4] {
+            let p = self.px[(y.clamp(0, n - 1) * n + x.clamp(0, n - 1)) as usize];
+            let a = p[3] as f32 / 255.0;
+            // Premultiplied while filtering, so a transparent edge does not bleed its black.
+            [p[0] as f32 * a, p[1] as f32 * a, p[2] as f32 * a, a]
+        };
+        cv.shade(r, |x, y| {
+            let u = ((x - r.l) as f32 + 0.5) / w * n as f32 - 0.5;
+            let v = ((y - r.t) as f32 + 0.5) / h * n as f32 - 0.5;
+            let (x0, y0) = (u.floor() as i32, v.floor() as i32);
+            let (fx, fy) = (u - x0 as f32, v - y0 as f32);
+            let mut acc = [0.0f32; 4];
+            for (dx, dy, wt) in [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)] {
+                let q = at(x0 + dx, y0 + dy);
+                for i in 0..4 {
+                    acc[i] += q[i] * wt;
+                }
+            }
+            if acc[3] <= 0.004 {
+                return None;
+            }
+            let un = |c: f32| (c / acc[3]).clamp(0.0, 255.0).round() as u8;
+            Some((Rgba(un(acc[0]), un(acc[1]), un(acc[2]), 255), (acc[3] * k).clamp(0.0, 1.0)))
+        });
+    }
+}
+
+/// The icon of the program at `path` (its large shell icon), or None.
+fn load_icon(path: &str) -> Option<ProcIcon> {
+    use windows_sys::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+    unsafe {
+        let mut sfi: SHFILEINFOW = std::mem::zeroed();
+        let w = wide(path);
+        if SHGetFileInfoW(w.as_ptr(), 0, &mut sfi, std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON) == 0 || sfi.hIcon.is_null() {
+            return None;
+        }
+        let mut ii: ICONINFO = std::mem::zeroed();
+        let ok = GetIconInfo(sfi.hIcon, &mut ii) != 0;
+        let mut out = None;
+        if ok {
+            let read = |bmp: HBITMAP, n: i32| -> Option<Vec<u8>> {
+                let dc = GetDC(std::ptr::null_mut());
+                let mut bi: BITMAPINFO = std::mem::zeroed();
+                bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                bi.bmiHeader.biWidth = n;
+                bi.bmiHeader.biHeight = -n;
+                bi.bmiHeader.biPlanes = 1;
+                bi.bmiHeader.biBitCount = 32;
+                let mut buf = vec![0u8; (n * n * 4) as usize];
+                let rows = GetDIBits(dc, bmp, 0, n as u32, buf.as_mut_ptr() as _, &mut bi, DIB_RGB_COLORS);
+                ReleaseDC(std::ptr::null_mut(), dc);
+                (rows != 0).then_some(buf)
+            };
+            let mut bm: BITMAP = std::mem::zeroed();
+            if !ii.hbmColor.is_null() && GetObjectW(ii.hbmColor, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut BITMAP as _) != 0 && bm.bmWidth > 0 {
+                let n = bm.bmWidth.min(bm.bmHeight.max(1)).clamp(16, 256);
+                if let Some(c) = read(ii.hbmColor, n) {
+                    let mut px: Vec<[u8; 4]> = c.chunks_exact(4).map(|q| [q[2], q[1], q[0], q[3]]).collect();
+                    if px.iter().all(|p| p[3] == 0) {
+                        // An icon without an alpha channel: the AND mask says what is see-through.
+                        let mask = if ii.hbmMask.is_null() { None } else { read(ii.hbmMask, n) };
+                        match mask {
+                            Some(m) => {
+                                for (p, q) in px.iter_mut().zip(m.chunks_exact(4)) {
+                                    p[3] = if q[0] == 0 { 255 } else { 0 };
+                                }
+                            }
+                            None => px.iter_mut().for_each(|p| p[3] = 255),
+                        }
+                    }
+                    out = Some(ProcIcon { n, px });
+                }
+            }
+            if !ii.hbmColor.is_null() {
+                DeleteObject(ii.hbmColor);
+            }
+            if !ii.hbmMask.is_null() {
+                DeleteObject(ii.hbmMask);
+            }
+        }
+        DestroyIcon(sfi.hIcon);
+        out
+    }
+}
+
 /// Everything a flyout painter reads. It draws into the whole canvas, which starts clear (alpha 0):
 /// the card shape, text, chart, buttons and timer, all inside `lay`'s rectangles.
 #[allow(dead_code)] // read by the look painters
@@ -181,6 +283,53 @@ pub struct FlyView<'a> {
     /// The culprit can be ended (its PID is known); false = the button is drawn disabled.
     pub can_end: bool,
     pub reduced: bool,
+    /// The culprit program's own icon, when it could be read (`FlyView::paint_icon`).
+    pub icon: Option<&'a ProcIcon>,
+    /// An End task confirmation (`Incident::confirm`): see `open_label`, `snooze_label`, `note`.
+    pub confirm: bool,
+}
+
+impl FlyView<'_> {
+    /// Draw the culprit's own program icon into `r`, faded by `k`; false = none is known (the painter
+    /// draws its plate with the initial instead).
+    pub fn paint_icon(&self, cv: &mut Canvas, r: Rect, k: f32) -> bool {
+        match self.icon {
+            Some(i) => {
+                i.paint(cv, r, k);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The first button's label ("Open", or "Cancel" when the flyout asks to end a task).
+    pub fn open_label(&self) -> &'static str {
+        if self.confirm {
+            "Cancel"
+        } else {
+            "Open"
+        }
+    }
+
+    /// The second button's label ("Snooze 1 h", or "Location").
+    pub fn snooze_label(&self) -> &'static str {
+        if self.confirm {
+            "Location"
+        } else {
+            "Snooze 1 h"
+        }
+    }
+
+    /// Write what a confirmation warns about (the incident's `detail`) into `r`, two lines at most,
+    /// in the font `font` and ink `c`. Painters call it where the chart goes when `confirm` is set.
+    pub fn note(&self, cv: &mut Canvas, font: HFONT, r: Rect, c: Rgba) {
+        let lines = crate::render::wrap_lines(font, &self.d.detail, r.w(), 2);
+        let lh = cv.measure(font, "Ag").1;
+        let top = (r.t + r.b) / 2 - lh * lines.len() as i32 / 2;
+        for (i, l) in lines.iter().enumerate() {
+            cv.text(font, l, r.l, top + i as i32 * lh, c);
+        }
+    }
 }
 
 /// What an unlock toast painter reads (`achievements::ui::Pop`). It draws the card and every text
@@ -282,21 +431,31 @@ pub fn paint_default(cv: &mut Canvas, v: &FlyView) {
 
     // Chart: 3 minutes, newest at the right.
     cv.fill_round(lay.spark, (tk.r_ctl.min(6) as f32 * v.scale).max(0.0), a(tk.well));
-    if v.d.series.len() > 1 {
-        cv.spark(lay.spark, &v.d.series, a(tone));
+    if v.confirm {
+        v.note(cv, f.small, Rect { l: lay.spark.l + s(8.0), r: lay.spark.r - s(8.0), ..lay.spark }, a(tk.dim));
+    } else {
+        if v.d.series.len() > 1 {
+            cv.spark(lay.spark, &v.d.series, a(tone));
+        }
+        let ago = "-3 min";
+        cv.text(f.small, ago, lay.spark.l + s(6.0), lay.spark.t + s(3.0), a(tk.dim));
+        let now = "now";
+        cv.text_right(f.small, now, lay.spark.r - s(6.0), lay.spark.t + s(3.0), a(tk.dim));
     }
-    let ago = "-3 min";
-    cv.text(f.small, ago, lay.spark.l + s(6.0), lay.spark.t + s(3.0), a(tk.dim));
-    let now = "now";
-    cv.text_right(f.small, now, lay.spark.r - s(6.0), lay.spark.t + s(3.0), a(tk.dim));
 
     // Culprit and times.
     if let Some(name) = &v.d.culprit {
         let col = crate::popup::avatar_col(name);
-        cv.fill_round(lay.avatar, (4.0 * v.scale).max(0.0), a(col));
-        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-        let ih = cv.measure(f.caps, &initial).1;
-        cv.text_center(f.caps, &initial, (lay.avatar.l + lay.avatar.r) / 2, (lay.avatar.t + lay.avatar.b) / 2 - ih / 2, a(tk.on(col)));
+        let inner = Rect { l: lay.avatar.l + 1, t: lay.avatar.t + 1, r: lay.avatar.r - 1, b: lay.avatar.b - 1 };
+        if v.icon.is_some() {
+            cv.fill_round(lay.avatar, (4.0 * v.scale).max(0.0), a(tk.raised));
+            v.paint_icon(cv, inner, pop);
+        } else {
+            cv.fill_round(lay.avatar, (4.0 * v.scale).max(0.0), a(col));
+            let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            let ih = cv.measure(f.caps, &initial).1;
+            cv.text_center(f.caps, &initial, (lay.avatar.l + lay.avatar.r) / 2, (lay.avatar.t + lay.avatar.b) / 2 - ih / 2, a(tk.on(col)));
+        }
         let n = cv.ellipsize(f.bold, name, lay.culprit.w());
         let nh = cv.measure(f.bold, "Ag").1;
         cv.text(f.bold, &n, lay.culprit.l, (lay.culprit.t + lay.culprit.b) / 2 - nh / 2, a(tk.fg));
@@ -333,8 +492,8 @@ pub fn paint_default(cv: &mut Canvas, v: &FlyView) {
             cv.stroke_round(Rect { l: r.l - 2, t: r.t - 2, r: r.r + 2, b: r.b + 2 }, brad + 2.0, a(tk.fg));
         }
     };
-    button(cv, Btn::Open, "Open", true, true, 0.0);
-    button(cv, Btn::Snooze, "Snooze 1 h", false, true, 0.0);
+    button(cv, Btn::Open, v.open_label(), true, true, 0.0);
+    button(cv, Btn::Snooze, v.snooze_label(), false, true, 0.0);
     let end_label = match v.outcome {
         Some(Outcome::Ended) => "Ended",
         Some(Outcome::Refused) => "Windows said no",
@@ -448,6 +607,8 @@ struct Fly {
     outcome: Option<(Outcome, Instant)>,
     tracking: bool,
     pid: Option<u32>,
+    /// The culprit program's icon (read once per incident).
+    icon: Option<ProcIcon>,
     reduced: bool,
     /// Light or dark as of the last `show` (read here, not through the app pointer: `show` holds `&mut App`).
     dark: bool,
@@ -520,8 +681,36 @@ pub fn is_open() -> bool {
 
 /// Show an incident. Returns false when it was not shown (snoozed): the caller does nothing else.
 pub fn show(a: &mut App, d: Incident) -> bool {
+    show_with(a, d, None)
+}
+
+/// Ask whether to end `name` (the tray popup's End task) the 2.32 looks' way: the flyout with
+/// Cancel / Location / hold-to-end. False when the look is one of the original three (the caller
+/// asks with a message box) or the window could not be made.
+pub fn confirm_end(a: &mut App, pid: u32, name: &str) -> bool {
+    if !crate::look::current().is_new() {
+        return false;
+    }
     let now = crate::insights::unix_ms();
-    if now < SNOOZE_UNTIL.load(std::sync::atomic::Ordering::Relaxed) {
+    let d = Incident {
+        key: "",
+        kind: "End task".into(),
+        tone: Tone::Bad,
+        headline: format!("End \"{}\"?", name),
+        detail: format!("PID {}. Any unsaved data in this program will be lost.", pid),
+        culprit: Some(name.to_string()),
+        start_ms: now,
+        end_ms: Some(now),
+        series: Vec::new(),
+        confirm: true,
+    };
+    show_with(a, d, Some(pid))
+}
+
+/// `show` with the culprit's PID given (a confirmation knows it; an incident looks it up).
+fn show_with(a: &mut App, d: Incident, known_pid: Option<u32>) -> bool {
+    let now = crate::insights::unix_ms();
+    if !d.confirm && now < SNOOZE_UNTIL.load(std::sync::atomic::Ordering::Relaxed) {
         return true; // snoozed: swallowed on purpose, not the balloon's job either
     }
     let look = crate::look::current();
@@ -531,20 +720,28 @@ pub fn show(a: &mut App, d: Incident) -> bool {
     let dpi = tb_dpi.max(96);
     let scale = dpi as f32 / 96.0;
     let (w, h) = ((we as f32 * scale).round() as i32, (he as f32 * scale).round() as i32);
-    let pos = crate::popup::place_gap(a, w, h, GAP).unwrap_or_else(|| {
+    let mut pos = crate::popup::place_gap(a, w, h, GAP).unwrap_or_else(|| {
         let mut work: RECT = unsafe { std::mem::zeroed() };
         unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut _ as _, 0) };
         (work.right - w - GAP, work.bottom - h - GAP)
     });
+    if d.confirm {
+        pos = clear_of_popup(a, pos, w, h);
+    }
     // The culprit's PID, from the process lists of the latest sample.
-    let pid = d.culprit.as_deref().and_then(|name| {
-        let s = &a.m.snap;
-        s.top_cpu.iter().chain(&s.top_io).chain(&s.top_mem).find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.pid)
+    let pid = known_pid.or_else(|| {
+        d.culprit.as_deref().and_then(|name| {
+            let s = &a.m.snap;
+            s.top_cpu.iter().chain(&s.top_io).chain(&s.top_mem).find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.pid)
+        })
     });
+    // The program's own icon for the culprit tile (once per incident).
+    let icon = pid.and_then(crate::popup::image_path).and_then(|p| load_icon(&p));
     unsafe {
         if let Some(f) = fly() {
             f.d = d;
             f.pid = pid;
+            f.icon = icon;
             f.dpi = dpi;
             f.scale = scale;
             f.w = w;
@@ -602,6 +799,7 @@ pub fn show(a: &mut App, d: Incident) -> bool {
                 outcome: None,
                 tracking: false,
                 pid,
+                icon,
                 reduced: reduced_motion(),
                 dark: a.dark,
             });
@@ -616,6 +814,30 @@ pub fn show(a: &mut App, d: Incident) -> bool {
     }
     crate::sounds::play(crate::looks::SoundEvent::Incident);
     true
+}
+
+/// Where a confirmation goes so it does not cover the tray popup it was asked from: just above the
+/// popup (12 px gap), else beside it.
+fn clear_of_popup(a: &App, pos: (i32, i32), w: i32, h: i32) -> (i32, i32) {
+    unsafe {
+        let mut p: RECT = std::mem::zeroed();
+        if a.popup.is_null() || IsWindowVisible(a.popup) == 0 || GetWindowRect(a.popup, &mut p) == 0 {
+            return pos;
+        }
+        let hit = pos.0 < p.right && pos.0 + w > p.left && pos.1 < p.bottom && pos.1 + h > p.top;
+        if !hit {
+            return pos;
+        }
+        let mut work: RECT = std::mem::zeroed();
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut _ as _, 0);
+        let x = (p.right - w).clamp(work.left, (work.right - w).max(work.left));
+        let above = p.top - GAP - h;
+        if above >= work.top {
+            (x, above)
+        } else {
+            ((p.left - GAP - w).max(work.left), (p.bottom - h).clamp(work.top, (work.bottom - h).max(work.top)))
+        }
+    }
 }
 
 /// Close it now (look changed, settings turned it off).
@@ -676,6 +898,8 @@ impl Fly {
             outcome: self.outcome.map(|(o, _)| o),
             can_end: self.can_end(),
             reduced: self.reduced,
+            icon: self.icon.as_ref(),
+            confirm: self.d.confirm,
         };
         if !crate::looks::paint_flyout(&mut self.cv, look, &v) {
             paint_default(&mut self.cv, &v);
@@ -721,6 +945,11 @@ impl Fly {
     }
 
     fn open(&mut self) {
+        if self.d.confirm {
+            // Cancel.
+            self.dismiss();
+            return;
+        }
         let key = self.d.key;
         self.dismiss();
         if let Some(a) = crate::app::app() {
@@ -730,6 +959,14 @@ impl Fly {
     }
 
     fn snooze(&mut self) {
+        if self.d.confirm {
+            // Location: show the program in Explorer, the flyout stays for the decision.
+            if let Some(p) = self.pid.and_then(crate::popup::image_path) {
+                crate::util::shell_open("explorer.exe", Some(&format!("/select,\"{}\"", p)));
+            }
+            self.pressed = None;
+            return;
+        }
         SNOOZE_UNTIL.store(crate::insights::unix_ms() + SNOOZE_MS, std::sync::atomic::Ordering::Relaxed);
         crate::sounds::play(crate::looks::SoundEvent::Snooze);
         self.outcome = Some((Outcome::Snoozed, Instant::now()));
@@ -965,6 +1202,7 @@ mod tests {
             start_ms: 1_700_000_000_000,
             end_ms: Some(1_700_000_180_000),
             series: (0..180).map(|i| (i as f32 / 180.0).min(0.97)).collect(),
+            confirm: false,
         }
     }
 

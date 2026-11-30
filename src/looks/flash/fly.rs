@@ -101,7 +101,13 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
     let (hf, ht) = cv.fit_text(&[cond(px(s, 26.0)), cond(px(s, 22.0)), cond(px(s, 18.0))], &head, hw);
     cv.text(hf, &ht, pad, px(s, 25.0), a(ink));
     let hh = cv.measure(hf, "Ag").1;
-    let sub = if d.detail.is_empty() { times_text(d) } else { d.detail.clone() };
+    let sub = if v.confirm {
+        "Hold End task for a second to confirm".to_string()
+    } else if d.detail.is_empty() {
+        times_text(d)
+    } else {
+        d.detail.clone()
+    };
     let sf = mono(px(s, 11.5), false);
     let sub = cv.ellipsize(sf, &sub, card.w() - 2 * pad);
     cv.text(sf, &sub, pad, px(s, 25.0) + hh + px(s, 1.0), a(ink));
@@ -111,7 +117,9 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
     let (bw, gp) = (px(s, 3.0).max(2), px(s, 1.0).max(1));
     let cols = ((sp.w() + gp) / (bw + gp)).max(1);
     let len = d.series.len();
-    if len > 1 {
+    if v.confirm {
+        v.note(cv, mono(px(s, 11.5), false), sp, a(plate));
+    } else if len > 1 {
         let peak = d.series.iter().cloned().fold(0.0f32, f32::max).max(0.05);
         for i in 0..cols {
             let (a0, a1) = (i as usize * len / cols as usize, ((i as usize + 1) * len / cols as usize).max(i as usize * len / cols as usize + 1).min(len));
@@ -123,10 +131,12 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
         }
     }
     cv.fill_rect(rect(sp.l, sp.b, sp.r, sp.b + 1), a(plate));
-    let lf = mono(px(s, 10.0), true);
-    cv.text(lf, "-3 MIN", pad, sp.b + px(s, 4.0), a(ink));
-    let now = "NOW";
-    cv.text_right(lf, now, card.r - pad, sp.b + px(s, 4.0), a(ink));
+    if !v.confirm {
+        let lf = mono(px(s, 10.0), true);
+        cv.text(lf, "-3 MIN", pad, sp.b + px(s, 4.0), a(ink));
+        let now = "NOW";
+        cv.text_right(lf, now, card.r - pad, sp.b + px(s, 4.0), a(ink));
+    }
 
     // The culprit plate: avatar, name, times.
     let cp = rect(pad, px(s, 123.0), card.r - pad, px(s, 145.0));
@@ -141,9 +151,14 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
         let av = px(s, 14.0);
         let col = crate::popup::avatar_col(name);
         let ar = rect(tx, mid - av / 2, tx + av, mid + av / 2);
-        cv.fill_rect(ar, a(col));
-        let ini: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-        centred(cv, mono(px(s, 10.0), true), &ini, ar, a(tk.on(col)));
+        if v.icon.is_some() {
+            cv.fill_rect(ar, a(tk.fg));
+            v.paint_icon(cv, rect(ar.l + 1, ar.t + 1, ar.r - 1, ar.b - 1), pop);
+        } else {
+            cv.fill_rect(ar, a(col));
+            let ini: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            centred(cv, mono(px(s, 10.0), true), &ini, ar, a(tk.on(col)));
+        }
         tx = ar.r + px(s, 8.0);
         let nf = mono(px(s, 11.5), true);
         let nm = cv.ellipsize(nf, name, (cp.r - px(s, 8.0) - ttw - px(s, 10.0)) - tx);
@@ -201,8 +216,8 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
             stp_outline(cv, q, bn + 1, 2, a(plate));
         }
     };
-    button(cv, Btn::Open, &lab("Open"), 0, true, 0.0);
-    button(cv, Btn::Snooze, &lab("Snooze 1 h"), 1, true, 0.0);
+    button(cv, Btn::Open, &lab(v.open_label()), 0, true, 0.0);
+    button(cv, Btn::Snooze, &lab(v.snooze_label()), 1, true, 0.0);
     let end_label = match v.outcome {
         Some(Outcome::Ended) => "Ended",
         Some(Outcome::Refused) => "Windows said no",

@@ -209,7 +209,7 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
     let l0 = Rect { l: lay.head.l, t: s(36.0), r: lay.head.r, b: s(36.0) + lh(cv, f.small) };
     wipe(cv, l0, typed(v, 0), |cv| {
         let w = cv.text(f.bold, "$", l0.l, l0.t, a(k.lime));
-        cv.text(f.small, &format!(" rm-watch --incident {}", d.kind.to_lowercase()), l0.l + w, l0.t, a(k.dim));
+        cv.text(f.small, &format!(" rm-watch --incident {}", d.kind.to_lowercase().replace(' ', "-")), l0.l + w, l0.t, a(k.dim));
     });
 
     // Log line 1: the headline, hanging under its [SEV] tag.
@@ -226,6 +226,17 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
     // Log line 2: the history, block characters in the metric's colour, its peak on the right.
     let hist = Rect { l: lay.head.l, t: lay.spark.t, r: lay.head.r, b: lay.spark.b + s(14.0) };
     wipe(cv, hist, typed(v, 2), |cv| {
+        if v.confirm {
+            // The warning takes the history's place, as a log line.
+            let w = cv.text(f.bold, "[warn]", lay.head.l, lay.spark.t, a(tone));
+            let r = Rect { l: lay.head.l + w + s(6.0), r: lay.head.r, t: lay.spark.t, b: lay.spark.b + s(10.0) };
+            let lines = crate::render::wrap_lines(f.small, &d.detail, r.w(), 3);
+            let nh = lh(cv, f.small);
+            for (i, l) in lines.iter().enumerate() {
+                cv.text(f.small, l, r.l, r.t + i as i32 * nh, a(k.dim));
+            }
+            return;
+        }
         let th = cv.measure(f.caps, "Ag").1;
         cv.text(f.caps, &d.kind.to_lowercase(), lay.head.l, (lay.spark.t + lay.spark.b) / 2 - th / 2, a(k.dim));
         blocks(cv, lay.spark, &d.series, matches!(d.tone, Tone::Bad | Tone::Warn), &k, sc, &a);
@@ -246,11 +257,17 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
     let row = Rect { l: lay.avatar.l, t: lay.avatar.t, r: lay.times.r, b: lay.avatar.b };
     wipe(cv, row, typed(v, 3), |cv| {
         if let Some(name) = &d.culprit {
-            let col = crate::popup::avatar_col(name);
-            cv.fill_rect(lay.avatar, a(col));
-            let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            let ih = lh(cv, f.caps);
-            cv.text_center(f.caps, &initial, (lay.avatar.l + lay.avatar.r) / 2, (lay.avatar.t + lay.avatar.b) / 2 - ih / 2, a(k.ground));
+            if v.icon.is_some() {
+                cv.fill_rect(lay.avatar, a(k.well));
+                cv.stroke_round(lay.avatar, 0.0, a(k.line));
+                v.paint_icon(cv, Rect { l: lay.avatar.l + 1, t: lay.avatar.t + 1, r: lay.avatar.r - 1, b: lay.avatar.b - 1 }, pop);
+            } else {
+                let col = crate::popup::avatar_col(name);
+                cv.fill_rect(lay.avatar, a(col));
+                let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                let ih = lh(cv, f.caps);
+                cv.text_center(f.caps, &initial, (lay.avatar.l + lay.avatar.r) / 2, (lay.avatar.t + lay.avatar.b) / 2 - ih / 2, a(k.ground));
+            }
             let who = cv.ellipsize(f.bold, &format!("culprit {name}"), lay.culprit.w());
             let nh = lh(cv, f.bold);
             cv.text(f.bold, &who, lay.culprit.l, (lay.culprit.t + lay.culprit.b) / 2 - nh / 2, a(k.fg));
@@ -269,8 +286,9 @@ pub fn flyout(cv: &mut Canvas, v: &FlyView) -> bool {
     if cmd_a > 0.0 {
         let ac = |c: Rgba| a(al(c, cmd_a));
         let snoozed = v.outcome == Some(Outcome::Snoozed);
-        command(cv, v, lay.open, "[ open ]", k.lime, Btn::Open, true, 0.0, &ac);
-        command(cv, v, lay.snooze, if snoozed { "[ snoozed 1h ]" } else { "[ snooze 1h ]" }, k.fg, Btn::Snooze, !snoozed, 0.0, &ac);
+        command(cv, v, lay.open, if v.confirm { "[ cancel ]" } else { "[ open ]" }, k.lime, Btn::Open, true, 0.0, &ac);
+        let snz = if v.confirm { "[ location ]" } else if snoozed { "[ snoozed 1h ]" } else { "[ snooze 1h ]" };
+        command(cv, v, lay.snooze, snz, k.fg, Btn::Snooze, !snoozed, 0.0, &ac);
         let name = d.culprit.as_deref().unwrap_or("task");
         let label = match v.outcome {
             Some(Outcome::Ended) => format!("[done] {name} ended"),
