@@ -3557,7 +3557,7 @@ mod tests {
         each_look(|look, dpi, f| {
             let s = |v: i32| (v * dpi as i32 + 48) / 96;
             let ctx = |what: &str| format!("{look:?} {dpi} dpi: {what}");
-            let up = |t: &str| if look == Look::Bento { t.to_string() } else { t.to_uppercase() };
+            let up = |t: &str| if look.family() == Look::Bento { t.to_string() } else { t.to_uppercase() };
             // Sort tabs (60 DIP when the Processes card is narrow): dot, gap, label.
             for t in SORTS {
                 assert!(whole(&[f.small, f.tiny], t, s(60) - s(6) - s(5 + 4)), "{}", ctx(t));

@@ -326,11 +326,16 @@ pub fn reposition(a: &mut App) {
 /// Where a `w`×`h` box goes next to the taskbar strip: the hover popup's spot.
 /// The update window uses it too, so both sit in the same place.
 pub fn place(a: &App, w: i32, h: i32) -> Option<(i32, i32)> {
+    place_gap(a, w, h, 5)
+}
+
+/// `place` with `tg` px between the box and the taskbar strip it sits next to. The incident flyout
+/// and the 2.32 looks' unlock toast use 12 px (`flyout::GAP`), the details popup 5.
+pub fn place_gap(a: &App, w: i32, h: i32, tg: i32) -> Option<(i32, i32)> {
     let (anchor, tb, _) = a.anchor()?;
     let g = sc(a, 10.0);
-    // Taskbar side: a fixed 5 px at every DPI (the 100% look), so the popup
+    // Taskbar side: a fixed gap at every DPI (the 100% look), so the box
     // sits close to the strip it opened from.
-    let tg = 5;
     let center = POINT { x: (anchor.l + anchor.r) / 2, y: (anchor.t + anchor.b) / 2 };
     let work = crate::taskbar::monitor_info(unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) })
         .map_or(tb.work, |m| m.1);
@@ -708,8 +713,12 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let pad = sc(PAD);
     let gap = sc(GAP);
     let right = c.w - pad;
-    let rad = 10.0 * scale;
+    let rad = if tk.look.is_new() { crate::looks::popup_style(tk.look).radius.map_or(10.0, |r| r as f32) * scale } else { 10.0 * scale };
     c.clear(pal.bg);
+    if tk.look.is_new() {
+        let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Popup, rect: Rect { l: 0, t: 0, r: c.w, b: c.h }, tk: &tk, scale, t: 0.0, reduced: true };
+        crate::looks::decor(c, tk.look, &ctx);
+    }
 
     // ---- header: logo + name, range control, uptime (clock icon), battery
     // Two lines beside the logo: "Resource Monitor" over "by Emulsion Labs".
@@ -1416,6 +1425,29 @@ pub(crate) fn proc_menu(pid: u32) {
         },
         _ => {}
     }
+}
+
+/// End a process the user already confirmed (the flyout's hold-to-confirm). Same checks as the
+/// menu's End task: the PID must still be that program. Returns whether Windows let it end.
+pub(crate) fn end_task_confirmed(pid: u32, name: &str) -> bool {
+    if let Some(p) = image_path(pid) {
+        let stem = std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        if !stem.eq_ignore_ascii_case(name) {
+            return false;
+        }
+    }
+    let ok = unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        !h.is_null() && {
+            let r = TerminateProcess(h, 1);
+            CloseHandle(h);
+            r != 0
+        }
+    };
+    if let Some(a) = crate::app::app() {
+        a.ach_task_ended(ok);
+    }
+    ok
 }
 
 fn end_task(owner: HWND, pid: u32, name: &str) {

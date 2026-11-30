@@ -32,6 +32,28 @@ pub enum Kind {
     Fade,
 }
 
+/// One frame of a transition, as the looks' own transitions (`looks::*::KIT.transition_frame`) see
+/// it: draw the blend of `old` and `new` into `buf` (the canvas, `stride` pixels per row) over
+/// `region`. `old` / `new` are `w * h` premultiplied BGRA pixels of the region, row-major.
+#[allow(dead_code)] // read by the look painters
+pub struct Frame<'a> {
+    pub buf: &'a mut [u32],
+    pub stride: usize,
+    pub region: Rect,
+    pub w: usize,
+    pub h: usize,
+    pub old: &'a [u32],
+    pub new: &'a [u32],
+    /// Linear progress 0..1.
+    pub t: f32,
+    /// +1 from the navigation side, -1 mirrored.
+    pub dir: i32,
+    /// Device scale (dpi / 96).
+    pub scale: f32,
+    /// Panels of the new page (client pixels), reading order.
+    pub panels: &'a [Rect],
+}
+
 pub struct PageTrans {
     pub kind: Kind,
     start: Instant,
@@ -187,7 +209,10 @@ impl PageTrans {
     /// page settles 8 epx down to 0 as the panel lifts off.
     pub fn page_dy(&self) -> i32 {
         match self.kind {
-            Kind::Look(Transition::Splash) => {
+            Kind::Look(tr) if tr.look().and_then(|l| crate::looks::transition_dy(l, self.t(), self.scale)).is_some() => {
+                tr.look().and_then(|l| crate::looks::transition_dy(l, self.t(), self.scale)).unwrap_or(0)
+            }
+            Kind::Look(tr) if tr.base() == Transition::Splash => {
                 let p = span(self.t(), SPLASH_OUT, 1.0);
                 if p <= 0.0 {
                     return 0;
@@ -228,10 +253,24 @@ impl PageTrans {
                     }
                 }
             }
-            Kind::Look(Transition::Splash) => self.splash(buf, s, w, h, t, tk),
-            Kind::Look(Transition::Flap) => self.flap(buf, s, w, h, t, tk),
-            Kind::Look(Transition::Boot) => self.boot(buf, s, w, h, t, tk),
+            Kind::Look(tr) => {
+                if !self.custom(buf, s, w, h, t, tk, tr) {
+                    match tr.base() {
+                        Transition::Splash => self.splash(buf, s, w, h, t, tk),
+                        Transition::Flap => self.flap(buf, s, w, h, t, tk),
+                        _ => self.boot(buf, s, w, h, t, tk),
+                    }
+                }
+            }
         }
+    }
+
+    /// A 2.32 look's own transition; false = the caller plays the family's.
+    #[allow(clippy::too_many_arguments)]
+    fn custom(&self, buf: &mut [u32], s: usize, w: usize, h: usize, t: f32, tk: &Tokens, tr: Transition) -> bool {
+        let Some(look) = tr.look() else { return false };
+        let mut f = Frame { buf, stride: s, region: self.region, w, h, old: &self.old, new: &self.new, t, dir: self.dir, scale: self.scale, panels: &self.panels };
+        crate::looks::transition_frame(look, &mut f, tk)
     }
 
     // -------------------------------------------------------------- Bento
@@ -549,10 +588,12 @@ mod tests {
 
     #[test]
     fn every_transition_starts_old_and_ends_new() {
-        for kind in [Kind::Fade, Kind::Look(Transition::Splash), Kind::Look(Transition::Flap), Kind::Look(Transition::Boot)] {
+        let mut kinds = vec![Kind::Fade];
+        kinds.extend(crate::look::Look::ALL.iter().map(|l| Kind::Look(l.transition().0)));
+        for kind in kinds {
             let end = run(kind, 1.0);
             assert!(end.iter().all(|p| *p == 0xFF99_9999), "{:?} ends on the new page", kind);
-            if kind != Kind::Look(Transition::Boot) {
+            if !matches!(kind, Kind::Look(tr) if tr.base() == Transition::Boot) {
                 let start = run(kind, 0.0);
                 assert!(start.iter().all(|p| *p == 0xFF11_1111), "{:?} starts on the old page", kind);
             }

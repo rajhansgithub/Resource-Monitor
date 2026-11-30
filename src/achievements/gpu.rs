@@ -106,6 +106,8 @@ pub struct Coin<'a> {
     pub age_px: u32,
     /// Anti-aliasing: samples per pixel, 1, 2 or 4 (rotated grid), averaged in the shader (`uP4`).
     pub ss: u8,
+    /// The look's finish pass (`coinfx`), run on the frame read back. `CoinFx::NONE` = the exact plain coin.
+    pub fx: crate::looks::CoinFx,
 }
 
 /// Side of the coin's ring and back text masks.
@@ -283,6 +285,12 @@ pub fn render_batch(items: &[Params], out: &mut Vec<Vec<u32>>) -> bool {
         match res {
             Ok(()) => {
                 RENDER_FAILS.store(0, Ordering::Relaxed);
+                // The look's coin finish (CPU, on the frame just read back); `NONE` leaves every pixel alone.
+                for (p, o) in items.iter().zip(out.iter_mut()) {
+                    if let Some(c) = p.coin.filter(|c| p.layer == 0 && !c.fx.is_none()) {
+                        super::coinfx::apply(o, p.size_px, &c.fx, p.time_s, p.seed);
+                    }
+                }
                 return true;
             }
             Err(Fail::NotReady) => return false,
@@ -857,7 +865,7 @@ impl Gpu {
                         icon_mask: None,
                         detail_mask: None,
                         layer,
-                        coin: Some(Coin { yaw: 0.0, pitch: 0.0, ext: 1.0, ring: p.coin.and_then(|c| c.ring), back: None, age_px: 0, ss: 1 }),
+                        coin: Some(Coin { yaw: 0.0, pitch: 0.0, ext: 1.0, ring: p.coin.and_then(|c| c.ring), back: None, age_px: 0, ss: 1, fx: crate::looks::CoinFx::NONE }),
                     });
                 }
             }
@@ -1331,7 +1339,7 @@ mod tests {
             icon_mask: Some(&ic),
             detail_mask: None,
             layer: 0,
-            coin: Some(Coin { yaw, pitch, ext: 1.24, ring: Some(&ring), back: Some(&ring), age_px: 0, ss }),
+            coin: Some(Coin { yaw, pitch, ext: 1.24, ring: Some(&ring), back: Some(&ring), age_px: 0, ss, fx: crate::looks::CoinFx::NONE }),
         };
         let old = [0.85, 0.4, 1.0];
         let a = render(&mut gpu, &ALL.map(|m| coin(m, 9.0, 28.0, -16.0, [0.0; 3], PX, 4)));

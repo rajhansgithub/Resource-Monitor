@@ -175,6 +175,10 @@ pub struct Settings {
     pub insights: bool,
     /// Tray notifications from Insights (sleep verdict on wake, big incidents).
     pub insight_toasts: bool,
+    /// 1 = incidents and unlocks use the Windows notification even in the newer looks (which draw their own flyout).
+    pub native_toasts: bool,
+    /// UI sounds (Settings > Appearance); off by default.
+    pub ui_sounds: bool,
     /// Bag Guard: hibernate when the lid is shut on battery and the PC keeps draining fast.
     pub bag_guard: bool,
     /// Alerts (tray notifications). 0 disables a rule.
@@ -263,6 +267,8 @@ impl Default for Settings {
             achievements: true,
             insights: true,
             insight_toasts: true,
+            native_toasts: false,
+            ui_sounds: false,
             bag_guard: false,
             alerts: true,
             alert_cpu_pct: 95.0,
@@ -467,6 +473,8 @@ impl Settings {
                 "achievements" => self.achievements = parse_bool(v).unwrap_or(self.achievements),
                 "insights" => self.insights = parse_bool(v).unwrap_or(self.insights),
                 "insight_toasts" => self.insight_toasts = parse_bool(v).unwrap_or(self.insight_toasts),
+                "native_toasts" => self.native_toasts = parse_bool(v).unwrap_or(self.native_toasts),
+                "ui_sounds" => self.ui_sounds = parse_bool(v).unwrap_or(self.ui_sounds),
                 "bag_guard" => self.bag_guard = parse_bool(v).unwrap_or(self.bag_guard),
                 "alert_cpu_pct" => self.alert_cpu_pct = v.parse().unwrap_or(self.alert_cpu_pct),
                 "alert_ram_pct" => self.alert_ram_pct = v.parse().unwrap_or(self.alert_ram_pct),
@@ -670,7 +678,7 @@ impl Settings {
              # seconds a CPU/RAM level must last\nalert_secs = {}\nalert_disk_free_pct = {}\nalert_battery_pct = {}\nalert_cap = {}\n\n\
              # 1 = keep the achievements (counts real use only)\nachievements = {}\n\n\
              # Insights: incident cards, sleep verdict, held back, before/after, ghost memory\n\
-             insights = {}\ninsight_toasts = {}\n# 1 = hibernate a lid-shut laptop that keeps draining on battery\nbag_guard = {}\n\n",
+             insights = {}\ninsight_toasts = {}\n# 1 = use the Windows notification for incidents and unlocks even in the newer looks\nnative_toasts = {}\n# 1 = short UI sounds (Settings > Appearance)\nui_sounds = {}\n# 1 = hibernate a lid-shut laptop that keeps draining on battery\nbag_guard = {}\n\n",
             b(self.alerts),
             self.alert_cpu_pct,
             self.alert_ram_pct,
@@ -681,6 +689,8 @@ impl Settings {
             b(self.achievements),
             b(self.insights),
             b(self.insight_toasts),
+            b(self.native_toasts),
+            b(self.ui_sounds),
             b(self.bag_guard)
         ));
         for (k, v) in &self.stacked_on {
@@ -691,7 +701,7 @@ impl Settings {
         }
         o.push_str(&format!("\n# Monitor page: 1 = processes grouped by app\nproc_groups = {}\n", b(self.proc_groups)));
         if let Some(l) = self.look {
-            o.push_str(&format!("\n# Look of every window: lime | tactile | bento\nlook = {}\n", l.key()));
+            o.push_str(&format!("\n# Look of every window: lime | tactile | bento | lime_up | tactile_up | bento_up | hud | flash\nlook = {}\n", l.key()));
         }
         o.push_str(&format!(
             "\n# Modules (Settings > Modules): 1 = Bluetooth devices on the Monitor page;\n# 1 = the AirPods and Beats add-on may run once installed\nmod_bluetooth = {}\nmod_bt_extras = {}\n",

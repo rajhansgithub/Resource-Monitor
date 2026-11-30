@@ -1223,12 +1223,12 @@ fn cell(cv: &mut Canvas, r: Rect, on: bool, tk: &Tokens, k: f32) {
     if r.is_empty() {
         return;
     }
-    let rad = match tk.bars {
+    let rad = match tk.bars.base() {
         Bars::Pill => (2.2 * k).min(r.w() as f32 / 2.0).min(r.h() as f32 / 2.0),
         Bars::Ladder => k.min(1.5),
-        Bars::Dots => 0.0,
+        _ => 0.0,
     };
-    let track = match tk.bars {
+    let track = match tk.bars.base() {
         Bars::Dots => tk.off.with_a(90),
         _ => tk.track,
     };
@@ -1237,7 +1237,7 @@ fn cell(cv: &mut Canvas, r: Rect, on: bool, tk: &Tokens, k: f32) {
         return;
     }
     let col = tk.accent_fill;
-    match tk.bars {
+    match tk.bars.base() {
         Bars::Ladder => {
             cv.fill_round(inflate(r, 1), rad + 1.0, col.with_a(70));
             cv.fill_round(r, rad, col);
@@ -1250,6 +1250,6 @@ fn cell(cv: &mut Canvas, r: Rect, on: bool, tk: &Tokens, k: f32) {
                 t += band + 1;
             }
         }
-        Bars::Pill => cv.fill_round(r, rad, col),
+        _ => cv.fill_round(r, rad, col),
     }
 }

@@ -134,6 +134,35 @@ pub struct Card {
 }
 
 impl Card {
+    /// What the newer looks' flyout shows for this card: the kind, the sentence, the culprit and the
+    /// last three minutes of the metric behind it (read from `ring` when the card is made, so it ends
+    /// at the incident).
+    pub fn incident(&self, ring: &Ring) -> crate::flyout::Incident {
+        let (field, scale) = match self.kind {
+            Kind::Disk | Kind::DiskError => (Field::Disk, 100.0),
+            Kind::Ram => (Field::Ram, 100.0),
+            Kind::GpuHot => (Field::GpuTemp, 100.0),
+            Kind::Stutter => (Field::LateMs, 2000.0),
+            _ => (Field::Cpu, 100.0),
+        };
+        let series = ring.series(field, 180).into_iter().map(|v| if v.is_finite() { (v / scale).clamp(0.0, 1.0) } else { 0.0 }).collect();
+        let (from, to) = (self.t_ms.saturating_sub(30_000), self.t_ms + self.dur_s as u64 * 1000 + 5_000);
+        let culprit = match self.kind {
+            Kind::Disk | Kind::DiskError => ring.top_io(from, to).map(|(n, _)| n),
+            _ => ring.top_cpu(from, to, 1).into_iter().find(|(_, v)| *v >= 5.0).map(|(n, _)| n),
+        };
+        crate::flyout::Incident {
+            key: "incidents",
+            kind: self.kind.short().to_string(),
+            tone: if self.bad { Tone::Bad } else { Tone::Warn },
+            headline: if self.away { format!("While you were away: {}", self.what) } else { self.what.clone() },
+            detail: self.more.clone(),
+            culprit,
+            start_ms: self.t_ms,
+            end_ms: (self.dur_s > 0).then(|| self.t_ms + self.dur_s as u64 * 1000),
+            series,
+        }
+    }
     /// "14:02. CPU held at 97% for 3 min. MsMpEng 38%, disk 100%."
     pub fn title(&self) -> String {
         join_sentence(&time::hhmm(self.t_ms), &self.what, &self.more)
@@ -641,7 +670,8 @@ impl Incidents {
             detail,
         };
         if card.away && primary != Kind::Stutter && dur_s >= AWAY_TOAST_MIN_S {
-            self.queue(Notice { key: "incidents", title: "While you were away".into(), text: card.title() });
+            let fly = Some(card.incident(ring));
+            self.queue(Notice { key: "incidents", title: "While you were away".into(), text: card.title(), fly });
         }
         self.add_card(card);
     }
@@ -728,7 +758,7 @@ impl Incidents {
             detail: cut(detail, 200),
         };
         let notice = (event_toasts(k) && now_ms.saturating_sub(t_ms) <= DAY_MS)
-            .then(|| Notice { key: "incidents", title: card.what.clone(), text: card.title() });
+            .then(|| Notice { key: "incidents", title: card.what.clone(), text: card.title(), fly: Some(card.incident(ring)) });
         self.last_end[k as usize] = Some(t_s);
         self.add_card(card);
         // Only toast a card that was kept: an old one dropped at once by the 60-card cap is

@@ -334,7 +334,7 @@ pub fn notice_for(n: &Night) -> Option<Notice> {
     }
     let (tone, text) = verdict(n);
     let title = if tone == Tone::Bad { "Battery drained while asleep" } else { "Sleep verdict" };
-    Some(Notice { key: "sleep", title: title.into(), text })
+    Some(Notice { key: "sleep", title: title.into(), text, fly: None })
 }
 
 /// Field lookup by several candidate names, ignoring case; empty values count as missing.

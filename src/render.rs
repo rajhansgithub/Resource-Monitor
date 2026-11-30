@@ -476,8 +476,13 @@ impl Canvas {
         if data.is_empty() || r.is_empty() {
             return;
         }
+        let look = crate::look::current();
+        // The 2.32 looks may draw their own chart (`looks::*::KIT.spark`).
+        if look.is_new() && crate::looks::spark(self, look, r, data, c, down) {
+            return;
+        }
         // Lime Terminal draws history as dot-matrix columns.
-        if crate::look::current() == crate::look::Look::Lime {
+        if look.family() == crate::look::Look::Lime {
             return self.spark_dots(r, data, c, down);
         }
         let n = data.len();
@@ -525,7 +530,13 @@ impl Canvas {
     /// ghosts (LED / LCD segments that are off), Bento draws it plain.
     /// Returns the width like `text`.
     pub fn numeral(&mut self, font: HFONT, s: &str, x: i32, y: i32, c: Rgba) -> i32 {
-        if crate::look::current() != crate::look::Look::Bento && s.chars().any(|ch| ch.is_ascii_digit()) {
+        let look = crate::look::current();
+        if look.is_new() {
+            if let Some(w) = crate::looks::numeral(self, look, font, s, x, y, c) {
+                return w;
+            }
+        }
+        if look.family() != crate::look::Look::Bento && s.chars().any(|ch| ch.is_ascii_digit()) {
             let ghost: String = s.chars().map(|ch| if ch.is_ascii_digit() { '8' } else { ch }).collect();
             // No outline around the ghosts (the widget outlines text on a clear taskbar).
             let halo = self.halo.take();
@@ -548,7 +559,11 @@ impl Canvas {
             return;
         }
         let frac = frac.clamp(0.0, 1.0);
-        match crate::look::current() {
+        let look = crate::look::current();
+        if look.is_new() && crate::looks::meter(self, look, r, frac, c, track) {
+            return;
+        }
+        match look.family() {
             crate::look::Look::Lime => {
                 // One row of dots for thin bars, two for tall ones.
                 let rows = if r.h() >= 10 { 2 } else { 1 };
@@ -577,7 +592,7 @@ impl Canvas {
                     self.fill_round(Rect { l: x0, r: x1.max(x0 + 1), ..r }, 1.0, if k < lit { c } else { track });
                 }
             }
-            crate::look::Look::Bento => {
+            _ => {
                 let rad = r.h() as f32 / 2.0;
                 self.fill_round(r, rad, track);
                 let w = (r.w() as f32 * frac).round() as i32;
@@ -620,7 +635,11 @@ impl Canvas {
     /// Lime draws it as a ring of dots, Tactile as LED segments, Bento smooth.
     /// Only pixels in the ring's annulus are visited.
     pub fn ring(&mut self, cx: f32, cy: f32, r: f32, thick: f32, frac: f32, c: Rgba) {
-        self.ring_in(cx, cy, r, thick, frac, c, crate::look::current());
+        let look = crate::look::current();
+        if look.is_new() && crate::looks::ring(self, look, crate::looks::RingSpec { cx, cy, r, thick, frac, c }) {
+            return;
+        }
+        self.ring_in(cx, cy, r, thick, frac, c, look);
     }
 
     /// `ring` in a given look (`Bento` = the plain smooth ring).
@@ -635,10 +654,10 @@ impl Canvas {
         let mid = r - half;
         let tau = std::f32::consts::TAU;
         // Segments (count, lit share of each) of the look; values snap to whole segments.
-        let seg = match look {
+        let seg = match look.family() {
             crate::look::Look::Lime => Some(((mid * tau / (thick * 1.9).max(3.0)).round().clamp(12.0, 60.0), 0.55f32)),
             crate::look::Look::Tactile => Some((24.0f32, 0.74f32)),
-            crate::look::Look::Bento => None,
+            _ => None,
         };
         let frac = match seg {
             Some((n, _)) if frac < 1.0 => (frac * n).round() / n,
@@ -1918,7 +1937,7 @@ mod tests {
     fn text_is_never_aliased() {
         use crate::look::{faces_for, Look};
         let words = ["Ethernet", "Full speed", "Try DisplayPort", "Scan", "S", "D", "GRAPHICS", "60", "1G"];
-        for look in [Look::Lime, Look::Tactile, Look::Bento] {
+        for look in Look::ALL {
             let fc = faces_for(look);
             println!("{look:?}: ui {} / mono {} / num {}", fc.ui, fc.mono, fc.num);
             for (face, weight) in [(fc.mono, 600), (fc.mono, 400), (fc.ui, 400), (fc.ui, 600), (fc.num, fc.num_weight), (fc.display, fc.title_weight)] {

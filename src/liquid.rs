@@ -1007,7 +1007,7 @@ pub fn draw(cv: &mut Canvas, d: Dev, x: f32, y: f32, k: f32, vals: [f32; 3], st:
         return;
     }
     let k = mask_k(k);
-    let ink = Ink { fg: tk.fg, panel: tk.panel, track: tk.track, fill: tk.accent_fill, warn: tk.warn, crit: tk.crit, on: tk.on_accent, dots: tk.bars == Bars::Dots };
+    let ink = Ink { fg: tk.fg, panel: tk.panel, track: tk.track, fill: tk.accent_fill, warn: tk.warn, crit: tk.crit, on: tk.on_accent, dots: tk.bars.base() == Bars::Dots };
     let mut p = Pen { cv, ox: x.round() as i32, oy: y.round() as i32, k, t, th: th.max(1.0), ink };
     let regs = regions_of(d);
     for (i, r) in regs.iter().enumerate() {

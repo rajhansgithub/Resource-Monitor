@@ -638,8 +638,13 @@ impl Overlay {
         if opacity > 1 {
             let bg = tk.bg.with_a(opacity);
             let inset = if dock && horiz { sc(4.0) } else { 0 };
-            let rad = (sc(tk.r_widget as f32) as f32).min((h - 2 * inset) as f32 / 2.0);
+            let r_w = if tk.look.is_new() { crate::looks::widget_style(tk.look).radius.unwrap_or(tk.r_widget) } else { tk.r_widget };
+            let rad = (sc(r_w as f32) as f32).min((h - 2 * inset) as f32 / 2.0);
             self.canvas.fill_round(Rect { l: 0, t: inset, r: w, b: h - inset }, rad, bg);
+            if tk.look.is_new() {
+                let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Widget, rect: Rect { l: 0, t: inset, r: w, b: h - inset }, tk: &tk, scale, t: 0.0, reduced: true };
+                crate::looks::decor(&mut self.canvas, tk.look, &ctx);
+            }
         }
         // Crisp 1px shadow behind text when there's no solid background behind it.
         self.canvas.halo = (opacity < 120).then(|| if m.dark { Rgba(0, 0, 0, 150) } else { Rgba(255, 255, 255, 170) });

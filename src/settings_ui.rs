@@ -221,6 +221,9 @@ const ID_BIG_NEXT: i32 = 912;
 const ID_BIG_HEAD: i32 = 913;
 /// + `Look::idx` (Appearance look cards).
 const ID_LOOK: i32 = 870;
+/// Appearance "UI sounds" and Alerts "Use Windows notifications" toggles (870..878 are the look cards).
+const ID_UI_SOUNDS: i32 = 890;
+const ID_NATIVE_TOASTS: i32 = 891;
 const ID_ROOM: i32 = 1000;
 const ID_SINGLE: i32 = 1100;
 /// Monitor page hit regions, + index in `Monitor::hits`.
@@ -574,7 +577,7 @@ pub(crate) struct Fonts {
     icon: HFONT,
     icon_sm: HFONT,
     /// Look card previews: (label, big number, name) faces of each look.
-    looks: [(HFONT, HFONT); 3],
+    looks: [(HFONT, HFONT); crate::look::Look::ALL.len()],
     /// Big light numerals (Bluetooth levels).
     num: HFONT,
     num_sm: HFONT,
@@ -631,7 +634,7 @@ impl Fonts {
         let fc = crate::look::faces_for(look);
         let text = fc.ui;
         let display = fc.display;
-        let mono = matches!(look, crate::look::Look::Lime);
+        let mono = look.family() == crate::look::Look::Lime;
         let (b, s, t) = if mono { (13, 11, 10) } else { (14, 12, 11) };
         let icons = pick_face("Segoe Fluent Icons", "Segoe MDL2 Assets");
         Fonts {
@@ -1245,6 +1248,8 @@ impl Ui {
             ID_WINACCENT => d.windows_accent,
             ID_INSIGHTS => d.insights,
             ID_INS_TOASTS => d.insight_toasts,
+            ID_NATIVE_TOASTS => d.native_toasts,
+            ID_UI_SOUNDS => d.ui_sounds,
             ID_BAGGUARD => d.bag_guard,
             _ if (ID_DSHOW..ID_DSHOW + MAX_DISPLAYS).contains(&id) => {
                 self.displays.get((id - ID_DSHOW) as usize).is_some_and(|(k, _, p)| d.wants_display(k, *p))
@@ -1272,6 +1277,8 @@ impl Ui {
             ID_WINACCENT => &mut d.windows_accent,
             ID_INSIGHTS => &mut d.insights,
             ID_INS_TOASTS => &mut d.insight_toasts,
+            ID_NATIVE_TOASTS => &mut d.native_toasts,
+            ID_UI_SOUNDS => &mut d.ui_sounds,
             ID_BAGGUARD => &mut d.bag_guard,
             _ => &mut d.show[m?.idx()],
         })
@@ -1578,6 +1585,8 @@ impl Ui {
                 v.push(Def::Looks);
                 v.push(Def::Heading("Mode"));
                 v.push(card("Light or dark", "Every look has a light and a dark version", vec![cell(ID_THEME, Kind::Dropdown, 200)]));
+                v.push(Def::Heading("Feedback"));
+                v.push(toggle_card("UI sounds", "Short sounds for clicks, toggles and alerts, in the voice of the look", ID_UI_SOUNDS));
                 v.push(Def::Note("Switching looks keeps your history, settings, widget position and shortcuts."));
                 v
             }
@@ -1709,6 +1718,11 @@ impl Ui {
                     self.number_card("Red from", "Values turn red from this percentage", ID_CRIT, "%"),
                     Def::Heading("Insights"),
                     gated(toggle_card("Insight notifications", "Sleep verdict on wake, crashes and driver resets", ID_INS_TOASTS), d.insights),
+                    toggle_card(
+                        "Use Windows notifications",
+                        "Incidents and unlocks use the Windows notification instead of the flyout of the newer looks",
+                        ID_NATIVE_TOASTS,
+                    ),
                 ];
                 // No battery, no battery alert (it could never fire).
                 if !self.battery {
@@ -2099,11 +2113,14 @@ impl Ui {
                     }
                 }
                 Def::Looks => {
-                    // Three cards in a row; stacked when the column is narrow.
+                    // A grid that fills the width: as many columns as fit (cards 250 px or wider), and a
+                    // count that divides the looks evenly, so no row is left half empty.
                     let gap = self.sc(ROW_GAP + 4);
-                    let n = if r - l >= self.sc(600) { 3 } else { 1 };
+                    let total = crate::look::Look::ALL.len() as i32;
+                    let fit = ((r - l + gap) / (self.sc(250) + gap)).clamp(1, total);
+                    let n = (1..=fit).rev().find(|k| total % k == 0).unwrap_or(1);
                     let cw = (r - l - gap * (n - 1)) / n;
-                    let ch = self.sc(if n == 3 { 236 } else { 200 });
+                    let ch = self.sc(if n >= 2 { 236 } else { 200 });
                     for (i, _) in crate::look::Look::ALL.iter().enumerate() {
                         let (col, row) = ((i as i32) % n, (i as i32) / n);
                         let x = l + col * (cw + gap);
@@ -2111,7 +2128,7 @@ impl Ui {
                         let rect = Rect { l: x, t, r: x + cw, b: t + ch };
                         controls.push(Control { id: ID_LOOK + i as i32, kind: Kind::Look(i as u8), rect, layer: Layer::Page, enabled: true });
                     }
-                    let rows = 3 / n;
+                    let rows = (total + n - 1) / n;
                     y += rows * ch + (rows - 1) * gap + self.sc(ROW_GAP);
                 }
                 Def::Goal => {
@@ -2639,6 +2656,7 @@ impl Ui {
             invalidate(self.hwnd);
             return false;
         }
+        crate::sounds::play(crate::looks::SoundEvent::Page);
         let from = self.indicator_y(self.page);
         // The old page, fully drawn (a running transition is finished first),
         // for the look's transition into the new one.
@@ -2947,6 +2965,19 @@ impl Ui {
         cv.clear(p.bg);
         let (vt, vb) = self.view();
         let cx0 = self.content_x();
+        let own = crate::look::tokens(self.dark);
+        if own.look.is_new() {
+            // The look's signature behind the page (no text zone: it is called before every card and control).
+            let ctx = crate::looks::DecorCtx {
+                zone: crate::looks::Zone::Page(self.page),
+                rect: Rect { l: cx0, t: vt, r: self.cw, b: vb },
+                tk: &own,
+                scale: self.dpi as f32 / 96.0,
+                t: 0.0,
+                reduced: true,
+            };
+            crate::looks::decor(cv, own.look, &ctx);
+        }
         let (_, col_r) = self.col();
         let rad = self.sc(crate::look::tokens(self.dark).r_card) as f32;
         // Bento's new page settles in a few px as the splash lifts off.
@@ -3002,6 +3033,10 @@ impl Ui {
                     }
                     cv.fill_round(r, rad, p.card);
                     cv.stroke_round(r, rad, p.card_border);
+                    if own.look.is_new() {
+                        let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &own, scale: self.dpi as f32 / 96.0, t: 0.0, reduced: true };
+                        crate::looks::decor(cv, own.look, &ctx);
+                    }
                     // Disabled text stays readable (dim); the controls show the state.
                     let (c_main, c_dim) = if *enabled { (p.fg, p.dim) } else { (p.dim, p.dim) };
                     let tx = r.l + self.sc(CARD_PAD);
@@ -3169,7 +3204,7 @@ impl Ui {
             }
         }
         let tk = crate::look::tokens(self.dark);
-        match tk.look {
+        match tk.look.family() {
             // Tactile: a lit orange LED in the key instead of a bar.
             crate::look::Look::Tactile => {
                 let d = self.sc(6) as f32;
@@ -3182,7 +3217,7 @@ impl Ui {
                 cv.fill_disc((r.r - self.sc(14)) as f32, cy as f32, d / 2.0, tk.accent_fill);
             }
             // Lime: a square block cursor.
-            crate::look::Look::Lime => {
+            _ => {
                 let (pw, ph) = (self.sc(4), self.sc(14));
                 let t = cy - ph / 2;
                 cv.fill_rect(Rect { l: r.l, t, r: r.l + pw, b: t + ph }, tk.accent);
@@ -3205,10 +3240,10 @@ impl Ui {
         let tk = crate::look::tokens(self.dark);
         // The selected row, each look its own way: Lime a dim raised strip with
         // accent text, Tactile a recessed key, Bento the inverted pill.
-        let (sel_fill, sel_ink) = match tk.look {
-            crate::look::Look::Lime => (tk.raised, tk.accent),
+        let (sel_fill, sel_ink) = match tk.look.family() {
             crate::look::Look::Tactile => (tk.well, tk.fg),
             crate::look::Look::Bento => (tk.alt, tk.alt_fg),
+            _ => (tk.raised, tk.accent),
         };
         let fill = if pressed {
             Some(p.nav_press)
@@ -3222,7 +3257,7 @@ impl Ui {
         if let Some(fl) = fill {
             cv.fill_round(r, rad4, fl);
         }
-        if sel && tk.look == crate::look::Look::Tactile {
+        if sel && tk.look.family() == crate::look::Look::Tactile {
             cv.stroke_round(r, rad4, tk.border2);
         }
         let ink = if sel && !pressed { sel_ink } else { p.fg };
@@ -3276,15 +3311,15 @@ impl Ui {
         // A panel inside it.
         let ip = self.sc(10);
         let pn = Rect { l: pv.l + ip, t: pv.t + ip, r: pv.r - ip, b: pv.b - ip };
-        let (panel, ink, dim) = if look == crate::look::Look::Bento && self.dark {
+        let (panel, ink, dim) = if look.family() == crate::look::Look::Bento && self.dark {
             (t.alt, t.alt_fg, t.alt_dim)
-        } else if look == crate::look::Look::Bento {
+        } else if look.family() == crate::look::Look::Bento {
             (t.panel, t.fg, t.dim)
         } else {
             (t.panel, t.fg, t.dim)
         };
         cv.fill_round(pn, self.sc(t.r_card.min(12)) as f32, panel);
-        if look != crate::look::Look::Bento {
+        if look.family() != crate::look::Look::Bento {
             cv.stroke_round(pn, self.sc(t.r_card.min(12)) as f32, t.border);
         }
         let (lab_f, num_f) = f.looks[look.idx()];
@@ -3295,7 +3330,7 @@ impl Ui {
         let num = "42";
         let ny = pn.t + self.sc(20);
         let nh = cv.measure(num_f, "88").1;
-        match t.numerals {
+        match t.numerals.base() {
             Numerals::Led => {
                 // Dim "88" ghosts behind lit digits.
                 cv.text(num_f, "88", lx, ny, t.accent.with_a(0x22));
@@ -3309,7 +3344,7 @@ impl Ui {
                 let w = cv.measure(num_f, "8").0;
                 cv.text(num_f, num, lx + w, ny, t.lcd_ink);
             }
-            Numerals::Display => {
+            _ => {
                 let w = cv.text(num_f, num, lx, ny, ink);
                 cv.text(f.small, "%", lx + w + self.sc(2), ny + nh - self.sc(20), dim);
             }
@@ -3317,7 +3352,7 @@ impl Ui {
         // The look's bar, filled to 62 %.
         let frac = 0.62f32;
         let bar = Rect { l: lx, t: pn.b - self.sc(18), r: pn.r - self.sc(10), b: pn.b - self.sc(10) };
-        match t.bars {
+        match t.bars.base() {
             Bars::Dots => {
                 let d = self.sc(4).max(2);
                 let step = d + self.sc(2).max(1);
@@ -3345,8 +3380,8 @@ impl Ui {
                     cv.fill_rect(Rect { l: x, t: bar.t, r: x + sw, b: bar.b }, c);
                 }
             }
-            Bars::Pill => {
-                let tr = if look == crate::look::Look::Bento && self.dark { t.alt_dim.with_a(0x40) } else { t.track };
+            _ => {
+                let tr = if look.family() == crate::look::Look::Bento && self.dark { t.alt_dim.with_a(0x40) } else { t.track };
                 cv.fill_round(bar, bar.h() as f32 / 2.0, tr);
                 let fr = Rect { r: bar.l + (bar.w() as f32 * frac) as i32, ..bar };
                 cv.fill_round(fr, bar.h() as f32 / 2.0, t.accent_fill);
@@ -3614,7 +3649,31 @@ impl Ui {
                 }
             }
             Kind::Button(text, accent) => {
-                if accent && en {
+                let own = crate::look::tokens(self.dark);
+                // A 2.32 look may paint the button surface itself (label below stays ours).
+                let custom = own.look.is_new() && {
+                    let cp = crate::looks::ControlPaint {
+                        kind: crate::looks::ControlKind::Button { accent: accent && en },
+                        rect: r,
+                        radius: rad4,
+                        fill: if accent && en { p.accent } else { ctl_fill },
+                        border: p.ctl_border,
+                        hover,
+                        pressed,
+                        focus: false,
+                        selected: false,
+                        enabled: en,
+                        scale: self.dpi as f32 / 96.0,
+                        tk: &own,
+                    };
+                    crate::looks::control(cv, own.look, &cp)
+                };
+                if custom {
+                    let ink = if accent && en { p.on(p.accent) } else if !en || pressed { p.dim } else { p.fg };
+                    let (bf, text) = cv.fit_text(&[f.body, f.small], text, r.w() - self.sc(16));
+                    let (tw, th) = cv.measure(bf, &text);
+                    cv.text(bf, &text, (r.l + r.r - tw) / 2, cy - th / 2, ink);
+                } else if accent && en {
                     let fill = if pressed {
                         p.accent_press
                     } else if hover {
@@ -3746,6 +3805,8 @@ fn merge(dst: &mut Settings, src: &Settings) {
     dst.alert_cap = src.alert_cap;
     dst.insights = src.insights;
     dst.insight_toasts = src.insight_toasts;
+    dst.native_toasts = src.native_toasts;
+    dst.ui_sounds = src.ui_sounds;
     dst.bag_guard = src.bag_guard;
     dst.mod_bluetooth = src.mod_bluetooth;
     dst.mod_bt_extras = src.mod_bt_extras;
@@ -4085,6 +4146,7 @@ fn activate(hwnd: HWND, id: i32) {
             let l = crate::look::Look::from_idx(i as usize);
             if u.draft.look != Some(l) {
                 u.draft.look = Some(l);
+                crate::sounds::play(crate::looks::SoundEvent::Click);
                 changed(hwnd);
             }
         }
@@ -4343,6 +4405,7 @@ fn activate(hwnd: HWND, id: i32) {
         },
         Kind::Toggle => {
             if u.toggle(id) {
+                crate::sounds::play(crate::looks::SoundEvent::Toggle(u.flag(id)));
                 changed(hwnd);
             }
         }

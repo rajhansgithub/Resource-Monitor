@@ -425,7 +425,11 @@ impl Pen<'_, '_> {
     }
     /// Outline thickness in pixels.
     fn th(&self) -> i32 {
-        (1.6 * self.k).round().max(1.0) as i32
+        (1.6 * self.preset().stroke * self.k).round().max(1.0) as i32
+    }
+    /// The look's icon theme (`looks::icon_preset`); the old three get the plain family one.
+    fn preset(&self) -> crate::looks::IconPreset {
+        crate::looks::icon_preset(self.tk.look).unwrap_or(crate::looks::IconPreset::FAMILY)
     }
     fn ink(&self) -> Rgba {
         self.tk.fg.with_a(225)
@@ -443,7 +447,7 @@ impl Pen<'_, '_> {
         }
     }
     fn track(&self) -> Rgba {
-        match self.tk.bars {
+        match self.tk.bars.base() {
             Bars::Dots => self.tk.off.with_a(90),
             _ => self.tk.track,
         }
@@ -494,10 +498,11 @@ impl Pen<'_, '_> {
         if r.is_empty() {
             return;
         }
-        let rad = match self.tk.bars {
-            Bars::Pill => (2.2 * self.k).min(r.w() as f32 / 2.0).min(r.h() as f32 / 2.0),
+        let pr = self.preset();
+        let rad = match self.tk.bars.base() {
+            Bars::Pill => (2.2 * 2.0 * pr.corner * self.k).min(r.w() as f32 / 2.0).min(r.h() as f32 / 2.0),
             Bars::Ladder => self.k.min(1.5),
-            Bars::Dots => 0.0,
+            _ => 0.0,
         };
         let tr = self.track();
         self.cv.fill_round(r, rad, tr);
@@ -510,10 +515,11 @@ impl Pen<'_, '_> {
         } else {
             Rect { t: r.b - ((r.h() as f32 * f).round() as i32).max(1), ..r }
         };
-        match self.tk.bars {
+        match self.tk.bars.base() {
             Bars::Ladder => {
-                // A soft halo one pixel out, then the lit segment.
-                let halo = Rect { l: lit.l - 1, t: lit.t - 1, r: lit.r + 1, b: lit.b + 1 };
+                // A soft halo one pixel out (`glow` px for a look that asks for more), then the lit segment.
+                let g = if pr.glow > 0.0 { (pr.glow * self.k).round().max(1.0) as i32 } else { 1 };
+                let halo = Rect { l: lit.l - g, t: lit.t - g, r: lit.r + g, b: lit.b + g };
                 self.cv.fill_round(halo, rad + 1.0, col.with_a(70));
                 self.cv.fill_round(lit, rad, col);
             }
@@ -534,7 +540,7 @@ impl Pen<'_, '_> {
                     t += band + 1;
                 }
             }
-            Bars::Pill => self.cv.fill_round(lit, rad, col),
+            _ => self.cv.fill_round(lit, rad, col),
         }
     }
     /// Light `cells` in order, the last one partly.

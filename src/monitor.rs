@@ -1616,6 +1616,11 @@ impl Draw<'_> {
         let rad = self.sf(crate::look::current_card_radius() as f32);
         cv.fill_round(r, rad, self.col.card);
         cv.stroke_round(r, rad, self.col.card_border);
+        let tk = crate::look::tokens(self.dark());
+        if tk.look.is_new() {
+            let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &tk, scale: self.sf(1.0), t: 0.0, reduced: true };
+            crate::looks::decor(cv, tk.look, &ctx);
+        }
     }
 
     /// Small uppercase label.
