@@ -752,6 +752,15 @@ impl View {
         (v * self.dpi as i32 + 48) / 96
     }
 
+    /// The look's card signature (stepped corners, hue tab) over an Insights card; the old looks draw nothing.
+    fn look_decor(&self, cv: &mut Canvas, c: &Colors, r: Rect) {
+        let tk = crate::look::tokens(c.dark);
+        if tk.look.is_new() {
+            let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &tk, scale: self.dpi as f32 / 96.0, t: 0.0, reduced: true };
+            crate::looks::decor(cv, tk.look, &ctx);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.blocks.clear();
         self.plot = None;
@@ -919,6 +928,7 @@ impl View {
                     }
                     cv.fill_round(card, rad, c.card);
                     cv.stroke_round(card, rad, c.card_border);
+                    self.look_decor(cv, c, card);
                     self.draw_gauge(cv, f, c, shift(*ring, dy), *ceiling, *used);
                     let (lx, ly) = (list.0, list.1 + dy);
                     let row_h = lh(cv, f.small) + self.sc(4);
@@ -947,6 +957,7 @@ impl View {
                     }
                     cv.fill_round(r, rad, c.card);
                     cv.stroke_round(r, rad, c.card_border);
+                    self.look_decor(cv, c, r);
                     let pad = self.sc(CARD_PAD);
                     let stripe = Rect { l: r.l + self.sc(8), t: r.t + self.sc(10), r: r.l + self.sc(11), b: r.b - self.sc(10) };
                     cv.fill_round(stripe, stripe.w() as f32 / 2.0, c.tone(*tone));
@@ -1039,6 +1050,7 @@ impl View {
         let rad = self.sc(crate::look::current_card_radius()) as f32;
         cv.fill_round(card, rad, p.card);
         cv.stroke_round(card, rad, p.card_border);
+        self.look_decor(cv, p, card);
         let pad = self.sc(CARD_PAD);
         let max = chart_max(c);
         let max_s = format!("max {}", fmt_val(max, c.unit));
