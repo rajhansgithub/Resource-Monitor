@@ -947,6 +947,11 @@ impl View {
                     }
                     cv.fill_round(r, rad, c.card);
                     cv.stroke_round(r, rad, c.card_border);
+                    let tk = crate::look::tokens(c.dark);
+                    if tk.look.is_new() {
+                        let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &tk, scale: self.dpi as f32 / 96.0, t: 0.0, reduced: true };
+                        crate::looks::decor(cv, tk.look, &ctx);
+                    }
                     let pad = self.sc(CARD_PAD);
                     let stripe = Rect { l: r.l + self.sc(8), t: r.t + self.sc(10), r: r.l + self.sc(11), b: r.b - self.sc(10) };
                     cv.fill_round(stripe, stripe.w() as f32 / 2.0, c.tone(*tone));

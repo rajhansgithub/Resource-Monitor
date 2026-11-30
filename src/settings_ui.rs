@@ -3322,6 +3322,10 @@ impl Ui {
         if look.family() != crate::look::Look::Bento {
             cv.stroke_round(pn, self.sc(t.r_card.min(12)) as f32, t.border);
         }
+        if look.is_new() {
+            let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: pn, tk: &t, scale: self.dpi as f32 / 96.0, t: 0.0, reduced: true };
+            crate::looks::decor(cv, look, &ctx);
+        }
         let (lab_f, num_f) = f.looks[look.idx()];
         let lx = pn.l + self.sc(10);
         let lab = if t.caps { "CPU  \u{00B7}  LIVE" } else { "Processor" };
@@ -3330,7 +3334,13 @@ impl Ui {
         let num = "42";
         let ny = pn.t + self.sc(20);
         let nh = cv.measure(num_f, "88").1;
+        // A 2.32 look draws its own numeral and bar (the same hooks the app uses).
+        let hooked = look.is_new() && crate::looks::numeral(cv, look, num_f, num, lx, ny, t.accent).is_some();
         match t.numerals.base() {
+            _ if hooked => {
+                let w = cv.measure(num_f, num).0;
+                cv.text(f.small, "%", lx + w + self.sc(2), ny + nh - self.sc(20), dim);
+            }
             Numerals::Led => {
                 // Dim "88" ghosts behind lit digits.
                 cv.text(num_f, "88", lx, ny, t.accent.with_a(0x22));
@@ -3353,6 +3363,7 @@ impl Ui {
         let frac = 0.62f32;
         let bar = Rect { l: lx, t: pn.b - self.sc(18), r: pn.r - self.sc(10), b: pn.b - self.sc(10) };
         match t.bars.base() {
+            _ if look.is_new() && crate::looks::meter(cv, look, bar, frac, t.accent_fill, t.track) => {}
             Bars::Dots => {
                 let d = self.sc(4).max(2);
                 let step = d + self.sc(2).max(1);
