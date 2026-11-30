@@ -575,6 +575,12 @@ fn draw_tip(c: &mut Canvas, e: &Env, t: &Tip) {
 fn card(c: &mut Canvas, r: Rect, rad: f32, pal: &Pal, hot: bool) {
     c.fill_round(Rect { l: r.l + 1, t: r.t + 1, r: r.r - 1, b: r.b - 1 }, rad - 1.0, pal.card);
     c.stroke_round(r, rad, if hot { pal.border.mix(pal.dim, 0.55) } else { pal.border });
+    let tk = crate::look::live();
+    if tk.look.is_new() {
+        let scale = rad / crate::looks::popup_style(tk.look).radius.unwrap_or(10) as f32;
+        let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &tk, scale, t: 0.0, reduced: true };
+        crate::looks::decor(c, tk.look, &ctx);
+    }
 }
 
 /// Pill-shaped chip right-aligned at `*x`, if it still fits right of `min_x`.

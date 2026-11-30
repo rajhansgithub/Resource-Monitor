@@ -3417,6 +3417,10 @@ impl Ui {
             cv.fill_round(r, rad, p.subtle_hover);
         }
         cv.stroke_round(r, rad, p.card_border);
+        let tk = crate::look::tokens(self.dark);
+        if tk.look.is_new() {
+            crate::looks::decor(cv, tk.look, &crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &tk, scale: self.dpi as f32 / 96.0, t: 0.0, reduced: true });
+        }
         let panel = pg.panel().filter(|_| self.ins_on).and_then(|i| self.panels.get(i));
         let (c_main, c_dim, c_icon) = if panel.is_some() { (p.fg, p.dim, p.accent_ink) } else { (p.dim, p.dim, p.off) };
         let pad = self.sc(CARD_PAD);
@@ -3485,6 +3489,30 @@ impl Ui {
         cv.fill_round(br, self.sc(4) as f32, p.bubble);
         cv.stroke_round(br, self.sc(4) as f32, p.ctl_border);
         cv.text(f.body, pg.title(), l + self.sc(8), t + self.sc(5), p.fg);
+    }
+
+    /// A 2.32 look's own field surface (dropdown, stepper body); false = the caller's fill.
+    fn look_field(&self, cv: &mut Canvas, r: Rect, rad: f32, hover: bool, pressed: bool, en: bool) -> bool {
+        let own = crate::look::tokens(self.dark);
+        own.look.is_new()
+            && crate::looks::control(
+                cv,
+                own.look,
+                &crate::looks::ControlPaint {
+                    kind: crate::looks::ControlKind::Field,
+                    rect: r,
+                    radius: rad,
+                    fill: self.pal.ctl,
+                    border: self.pal.ctl_border,
+                    hover,
+                    pressed,
+                    focus: false,
+                    selected: false,
+                    enabled: en,
+                    scale: self.dpi as f32 / 96.0,
+                    tk: &own,
+                },
+            )
     }
 
     fn draw_control(&self, cv: &mut Canvas, c: &Control, r: Rect) {
@@ -3568,7 +3596,28 @@ impl Ui {
                 } else {
                     (self.sc(12), self.sc(12))
                 };
-                if on {
+                // A 2.32 look may paint the whole switch (track and knob); the label below stays ours.
+                let own = crate::look::tokens(self.dark);
+                let custom = own.look.is_new() && {
+                    let cp = crate::looks::ControlPaint {
+                        kind: crate::looks::ControlKind::Toggle { on },
+                        rect: track,
+                        radius: trad,
+                        fill: if on { p.accent } else { p.tog_fill },
+                        border: p.tog_stroke,
+                        hover,
+                        pressed,
+                        focus: false,
+                        selected: on,
+                        enabled: en,
+                        scale: self.dpi as f32 / 96.0,
+                        tk: &own,
+                    };
+                    crate::looks::control(cv, own.look, &cp)
+                };
+                if custom {
+                    // painted by the look
+                } else if on {
                     let fill = if !en {
                         p.tog_dis
                     } else if pressed {
@@ -3593,8 +3642,10 @@ impl Ui {
                 ring_r = (inflate(track, self.sc(3)), trad + self.sc(3) as f32);
             }
             Kind::Dropdown => {
-                cv.fill_round(r, rad4, ctl_fill);
-                cv.stroke_round(r, rad4, p.ctl_border);
+                if !self.look_field(cv, r, rad4, hover, pressed, en) {
+                    cv.fill_round(r, rad4, ctl_fill);
+                    cv.stroke_round(r, rad4, p.ctl_border);
+                }
                 let (opts, cur) = self.dd_options(c.id);
                 let s = opts.get(cur).map_or("", |s| s.as_str());
                 let s = cv.ellipsize(f.body, s, r.w() - self.sc(12 + 36));
@@ -3632,8 +3683,10 @@ impl Ui {
                 } else {
                     p.ctl
                 };
-                cv.fill_round(r, rad4, fill);
-                cv.stroke_round(r, rad4, p.ctl_border);
+                if !self.look_field(cv, r, rad4, any, false, en) {
+                    cv.fill_round(r, rad4, fill);
+                    cv.stroke_round(r, rad4, p.ctl_border);
+                }
                 let (lo, hi, ..) = num_spec(c.id);
                 let v = self.num_get(c.id);
                 let (mr, pr) = self.stepper_parts(r);
