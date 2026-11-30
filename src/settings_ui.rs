@@ -3142,6 +3142,11 @@ impl Ui {
             cv.fill_rect(Rect { l: pw - 1, t: 0, r: pw, b: self.ch }, p.card_border);
         }
         let clip_r = pw;
+        let tkn = crate::look::tokens(self.dark);
+        if tkn.look.is_new() {
+            let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Nav, rect: Rect { l: 0, t: 0, r: pw, b: self.ch }, tk: &tkn, scale: self.dpi as f32 / 96.0, t: 0.0, reduced: true };
+            crate::looks::decor(cv, tkn.look, &ctx);
+        }
         let (mt, mb) = self.menu_band();
         let my = mt - self.nav_scroll;
 

@@ -954,12 +954,18 @@ impl View {
                     if r.b < vt || r.t > vb {
                         continue;
                     }
-                    cv.fill_round(r, rad, c.card);
-                    cv.stroke_round(r, rad, c.card_border);
-                    look_card(cv, r, self.dpi, c.dark);
                     let pad = self.sc(CARD_PAD);
-                    let stripe = Rect { l: r.l + self.sc(8), t: r.t + self.sc(10), r: r.l + self.sc(11), b: r.b - self.sc(10) };
-                    cv.fill_round(stripe, stripe.w() as f32 / 2.0, c.tone(*tone));
+                    // The 2.32 looks may paint the whole item surface (terminal alert pane ...).
+                    let tkn = crate::look::tokens(c.dark);
+                    let own = tkn.look.is_new()
+                        && crate::looks::item(cv, tkn.look, &crate::looks::ItemPaint { rect: r, tone: c.tone(*tone), scale: self.dpi as f32 / 96.0, tk: &tkn });
+                    if !own {
+                        cv.fill_round(r, rad, c.card);
+                        cv.stroke_round(r, rad, c.card_border);
+                        look_card(cv, r, self.dpi, c.dark);
+                        let stripe = Rect { l: r.l + self.sc(8), t: r.t + self.sc(10), r: r.l + self.sc(11), b: r.b - self.sc(10) };
+                        cv.fill_round(stripe, stripe.w() as f32 / 2.0, c.tone(*tone));
+                    }
                     let ty = r.t + pad - self.sc(2);
                     let sh = lh(cv, f.semi);
                     if !time.is_empty() {

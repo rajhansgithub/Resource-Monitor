@@ -26,6 +26,8 @@ pub const SANS: &str = "Inter";
 
 // The faces of the 2.32 looks (family names; `pick` maps family + weight to a file).
 pub const TERM: &str = "Martian Mono";
+/// Martian Mono squeezed to 84 % width (the prototype sets its UI at font-stretch 80 to 86 %); Lime Terminal Upgraded's face.
+pub const TERMC: &str = "Martian Mono Cond";
 pub const NARROW: &str = "Archivo Narrow";
 pub const LCD: &str = "VT323";
 pub const BRIC: &str = "Bricolage Grotesque";
@@ -58,6 +60,9 @@ const EXTRA: &[(&str, i32, &str, &[u8])] = &[
     (TERM, 300, "Martian Mono Light", include_bytes!("../res/fonts/MartianMono-Light.ttf")),
     (TERM, 400, "Martian Mono", include_bytes!("../res/fonts/MartianMono-Regular.ttf")),
     (TERM, 700, "Martian Mono", include_bytes!("../res/fonts/MartianMono-Bold.ttf")),
+    (TERMC, 300, "Martian Mono Cond Light", include_bytes!("../res/fonts/MartianMonoCond-Light.ttf")),
+    (TERMC, 400, "Martian Mono Cond", include_bytes!("../res/fonts/MartianMonoCond-Regular.ttf")),
+    (TERMC, 700, "Martian Mono Cond", include_bytes!("../res/fonts/MartianMonoCond-Bold.ttf")),
     (NARROW, 400, "Archivo Narrow", include_bytes!("../res/fonts/ArchivoNarrow-Regular.ttf")),
     (NARROW, 600, "Archivo Narrow SemiBold", include_bytes!("../res/fonts/ArchivoNarrow-SemiBold.ttf")),
     (NARROW, 700, "Archivo Narrow", include_bytes!("../res/fonts/ArchivoNarrow-Bold.ttf")),
