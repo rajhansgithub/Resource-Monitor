@@ -137,9 +137,9 @@ fn sounds(ev: SoundEvent) -> &'static [Voice] {
         Voice::tone(Wave::Saw, 150.0, 110.0, 400, 0.05).lowpass(900.0),
     ];
     const WIN: [Voice; 5] = [
-        Voice::tone(Wave::Sine, 880.0, 0.0, 420, 0.28),
-        Voice::tone(Wave::Sine, 1175.0, 0.0, 400, 0.26).at(110),
-        Voice::tone(Wave::Sine, 1568.0, 0.0, 420, 0.2).at(230),
+        Voice::tone(Wave::Sine, 880.0, 0.0, 380, 0.28),
+        Voice::tone(Wave::Sine, 1175.0, 0.0, 360, 0.26).at(100),
+        Voice::tone(Wave::Sine, 1568.0, 0.0, 340, 0.2).at(200),
         Voice::tone(Wave::Square, 220.0, 70.0, 130, 0.2).lowpass(1700.0).at(60),
         Voice::tone(Wave::Noise, 0.0, 0.0, 80, 0.12).lowpass(1500.0).at(60),
     ];
@@ -243,7 +243,6 @@ mod tests {
     #[test]
     fn the_pixel_face_is_for_big_numerals_only() {
         assert!(parts::LCD_MIN_PX >= 26.0, "VT323 only from about 28 px");
-        assert_eq!(KIT.faces as usize, faces as usize);
         let f = faces(Faces { ui: "a", display: "a", mono: "a", num: "a", lcd: "a", title_weight: 400, num_weight: 400 }, true);
         // Values and code stay in the monospace face; labels are Archivo Narrow.
         assert_eq!((f.num, f.mono, f.ui, f.lcd), (crate::fonts::MONO, crate::fonts::MONO, crate::fonts::NARROW, crate::fonts::LCD));

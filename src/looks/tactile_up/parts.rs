@@ -139,6 +139,18 @@ pub fn ring(cv: &mut Canvas, sp: RingSpec) -> bool {
     let last = ((end / seg).ceil() - 1.0).max(0.0);
     let (hot, shade) = (lighten(sp.c, 0.32), darken(sp.c, 0.12));
     let (cx, cy) = (sp.cx, sp.cy);
+    // A dial's printed scale just outside the lamps (big rings only): 20 steps, every fifth longer.
+    if sp.r >= 28.0 && raw >= 0.999 {
+        let tk = crate::look::live();
+        let ink = tk.dim.with_a(110);
+        for k in 0..20 {
+            let a = k as f32 / 20.0 * tau;
+            let (sx, sy) = (a.sin(), -a.cos());
+            let r0 = sp.r + 1.6;
+            let r1 = r0 + if k % 5 == 0 { 3.6 } else { 2.0 };
+            cv.stroke_poly(&[(cx + sx * r0, cy + sy * r0), (cx + sx * r1, cy + sy * r1)], 1.0, |_, _| ink);
+        }
+    }
     let lim = sp.r + 1.0;
     let r = Rect { l: (cx - lim).floor() as i32, t: (cy - lim).floor() as i32, r: (cx + lim).ceil() as i32 + 1, b: (cy + lim).ceil() as i32 + 1 };
     let (ri, ro) = ((mid - half - 0.5).powi(2), (mid + half + 0.5).powi(2));
