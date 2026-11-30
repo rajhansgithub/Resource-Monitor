@@ -22,9 +22,11 @@
 //! | `ring`                | `Canvas::ring` (rings, gauges)                | family ring                     |
 //! | `spark`               | `Canvas::spark_dir` (charts, sparklines)      | family chart                    |
 //! | `control`             | settings buttons / fields / chips / rows      | the old fills                   |
+//! | `item`                | Insights item cards (`insights::view`)        | the old card                    |
 //! | `decor`               | window, cards, widget, popup, flyout          | nothing                         |
 //! | `transition*`         | `pagetrans` (main window page change)         | family transition               |
 //! | `widget`, `popup`     | `overlay` / `popup` (style knobs)             | family values                   |
+//! | `flyout_layout`       | `flyout` (where buttons / chart / texts go)   | `flyout::layout`                |
 //! | `flyout`, `unlock`    | `flyout` (incident card), `achievements::ui`  | plain correct card              |
 //! | `coin_fx`             | the D3D11 medal pass (`achievements::gpu`)    | `CoinFx::NONE`                  |
 //! | `icons`               | `liticon` / `liquid`                          | `None` = the old drawing        |
@@ -32,7 +34,7 @@
 // The hook API is read by the five look files as they are filled in; until then parts of it are unused.
 #![allow(dead_code)]
 
-use crate::flyout::{FlyView, UnlockView};
+use crate::flyout::{FlyView, Layout, UnlockView};
 use crate::look::{Faces, Look, Tokens, Transition};
 use crate::pagetrans::Frame;
 use crate::render::{Canvas, Rgba};
@@ -132,6 +134,11 @@ pub enum ControlKind {
     Row,
     /// A card / panel ground.
     Card,
+    /// A two-position switch; the rect is its track (the caller draws the On / Off word).
+    Switch { on: bool },
+    /// A slider: the rect is the whole control, `a..b` the x range of the thumb's centre, `pm` the
+    /// value in 1/1000 (the caller draws nothing else).
+    Fader { pm: i32, a: i32, b: i32, dragging: bool },
 }
 
 /// Everything a look needs to paint the SURFACE of a control. The label is drawn by the caller.
@@ -214,6 +221,16 @@ pub struct DecorCtx<'a> {
     pub t: f32,
     /// Reduced motion: no ambient motion.
     pub reduced: bool,
+}
+
+/// An Insights item card (an incident, a sleep event...) about to be drawn.
+pub struct ItemPaint<'a> {
+    pub rect: Rect,
+    /// Corner radius in px as the caller would have used it.
+    pub radius: f32,
+    /// dpi / 96.
+    pub scale: f32,
+    pub tk: &'a Tokens,
 }
 
 /// Ring / gauge request (`Canvas::ring`).
@@ -318,12 +335,18 @@ pub struct Kit {
     pub spark: fn(&mut Canvas, Rect, &[f32], Rgba, bool) -> bool,
     /// Draw a control surface (not its label); false = the caller's old fill.
     pub control: fn(&mut Canvas, &ControlPaint) -> bool,
+    /// Draw the ground of an Insights item card; `Some((ink, dim))` = the colours of the text on it,
+    /// `None` = the caller draws its card.
+    pub item: fn(&mut Canvas, &ItemPaint) -> Option<(Rgba, Rgba)>,
     pub controls: ControlStyle,
     pub decor: fn(&mut Canvas, &DecorCtx),
     pub widget: WidgetStyle,
     pub popup: PopupStyle,
     /// Size of the incident flyout in epx (w, h).
     pub flyout_size: (i32, i32),
+    /// Where the flyout's buttons, chart and texts go for a `w` x `h` px window at `scale`; `None` =
+    /// the plain layout of `flyout::layout`. Hit testing uses it, so a painter draws into it.
+    pub flyout_layout: fn(i32, i32, f32) -> Option<Layout>,
     /// Paint the incident flyout (card, text, spark, buttons, timer) into the layout of `FlyView`.
     pub flyout: fn(&mut Canvas, &FlyView) -> bool,
     /// Paint the unlock toast's card and text around the coin's rect.
@@ -354,9 +377,15 @@ fn no_spark(_: &mut Canvas, _: Rect, _: &[f32], _: Rgba, _: bool) -> bool {
 fn no_control(_: &mut Canvas, _: &ControlPaint) -> bool {
     false
 }
+fn no_item(_: &mut Canvas, _: &ItemPaint) -> Option<(Rgba, Rgba)> {
+    None
+}
 fn no_decor(_: &mut Canvas, _: &DecorCtx) {}
 fn keep_faces(f: Faces, _: bool) -> Faces {
     f
+}
+fn no_layout(_: i32, _: i32, _: f32) -> Option<Layout> {
+    None
 }
 fn no_fly(_: &mut Canvas, _: &FlyView) -> bool {
     false
@@ -409,11 +438,13 @@ impl Kit {
             ring: no_ring,
             spark: no_spark,
             control: no_control,
+            item: no_item,
             controls: ControlStyle { row_h: 32, button_h: 32, chip_h: 22, press_dy: 0 },
             decor: no_decor,
             widget: WidgetStyle { radius: None, value_px: 12, label_px: 9, ghosts: true },
             popup: PopupStyle { radius: None, look_rings: false },
             flyout_size: (400, 188),
+            flyout_layout: no_layout,
             flyout: no_fly,
             unlock: no_unlock,
             coin_fx: CoinFx::NONE,
@@ -496,6 +527,11 @@ pub fn control(cv: &mut Canvas, look: Look, p: &ControlPaint) -> bool {
     kit(look).is_some_and(|k| (k.control)(cv, p))
 }
 
+/// The look's own ground for an Insights item card: the ink and dim ink of its text, or `None`.
+pub fn item(cv: &mut Canvas, look: Look, p: &ItemPaint) -> Option<(Rgba, Rgba)> {
+    kit(look).and_then(|k| (k.item)(cv, p))
+}
+
 pub fn control_style(look: Look) -> ControlStyle {
     kit(look).map_or(ControlStyle { row_h: 32, button_h: 32, chip_h: 22, press_dy: 0 }, |k| k.controls)
 }
@@ -516,6 +552,11 @@ pub fn popup_style(look: Look) -> PopupStyle {
 
 pub fn flyout_size(look: Look) -> (i32, i32) {
     kit(look).map_or((400, 188), |k| k.flyout_size)
+}
+
+/// The look's own flyout layout (`None` = `flyout::layout`).
+pub fn flyout_layout(look: Look, w: i32, h: i32, scale: f32) -> Option<Layout> {
+    kit(look).and_then(|k| (k.flyout_layout)(w, h, scale))
 }
 
 /// The look's own flyout painter; false = the plain default in `flyout`.

@@ -945,8 +945,14 @@ impl View {
                     if r.b < vt || r.t > vb {
                         continue;
                     }
-                    cv.fill_round(r, rad, c.card);
-                    cv.stroke_round(r, rad, c.card_border);
+                    // A 2.32 look may draw the card itself (and say what ink its text takes).
+                    let own = crate::look::tokens(c.dark);
+                    let ground = if own.look.is_new() { crate::looks::item(cv, own.look, &crate::looks::ItemPaint { rect: r, radius: rad, scale: self.dpi as f32 / 96.0, tk: &own }) } else { None };
+                    let (fg, dim) = ground.unwrap_or((c.fg, c.dim));
+                    if ground.is_none() {
+                        cv.fill_round(r, rad, c.card);
+                        cv.stroke_round(r, rad, c.card_border);
+                    }
                     let pad = self.sc(CARD_PAD);
                     let stripe = Rect { l: r.l + self.sc(8), t: r.t + self.sc(10), r: r.l + self.sc(11), b: r.b - self.sc(10) };
                     cv.fill_round(stripe, stripe.w() as f32 / 2.0, c.tone(*tone));
@@ -954,16 +960,16 @@ impl View {
                     let sh = lh(cv, f.semi);
                     if !time.is_empty() {
                         let th = lh(cv, f.small);
-                        cv.text(f.small, time, r.l + self.sc(24), ty + (sh - th) / 2 + self.sc(1), c.dim);
+                        cv.text(f.small, time, r.l + self.sc(24), ty + (sh - th) / 2 + self.sc(1), dim);
                     }
                     let maxw = r.r - pad - tx;
                     let t = cv.ellipsize(f.semi, title, maxw);
-                    cv.text(f.semi, &t, *tx, ty, c.fg);
+                    cv.text(f.semi, &t, *tx, ty, fg);
                     let mut yy = ty + sh + self.sc(2);
                     let smh = lh(cv, f.small);
                     for d in detail {
                         let d = cv.ellipsize(f.small, d, maxw);
-                        cv.text(f.small, &d, *tx, yy, c.dim);
+                        cv.text(f.small, &d, *tx, yy, dim);
                         yy += smh;
                     }
                 }
