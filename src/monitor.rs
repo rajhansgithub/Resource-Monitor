@@ -844,6 +844,17 @@ impl Monitor {
     /// Narrowest slot tile: the widest size ("88.8 GB") in the look's
     /// semibold face plus the tile's padding, so Lime's wide mono wraps
     /// sooner than Tactile's condensed face.
+    /// A fixed control width of `base` DIP, wider when `text` in the page's face needs more than the
+    /// control has beside `pad` px of room (the wide mono faces of HUD, Flash and Lime Up; the three
+    /// older looks never reach it, so their layouts stay as they were).
+    pub(crate) fn fit_w(&self, base: i32, text: &str, pad: i32) -> i32 {
+        let w = self.sc(base);
+        if self.tab_font.is_null() {
+            return w;
+        }
+        w.max(crate::render::measure_text(self.tab_font, text).0 + pad)
+    }
+
     pub(crate) fn dimm_min_w(&self) -> i32 {
         if self.semi_font.is_null() {
             return self.sc(DIMM_MIN_W);
@@ -1735,14 +1746,17 @@ impl Draw<'_> {
     fn kv(&self, cv: &mut Canvas, r: Rect, k: &str, v: &str) {
         cv.fill_round(r, self.sf(6.0), self.sub);
         let room = r.w() - self.s(20);
-        // "CORES / THREADS" closes up to "CORES/THREADS", then "CORES/THR", before it loses letters.
-        let k = if cv.measure(self.f.tiny, k).0 > room && k.contains(" / ") {
-            let closed = k.replace(" / ", "/");
-            let k = if cv.measure(self.f.tiny, &closed).0 > room { short_key(&closed).unwrap_or(&closed).to_string() } else { closed };
-            std::borrow::Cow::Owned(cv.ellipsize(self.f.tiny, &k, room))
+        // A key too wide for the tile closes up ("CORES / THREADS" -> "CORES/THREADS"), then takes its short
+        // form ("CORES/THR", "PERF"), before it loses letters (the wide faces of HUD and Bento at some scales).
+        let closed = k.replace(" / ", "/");
+        let draw = if cv.measure(self.f.tiny, k).0 <= room {
+            k
+        } else if cv.measure(self.f.tiny, &closed).0 <= room {
+            &closed
         } else {
-            cv.fit_text(&[self.f.tiny], k, room).1
+            short_key(&closed).unwrap_or(&closed)
         };
+        let k = cv.ellipsize(self.f.tiny, draw, room);
         self.cap(cv, &k, r.l + self.s(10), r.t + self.s(6));
         // A long value steps down a size before it loses characters.
         let (f, v) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], v, room);
@@ -3377,6 +3391,12 @@ mod tests {
 pub(crate) fn short_key(k: &str) -> Option<&'static str> {
     match k {
         "CORES/THREADS" => Some("CORES/THR"),
+        "PERFORMANCE" => Some("PERF"),
+        "AVAILABLE" => Some("AVAIL"),
+        "COMMITTED" => Some("COMMIT"),
+        "HARD FAULTS" => Some("FAULTS"),
+        "PAGED POOL" => Some("PAGED"),
+        "BASE SPEED" => Some("BASE"),
         _ => None,
     }
 }
