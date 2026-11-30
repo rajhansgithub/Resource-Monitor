@@ -359,6 +359,9 @@ pub struct Kit {
     pub coin_fx: CoinFx,
     pub icons: Option<IconPreset>,
     pub sounds: fn(SoundEvent) -> &'static [Voice],
+    /// False when the page decor is fixed to the window (not to the page content), so a scroll must
+    /// redraw the page instead of moving its pixels (`settings_ui::can_shift`).
+    pub scroll_shift: bool,
 }
 
 fn no_frame(_: &mut Frame, _: &Tokens) -> bool {
@@ -455,6 +458,7 @@ impl Kit {
             coin_fx: CoinFx::NONE,
             icons: None,
             sounds: default_sounds,
+            scroll_shift: true,
         }
     }
 }
@@ -580,6 +584,31 @@ pub fn coin_fx(look: Look) -> CoinFx {
 
 pub fn icon_preset(look: Look) -> Option<IconPreset> {
     kit(look).and_then(|k| k.icons)
+}
+
+/// True when a scroll of the page may move its pixels (the old looks and every look whose decor scrolls with it).
+pub fn scroll_shift(look: Look) -> bool {
+    kit(look).is_none_or(|k| k.scroll_shift)
+}
+
+/// Held while the main window draws one frame of a page: a look whose accent follows the view (Flash's
+/// flooding hue) sets it for that page and puts it back on drop. Inert for every other look.
+pub struct ViewScope(bool);
+
+impl Drop for ViewScope {
+    fn drop(&mut self) {
+        if self.0 {
+            flash::leave_view();
+        }
+    }
+}
+
+pub fn view_scope(look: Look, page: crate::nav::Page, dev: Option<crate::sensors::deep::Dev>) -> ViewScope {
+    if look == Look::Flash {
+        flash::enter_view(page, dev);
+        return ViewScope(true);
+    }
+    ViewScope(false)
 }
 
 pub fn sounds(look: Look, ev: SoundEvent) -> &'static [Voice] {

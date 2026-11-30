@@ -2950,7 +2950,7 @@ impl Ui {
     /// scroll may shift its pixels: no transition, overlay pane, tooltip, or
     /// live scene (the Server Room draws its coin straight into the pixels).
     fn can_shift(&self) -> bool {
-        self.trans.is_none() && self.anim.pane.is_none() && !self.overlay && self.tip.is_none() && !self.room_on
+        self.trans.is_none() && self.anim.pane.is_none() && !self.overlay && self.tip.is_none() && !self.room_on && crate::looks::scroll_shift(crate::look::current())
     }
 
     fn state(&self, id: i32, part: Part) -> (bool, bool) {
@@ -2960,7 +2960,9 @@ impl Ui {
     }
 
     fn draw(&self, cv: &mut Canvas) {
-        let p = self.pal;
+        // Flash floods each page in its own hue: its colours are made for this page for the length of the frame.
+        let _view = crate::looks::view_scope(crate::look::current(), self.page, self.mon.view);
+        let p = if crate::look::current().is_new() { Pal::new(self.dark, self.mica, hx(0)) } else { self.pal };
         let f = &self.fonts;
         cv.clear(p.bg);
         let (vt, vb) = self.view();
@@ -3613,7 +3615,8 @@ impl Ui {
                 } else {
                     (self.sc(12), self.sc(12))
                 };
-                if self.look_ctl(cv, crate::looks::ControlKind::Toggle { on }, track, trad, p.tog_fill, hover, pressed, en, on) {
+                let custom = self.look_ctl(cv, crate::looks::ControlKind::Toggle { on }, track, trad, p.tog_fill, hover, pressed, en, on);
+                if custom {
                     // Painted by the look.
                 } else if on {
                     let fill = if !en {
@@ -3637,7 +3640,7 @@ impl Ui {
                 let label = if on { "On" } else { "Off" };
                 let (lw, lh) = cv.measure(f.body, label);
                 cv.text(f.body, label, track.l - self.sc(12) - lw, cy - lh / 2, text_c);
-                ring_r = (inflate(track, self.sc(3)), trad + self.sc(3) as f32);
+                ring_r = (inflate(track, self.sc(3)), if custom && crate::look::tokens(self.dark).r_ctl == 0 { 0.0 } else { trad + self.sc(3) as f32 });
             }
             Kind::Dropdown => {
                 if !self.look_ctl(cv, crate::looks::ControlKind::Field, r, rad4, ctl_fill, hover, pressed, en, false) {

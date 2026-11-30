@@ -106,7 +106,7 @@ impl Look {
             Look::TactileUp => "Faceplates, screws, printer slot, LCD",
             Look::BentoUp => "Squishy tiles, compartments, springy pop",
             Look::Hud => "Reticle brackets, crosshairs, signal orange",
-            Look::Flash => "Stepped pixels, giant echo numbers, one green",
+            Look::Flash => "Stepped pixels, giant echo words, one flooding hue per page",
         }
     }
 
