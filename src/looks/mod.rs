@@ -216,6 +216,16 @@ pub struct DecorCtx<'a> {
     pub reduced: bool,
 }
 
+/// An Insights incident item's surface (`Kit::item`): the texts are drawn by the caller on top.
+pub struct ItemPaint<'a> {
+    pub rect: Rect,
+    /// The tone colour of the item (as a graphic).
+    pub tone: Rgba,
+    /// dpi / 96.
+    pub scale: f32,
+    pub tk: &'a Tokens,
+}
+
 /// Ring / gauge request (`Canvas::ring`).
 #[derive(Clone, Copy, Debug)]
 pub struct RingSpec {
@@ -324,6 +334,10 @@ pub struct Kit {
     pub popup: PopupStyle,
     /// Size of the incident flyout in epx (w, h).
     pub flyout_size: (i32, i32),
+    /// Rearrange the flyout's hit rectangles (`flyout::layout` gives the plain one; scale = dpi / 96).
+    pub flyout_layout: fn(crate::flyout::Layout, f32) -> crate::flyout::Layout,
+    /// Paint the surface of an Insights incident item (card ground, border, tone marker); false = the plain card.
+    pub item: fn(&mut Canvas, &ItemPaint) -> bool,
     /// Paint the incident flyout (card, text, spark, buttons, timer) into the layout of `FlyView`.
     pub flyout: fn(&mut Canvas, &FlyView) -> bool,
     /// Paint the unlock toast's card and text around the coin's rect.
@@ -359,6 +373,12 @@ fn keep_faces(f: Faces, _: bool) -> Faces {
     f
 }
 fn no_fly(_: &mut Canvas, _: &FlyView) -> bool {
+    false
+}
+fn same_layout(l: crate::flyout::Layout, _: f32) -> crate::flyout::Layout {
+    l
+}
+fn no_item(_: &mut Canvas, _: &ItemPaint) -> bool {
     false
 }
 fn no_unlock(_: &mut Canvas, _: &UnlockView) -> bool {
@@ -414,6 +434,8 @@ impl Kit {
             widget: WidgetStyle { radius: None, value_px: 12, label_px: 9, ghosts: true },
             popup: PopupStyle { radius: None, look_rings: false },
             flyout_size: (400, 188),
+            flyout_layout: same_layout,
+            item: no_item,
             flyout: no_fly,
             unlock: no_unlock,
             coin_fx: CoinFx::NONE,
@@ -516,6 +538,16 @@ pub fn popup_style(look: Look) -> PopupStyle {
 
 pub fn flyout_size(look: Look) -> (i32, i32) {
     kit(look).map_or((400, 188), |k| k.flyout_size)
+}
+
+/// The flyout's rectangles for `look` (the plain layout for the original three).
+pub fn flyout_layout(look: Look, lay: crate::flyout::Layout, scale: f32) -> crate::flyout::Layout {
+    kit(look).map_or(lay, |k| (k.flyout_layout)(lay, scale))
+}
+
+/// The look's own Insights incident item surface; false = the plain card.
+pub fn item(cv: &mut Canvas, look: Look, p: &ItemPaint) -> bool {
+    kit(look).is_some_and(|k| (k.item)(cv, p))
 }
 
 /// The look's own flyout painter; false = the plain default in `flyout`.

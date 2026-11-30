@@ -128,6 +128,11 @@ impl Layout {
 
 /// Lay a `w` x `h` flyout out for device scale `scale` (dpi / 96).
 pub fn layout(w: i32, h: i32, scale: f32) -> Layout {
+    crate::looks::flyout_layout(crate::look::current(), plain_layout(w, h, scale), scale)
+}
+
+/// The plain layout every look starts from (`looks::flyout_layout` may rearrange it).
+pub fn plain_layout(w: i32, h: i32, scale: f32) -> Layout {
     let s = |v: f32| (v * scale).round() as i32;
     let pad = s(16.0);
     let card = Rect { l: 0, t: 0, r: w, b: h };
