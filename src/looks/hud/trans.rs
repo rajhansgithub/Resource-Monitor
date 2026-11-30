@@ -93,7 +93,7 @@ mod tests {
     #[test]
     fn sweep_reveals_the_new_page() {
         let tk = crate::look::tokens_for(crate::look::Look::Hud, true);
-        let (w, h) = (64usize, 8usize);
+        let (w, h) = (1600usize, 8usize);
         let old = vec![0xFF11_1111u32; w * h];
         let new = vec![0xFF22_2222u32; w * h];
         for dir in [1, -1] {
