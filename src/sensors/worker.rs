@@ -20,6 +20,10 @@ pub struct Sample {
     pub detail: Option<Detail>,
     /// Only primes rates (the popup is about to open): not a tick.
     pub baseline: bool,
+    /// When this thread started reading it (a read-now ask counts only a sample started after it).
+    pub started: std::time::Instant,
+    /// When the values were read (the popup's freshness lamps count from here).
+    pub taken: std::time::Instant,
 }
 
 #[derive(Default)]
@@ -69,6 +73,7 @@ impl Worker {
                 let (snap, stages, prime) = sensors.sample_timed(&opts);
                 let snap = snap.clone();
                 let detail = opts.detail.then(|| sensors.detail().clone());
+                let taken = std::time::Instant::now();
                 drop(p);
                 let work = t0.elapsed().as_millis().saturating_sub(prime as u128);
                 crate::perf::slow_sample(work, opts.detail, &stages, first);
@@ -79,7 +84,7 @@ impl Worker {
                     st.since = None;
                     // A baseline never replaces a real tick still waiting.
                     if !(baseline && st.done.as_ref().is_some_and(|d| !d.baseline)) {
-                        st.done = Some(Sample { opts, snap, detail, baseline });
+                        st.done = Some(Sample { opts, snap, detail, baseline, started: t0, taken });
                     }
                 }
                 unsafe { PostMessageW(target as HWND, WM_APP_SAMPLED, 0, 0) };

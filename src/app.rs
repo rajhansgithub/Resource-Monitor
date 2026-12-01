@@ -409,6 +409,8 @@ pub struct App {
     pub popup_top: u8,
     /// Mouse position over the details panel (client coordinates).
     pub popup_hover: Option<(i32, i32)>,
+    /// When the values on screen were read, for the panel's freshness lamps.
+    pub fresh: popup::FreshState,
     /// Panel uses the native acrylic backdrop (Windows 11).
     pub popup_acrylic: bool,
     /// Theme the panel's backdrop was styled for (restyled when it changes).
@@ -549,6 +551,7 @@ pub fn create(hinst: HINSTANCE, after_update: bool) -> Option<()> {
             popup_range: 60,
             popup_top: 0,
             popup_hover: None,
+            fresh: popup::FreshState::default(),
             popup_acrylic: false,
             popup_dark: true,
             popup_tracking: false,
@@ -806,6 +809,7 @@ impl App {
             dev: crate::settings_ui::monitor_dev(),
             bt: self.m.s.mod_bluetooth,
             addons: self.m.s.addons_on(),
+            force_space: false,
         }
     }
 
@@ -848,6 +852,19 @@ impl App {
         self.sensors.request(opts, false);
     }
 
+    /// A freshness lamp in the details panel was clicked: read now on the sensor thread
+    /// (never here), the drive space too when that is the lamp. The next tick moves a full
+    /// interval out, so the clicked read is not followed by a near-duplicate.
+    pub fn read_now(&mut self, item: popup::Fresh) {
+        if !self.fresh.ask(item) {
+            return;
+        }
+        let mut opts = self.opts();
+        opts.force_space = item == popup::Fresh::Space;
+        self.sensors.request(opts, false);
+        self.update_timer();
+    }
+
     /// Take a sample now instead of at the next tick (a page that shows live data came on
     /// screen). Posted, so it runs after the current message.
     pub fn kick_sample(&self) {
@@ -861,6 +878,7 @@ impl App {
             return false;
         }
         let _p = crate::perf::span("sample_ui");
+        self.fresh.sampled(r.started, r.taken, r.snap.disk_space_age);
         crate::perf::milestone("first sample");
         crate::perf::sample_arrived(self.m.s.interval_ms, r.opts.detail);
         if let Some(d) = r.detail {
@@ -1804,6 +1822,11 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             // The only periodic work: read the metrics and redraw them.
             if w == T_SAMPLE {
                 a.request_sample();
+                // A late sample repaints nothing by itself: let the panel's lamps show the age
+                // climbing (same tick, no timer of its own).
+                if a.popup_open() && a.fresh.late(a.m.s.interval_ms) {
+                    InvalidateRect(a.popup, std::ptr::null(), 0);
+                }
             }
             0
         }

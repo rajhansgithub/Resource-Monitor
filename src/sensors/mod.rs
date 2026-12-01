@@ -85,6 +85,8 @@ pub struct Snapshot {
     pub disk_used_pct: Option<f32>,
     pub disk_used: u64,
     pub disk_total: u64,
+    /// Seconds since the drive space above was read (it is read every 30 s).
+    pub disk_space_age: f64,
     /// Bytes/s, all physical disks.
     pub disk_read: f64,
     pub disk_write: f64,
@@ -130,6 +132,8 @@ pub struct SampleOpts {
     pub bt: bool,
     /// Add-ons that are on: read while the Monitor page is on screen.
     pub addons: deep::addons::On,
+    /// Read the drive space now instead of from its 30 s cache (the popup's read-now lamp).
+    pub force_space: bool,
 }
 
 /// Gap between the priming collection and the real one when counters were just attached:
@@ -284,7 +288,8 @@ impl Sensors {
         (s.gpu_temp, s.gpu_fan_rpm) = if opts.gpu { self.gpu_temp.sample() } else { (None, None) };
         s.gpu_power_w = None;
         st.enter(Stage::DriveSpace);
-        (s.disk_used, s.disk_total, s.disk_used_pct) = self.sys_drive.sample(elapsed);
+        (s.disk_used, s.disk_total, s.disk_used_pct) = self.sys_drive.sample(elapsed, opts.force_space);
+        s.disk_space_age = self.sys_drive.age();
 
         st.enter(Stage::Disk);
         if opts.disk {

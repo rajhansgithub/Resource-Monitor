@@ -8,6 +8,7 @@ use crate::taskbar::Edge;
 use crate::usage;
 use crate::util::*;
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -259,6 +260,207 @@ pub enum PopupHit {
     Chart,
     /// Tiles as ring gauges (false) or lit part icons (true).
     TileStyle(bool),
+    /// A card's freshness lamp: read that item now.
+    Fresh(Fresh),
+}
+
+// ================================================================ freshness lamps
+
+/// What a freshness lamp vouches for. Everything but the drive space comes from the one
+/// sample per tick; the drive space is read every 30 s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fresh {
+    Cpu,
+    Mem,
+    Gpu,
+    Net,
+    Disk,
+    Space,
+    Usage,
+    Top,
+}
+
+/// Seconds the drive space is cached for (`sensors::volume`).
+const SPACE_SECS: f64 = 30.0;
+/// A read-now ask with no answer after this long may be asked again.
+const ASK_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the lamp shows the time a read-now took.
+const DONE_SHOW: Duration = Duration::from_millis(1600);
+
+/// When the values on screen were read, and the read-now ask in flight.
+#[derive(Default)]
+pub struct FreshState {
+    /// The last sample's values were read.
+    at: Option<Instant>,
+    /// The drive space was read.
+    space_at: Option<Instant>,
+    /// Lamp clicked, when.
+    wait: Option<(Fresh, Instant)>,
+    /// The ask answered: item, when, ms from click to values read.
+    done: Option<(Fresh, Instant, u32)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// On time.
+    Ok,
+    /// More than 3 reads missed (amber).
+    Late,
+    /// More than 10 missed (red).
+    Stale,
+}
+
+/// How late a value `age` seconds old is when it should be read every `cadence` seconds.
+pub fn level(age: f64, cadence: f64) -> Level {
+    let c = cadence.max(0.1);
+    if age > c * 10.0 {
+        Level::Stale
+    } else if age > c * 3.0 + 0.5 {
+        Level::Late
+    } else {
+        Level::Ok
+    }
+}
+
+/// "12 s", "3 min", "2 h": the lamp's late label.
+fn short_age(secs: f64) -> String {
+    let s = secs.max(0.0).round() as u64;
+    match s {
+        0..=59 => format!("{s} s"),
+        60..=3599 => format!("{} min", s / 60),
+        _ => format!("{} h", s / 3600),
+    }
+}
+
+impl FreshState {
+    /// A sample arrived: its values were read at `taken`, the drive space `space_age` s before.
+    pub fn sampled(&mut self, started: Instant, taken: Instant, space_age: f64) {
+        self.at = Some(taken);
+        self.space_at = taken.checked_sub(Duration::from_secs_f64(space_age.clamp(0.0, 86_400.0))).or(Some(taken));
+        // Only a sample that started after the click answers it.
+        if let Some((item, t0)) = self.wait {
+            if started >= t0 {
+                self.wait = None;
+                let ms = taken.saturating_duration_since(t0).as_millis().min(u32::MAX as u128) as u32;
+                self.done = Some((item, Instant::now(), ms));
+            }
+        }
+    }
+
+    /// A lamp was clicked: false while another read-now is still out (clicks don't pile up).
+    pub fn ask(&mut self, item: Fresh) -> bool {
+        let now = Instant::now();
+        if self.wait.is_some_and(|(_, t)| now.saturating_duration_since(t) < ASK_TIMEOUT) {
+            return false;
+        }
+        self.wait = Some((item, now));
+        self.done = None;
+        true
+    }
+
+    /// The last sample is overdue (the lamps need a repaint to show it).
+    pub fn late(&self, interval_ms: u32) -> bool {
+        self.at.is_some_and(|t| t.elapsed().as_secs_f64() > interval_ms as f64 / 1000.0 * 1.5)
+    }
+
+    fn busy(&self, item: Fresh) -> bool {
+        self.wait.is_some_and(|(i, t)| i == item && t.elapsed() < ASK_TIMEOUT)
+    }
+
+    /// Read-now time to show next to the lamp, ms.
+    fn just_read(&self, item: Fresh) -> Option<u32> {
+        self.done.filter(|(i, t, _)| *i == item && t.elapsed() < DONE_SHOW).map(|d| d.2)
+    }
+
+    fn age(&self, item: Fresh, now: Instant) -> Option<f64> {
+        let at = if item == Fresh::Space { self.space_at } else { self.at };
+        at.map(|t| now.saturating_duration_since(t).as_secs_f64())
+    }
+
+    fn cadence(item: Fresh, interval_ms: u32) -> f64 {
+        if item == Fresh::Space {
+            SPACE_SECS
+        } else {
+            interval_ms.max(100) as f64 / 1000.0
+        }
+    }
+}
+
+/// One freshness lamp centred on (cx, cy): a bezel with a lit core. Accent while on time,
+/// amber / red with the age beside it when late, a pressed ring while a read-now runs, and the
+/// read time beside it right after one.
+fn lamp(c: &mut Canvas, e: &Env, out: &mut Out, item: Fresh, cx: i32, cy: i32) {
+    let a = e.a;
+    let tk = crate::look::tokens(a.dark);
+    let pal = &e.pal;
+    let now = Instant::now();
+    let hit = Rect { l: cx - e.sc(10.0), t: cy - e.sc(10.0), r: cx + e.sc(10.0), b: cy + e.sc(10.0) };
+    out.hits.push((hit, PopupHit::Fresh(item)));
+    let hot = e.hot(hit);
+    let busy = a.fresh.busy(item);
+    let age = a.fresh.age(item, now);
+    let cad = FreshState::cadence(item, a.s.interval_ms);
+    let lvl = age.map_or(Level::Ok, |s| level(s, cad));
+    let (fx, fy) = (cx as f32, cy as f32);
+    let rb = e.sc(6.0);
+    let bez = Rect { l: cx - rb, t: cy - rb, r: cx + rb, b: cy + rb };
+    c.fill_round(bez, rb as f32, pal.chip);
+    let tau = std::f32::consts::TAU;
+    if busy {
+        // Pressed: the ring lights part way, the core goes white-hot.
+        c.stroke_round(bez, rb as f32, pal.border);
+        c.stroke_arc(fx, fy, rb as f32 - 0.5, 1.6 * e.scale, -std::f32::consts::FRAC_PI_2, 0.9, tk.accent);
+        let rc = e.sc(2.5);
+        c.fill_round(Rect { l: cx - rc, t: cy - rc, r: cx + rc, b: cy + rc }, rc as f32, pal.fg);
+    } else {
+        c.stroke_round(bez, rb as f32, if hot { pal.dim } else { pal.border });
+        let core = match lvl {
+            Level::Ok => tk.accent,
+            Level::Late => tk.warn,
+            Level::Stale => tk.crit,
+        };
+        if age.is_some() {
+            if lvl == Level::Ok {
+                c.stroke_arc(fx, fy, 3.6 * e.scale, 1.4 * e.scale, 0.0, tau, core.with_a(70));
+            }
+            let rc = e.sc(3.0);
+            c.fill_round(Rect { l: cx - rc, t: cy - rc, r: cx + rc, b: cy + rc }, rc as f32, core);
+        }
+    }
+    // Beside the lamp: the read-now time, or how late the value is.
+    let side = if busy {
+        None
+    } else if let Some(ms) = a.fresh.just_read(item) {
+        Some((format!("{ms} ms"), tk.accent))
+    } else {
+        match (lvl, age) {
+            (Level::Late, Some(s)) => Some((short_age(s), tk.warn)),
+            (Level::Stale, Some(s)) => Some((short_age(s), tk.crit)),
+            _ => None,
+        }
+    };
+    if let Some((t, col)) = side {
+        let (_, th) = c.measure(e.f.caps, &t);
+        c.text_right(e.f.caps, &t, cx - rb - e.sc(4.0), cy - th / 2, col);
+    }
+    if hot {
+        let what = match item {
+            Fresh::Space => " (every 30 s)",
+            _ => "",
+        };
+        let text = if busy {
+            "Reading\u{2026}".to_string()
+        } else if let Some(ms) = a.fresh.just_read(item) {
+            format!("Read just now, took {ms} ms")
+        } else {
+            match age {
+                Some(s) if s < 1.0 => format!("Read under a second ago{what} \u{00B7} click to read now"),
+                Some(s) => format!("Read {}{} \u{00B7} click to read now", ago_text(s as f32), what),
+                None => "Not read yet \u{00B7} click to read now".to_string(),
+            }
+        };
+        out.tip = Some(Tip { x: cx, r: hit, text });
+    }
 }
 
 const RANGES: [(&str, usize); 3] = [("1m", 60), ("5m", 300), ("1h", 3600)];
@@ -740,6 +942,8 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let right = c.w - pad;
     let rad = if tk.look.is_new() { crate::looks::popup_style(tk.look).radius.map_or(10.0, |r| r as f32) * scale } else { 10.0 * scale };
     c.clear(pal.bg);
+    // Freshness lamps, drawn last so they sit over charts (item, centre).
+    let mut lamps: Vec<(Fresh, i32, i32)> = Vec::with_capacity(8);
     if tk.look.is_new() {
         let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Popup, rect: Rect { l: 0, t: 0, r: c.w, b: c.h }, tk: &tk, scale, t: 0.0, reduced: true };
         crate::looks::decor(c, tk.look, &ctx);
@@ -918,6 +1122,13 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let r = Rect { l: x, t: y, r: x + gw, b: y + gh };
         card(c, r, rad, pal, e.hot(r), scale);
         out.hits.push((r, g.hit));
+        let item = match g.m {
+            Metric::Cpu => Fresh::Cpu,
+            Metric::Ram => Fresh::Mem,
+            Metric::Gpu => Fresh::Gpu,
+            _ => Fresh::Disk,
+        };
+        lamps.push((item, r.r - sc(11.0), r.t + sc(11.0)));
         let acc = accent(g.m, a.dark);
         let col = a.heat(acc, g.pct);
         let (cx, cy) = ((x + gw / 2) as f32, (y + sc(44.0)) as f32);
@@ -962,6 +1173,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let r = Rect { l: pad, t: y, r: right, b: y + nh };
     card(c, r, rad, pal, e.hot(r), scale);
     out.hits.push((r, PopupHit::NetSettings));
+    lamps.push((Fresh::Net, right - sc(11.0), y + sc(11.0)));
     let down_c = accent(Metric::Down, a.dark);
     let up_c = accent(Metric::Up, a.dark);
     if icons {
@@ -990,7 +1202,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     value_row(c, f, vals_x, vy, vals_w, "\u{25BC}", &fmt::speed(s.net_down, a.s.unit), true, ink(down_c), pal.dim, scale);
     value_row(c, f, vals_x, vy + sc(22.0), vals_w, "\u{25B2}", &fmt::speed(s.net_up, a.s.unit), false, ink(up_c), pal.dim, scale);
     {
-        let cr = Rect { l: chart_l, t: y + sc(14.0), r: right - sc(12.0), b: y + nh - sc(14.0) };
+        let cr = Rect { l: chart_l, t: y + sc(21.0), r: right - sc(12.0), b: y + nh - sc(11.0) };
         let tr = [
             Trace { m: Metric::Down, col: down_c, tag: "\u{25BC}" },
             Trace { m: Metric::Up, col: up_c, tag: "\u{25B2}" },
@@ -1005,6 +1217,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let r = Rect { l: pad, t: y, r: right, b: y + dh };
     card(c, r, rad, pal, e.hot(r), scale);
     out.hits.push((r, PopupHit::ResMon));
+    lamps.push((Fresh::Disk, right - sc(11.0), y + sc(11.0)));
     let rd_c = accent(Metric::DiskRead, a.dark);
     let mut wr_c = accent(Metric::DiskWrite, a.dark);
     if wr_c == rd_c {
@@ -1032,7 +1245,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     value_row(c, f, vals_x, vy, vals_w, "R", &fmt::rate(s.disk_read), true, ink(rd_c), pal.dim, scale);
     value_row(c, f, vals_x, vy + sc(22.0), vals_w, "W", &fmt::rate(s.disk_write), false, ink(wr_c), pal.dim, scale);
     {
-        let cr = Rect { l: chart_l, t: y + sc(14.0), r: right - sc(12.0), b: y + nh - sc(14.0) };
+        let cr = Rect { l: chart_l, t: y + sc(21.0), r: right - sc(12.0), b: y + nh - sc(11.0) };
         let tr = [Trace { m: Metric::DiskRead, col: rd_c, tag: "R" }, Trace { m: Metric::DiskWrite, col: wr_c, tag: "W" }];
         chart(c, &e, out, cr, Kind::Disk, &tr, true);
     }
@@ -1042,11 +1255,12 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let free = format!("{} free", fmt::bytes(s.disk_total.saturating_sub(s.disk_used)));
         let ry = y + nh - sc(6.0);
         let (lw, lh) = c.measure(f.bold, &drive);
+        lamps.push((Fresh::Space, right - sc(11.0), ry + lh / 2));
         c.text(f.bold, &drive, ix, ry, pal.fg);
         let fw = c.measure(f.small, &free).0;
-        c.text_right(f.small, &free, right - sc(12.0), ry + sc(1.0), pal.dim);
+        c.text_right(f.small, &free, right - sc(27.0), ry + sc(1.0), pal.dim);
         // 24 cells, filled for the used share, heat-coloured.
-        let (bl, br) = (ix + lw + sc(8.0), right - sc(12.0) - fw - sc(8.0));
+        let (bl, br) = (ix + lw + sc(8.0), right - sc(27.0) - fw - sc(8.0));
         let cell_gap = sc(2.0);
         let cells = 24;
         let cw = (br - bl - cell_gap * (cells - 1)) as f32 / cells as f32;
@@ -1069,6 +1283,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let r = Rect { l: pad, t: y, r: right, b: y + uh };
     card(c, r, rad, pal, e.hot(r), scale);
     out.hits.push((r, PopupHit::UsageReport));
+    lamps.push((Fresh::Usage, right - sc(11.0), y + sc(11.0)));
     let now = usage::today();
     let (yy, mm, _) = usage::ymd(now);
     let today = a.usage.get(now);
@@ -1087,7 +1302,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let (mf, mt) = c.fit_text(&[f.bold, f.small], &mt, bars_l - (ix + mlw + sc(6.0)));
     c.text(mf, &mt, ix + mlw + sc(6.0), y + sc(58.0), pal.fg);
     {
-        let br = Rect { l: pad + sc(124.0), t: y + sc(12.0), r: right - sc(12.0), b: y + sc(USAGE) - sc(26.0) };
+        let br = Rect { l: pad + sc(124.0), t: y + sc(12.0), r: right - sc(27.0), b: y + sc(USAGE) - sc(26.0) };
         let mut days = Vec::with_capacity(USAGE_DAYS);
         let mut d = now;
         for _ in 0..USAGE_DAYS {
@@ -1143,7 +1358,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         }
         // Legend, right-aligned under the bars.
         let ly = br.b + sc(7.0);
-        let mut lx = right - sc(12.0);
+        let mut lx = br.r;
         let (dw, dh) = c.measure(f.small, "14 days");
         lx -= dw;
         c.text(f.small, "14 days", lx, ly, pal.dim);
@@ -1171,6 +1386,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let ph = sc(PROCS);
     card(c, Rect { l: pad, t: y, r: right, b: y + ph }, rad, pal, false, scale);
     c.text(f.caps, "TOP", ix, y + sc(14.0), pal.dim);
+    lamps.push((Fresh::Top, right - sc(11.0), y + sc(8.0) + chip_h / 2));
     let tabs: [(&str, Rgba); 3] = [
         ("CPU", accent(Metric::Cpu, a.dark)),
         ("Memory", accent(Metric::Ram, a.dark)),
@@ -1181,7 +1397,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let dot = sc(6.0);
         let widths: Vec<i32> = tabs.iter().map(|(t, _)| c.measure(f.small, t).0 + dot + sc(5.0) + sc(18.0)).collect();
         let total = widths.iter().sum::<i32>() + sc(4.0);
-        let tr = Rect { l: right - sc(10.0) - total, t: y + sc(8.0), r: right - sc(10.0), b: y + sc(8.0) + chip_h };
+        let tr = Rect { l: right - sc(27.0) - total, t: y + sc(8.0), r: right - sc(27.0), b: y + sc(8.0) + chip_h };
         if look_chip(c, &tk, scale, tr, false, false).is_none() {
             c.fill_round(tr, chip_h as f32 / 2.0, pal.chip);
         }
@@ -1252,6 +1468,9 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         }
     }
 
+    for (item, cx, cy) in lamps {
+        lamp(c, &e, out, item, cx, cy);
+    }
     if let Some(t) = out.tip.take() {
         draw_tip(c, &e, &t);
     }
@@ -1323,7 +1542,7 @@ fn on_set_cursor(hwnd: HWND) -> bool {
     }
     let hand = matches!(
         hit_at(a, pt.x, pt.y, true),
-        Some(PopupHit::Range(_) | PopupHit::TopTab(_) | PopupHit::TaskMgr | PopupHit::ResMon | PopupHit::NetSettings | PopupHit::UsageReport | PopupHit::Monitor)
+        Some(PopupHit::Range(_) | PopupHit::TopTab(_) | PopupHit::TaskMgr | PopupHit::ResMon | PopupHit::NetSettings | PopupHit::UsageReport | PopupHit::Monitor | PopupHit::Fresh(_))
     );
     unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), if hand { IDC_HAND } else { IDC_ARROW })) };
     true
@@ -1338,6 +1557,11 @@ fn on_click(hwnd: HWND, l: LPARAM) {
         }
         Some(PopupHit::TopTab(i)) => {
             a.popup_top = i;
+            unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+        }
+        Some(PopupHit::Fresh(item)) => {
+            // Reads on the sensor thread; the sample's arrival repaints with the answer.
+            a.read_now(item);
             unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
         }
         Some(PopupHit::TileStyle(on)) => {
@@ -1585,6 +1809,46 @@ mod tests {
     use super::*;
     use crate::look::Look;
 
+    #[test]
+    fn lamp_levels() {
+        assert_eq!(level(0.9, 1.0), Level::Ok);
+        assert_eq!(level(3.4, 1.0), Level::Ok);
+        assert_eq!(level(3.6, 1.0), Level::Late);
+        assert_eq!(level(10.5, 1.0), Level::Stale);
+        // Drive space is read every 30 s: a 31 s old value is on time.
+        assert_eq!(level(31.0, SPACE_SECS), Level::Ok);
+        assert_eq!(level(95.0, SPACE_SECS), Level::Late);
+        assert_eq!(short_age(12.4), "12 s");
+        assert_eq!(short_age(185.0), "3 min");
+    }
+
+    #[test]
+    fn read_now_is_answered_only_by_a_later_sample() {
+        let mut f = FreshState::default();
+        let before = Instant::now() - Duration::from_millis(10);
+        assert!(f.ask(Fresh::Net));
+        assert!(!f.ask(Fresh::Cpu), "a second click while reading is ignored");
+        // A sample that started before the click does not answer it.
+        f.sampled(before, Instant::now(), 0.0);
+        assert!(f.busy(Fresh::Net));
+        let s = Instant::now() + Duration::from_millis(1);
+        f.sampled(s, s + Duration::from_millis(40), 0.0);
+        assert!(!f.busy(Fresh::Net));
+        assert!(f.just_read(Fresh::Net).is_some_and(|ms| ms >= 40));
+        assert!(f.just_read(Fresh::Cpu).is_none());
+        assert!(f.ask(Fresh::Cpu));
+    }
+
+    #[test]
+    fn drive_space_age_counts_from_its_own_read() {
+        let mut f = FreshState::default();
+        let t = Instant::now();
+        f.sampled(t, t, 12.0);
+        assert!((f.age(Fresh::Space, t).unwrap() - 12.0).abs() < 0.01);
+        assert!(f.age(Fresh::Cpu, t).unwrap() < 0.01);
+        assert!(!f.late(1000));
+    }
+
     fn tw(f: HFONT, s: &str) -> i32 {
         crate::render::measure_text(f, s).0
     }
@@ -1617,6 +1881,13 @@ mod tests {
                 assert!(tw(f.bold, "88.8 GB") <= bars_l - (ix + tw(f.caps, "MONTH") + sc(6.0)), "{}", ctx("month"));
                 // Top list: values right of the bars, names in their column.
                 assert!(tw(f.small, "888 MB/s") <= sc(64.0) + sc(8.0), "{}", ctx("top value"));
+                // Top tabs stay clear of "TOP" with the freshness lamp right of them.
+                let dot = sc(6.0);
+                let tabs: i32 = ["CPU", "Memory", "Disk"].iter().map(|t| tw(f.small, t) + dot + sc(5.0) + sc(18.0)).sum::<i32>() + sc(4.0);
+                assert!(ix + tw(f.caps, "TOP") + sc(8.0) <= right - sc(27.0) - tabs, "{}", ctx("top tabs"));
+                // Drive row: name, cells and "free" all left of the lamp.
+                let row = tw(f.bold, "C:") + sc(8.0) + sc(48.0) + sc(8.0) + tw(f.small, "888.8 GB free");
+                assert!(ix + row <= right - sc(27.0), "{}", ctx("drive row"));
             }
         }
     }
