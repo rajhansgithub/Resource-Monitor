@@ -215,6 +215,8 @@ pub struct Settings {
     pub bt_layout_set: bool,
     /// Monitor and popup tiles: false = ring gauges, true = lit part icons.
     pub tile_icons: bool,
+    /// What the tray hover window shows, a bit per `HOVER_ITEMS`. `hover_items = cpu, memory, …`.
+    pub hover_items: u8,
     /// Icon picks, indexes into `liticon::*_CHOICES` (0 = auto where offered).
     pub icon_mem: u8,
     pub icon_gpu: u8,
@@ -288,6 +290,7 @@ impl Default for Settings {
             bt_layout: 1,
             bt_layout_set: false,
             tile_icons: false,
+            hover_items: HOVER_ALL,
             icon_mem: 0,
             icon_gpu: 0,
             icon_disk: 0,
@@ -295,6 +298,40 @@ impl Default for Settings {
             icon_wifi: 0,
             icon_net: 0,
         }
+    }
+}
+
+/// What the tray hover window can show, picked with the "show in hover" buttons on the
+/// Monitor page. Bit `i` of `Settings::hover_items` is `HOVER_ITEMS[i]`.
+pub const HOVER_ITEMS: [&str; 8] = ["cpu", "memory", "gpu", "disk", "network", "usage", "top", "battery"];
+pub const HOVER_CPU: u8 = 0;
+pub const HOVER_MEM: u8 = 1;
+pub const HOVER_GPU: u8 = 2;
+pub const HOVER_DISK: u8 = 3;
+pub const HOVER_NET: u8 = 4;
+pub const HOVER_USAGE: u8 = 5;
+pub const HOVER_TOP: u8 = 6;
+pub const HOVER_BAT: u8 = 7;
+/// Everything, as before the buttons existed.
+pub const HOVER_ALL: u8 = 0xFF;
+
+impl Settings {
+    /// The hover window shows this item.
+    pub fn hover(&self, item: u8) -> bool {
+        self.hover_items & (1 << item) != 0
+    }
+}
+
+fn hover_parse(v: &str) -> u8 {
+    v.split(',').filter_map(|w| HOVER_ITEMS.iter().position(|k| k.eq_ignore_ascii_case(w.trim()))).fold(0, |m, i| m | 1 << i)
+}
+
+fn hover_text(m: u8) -> String {
+    let on: Vec<&str> = HOVER_ITEMS.iter().enumerate().filter(|(i, _)| m & (1 << i) != 0).map(|(_, k)| *k).collect();
+    if on.is_empty() {
+        "none".into()
+    } else {
+        on.join(", ")
     }
 }
 
@@ -501,6 +538,7 @@ impl Settings {
                     }
                 }
                 "tile_style" => self.tile_icons = v.eq_ignore_ascii_case("icons"),
+                "hover_items" => self.hover_items = hover_parse(v),
                 "icon_memory" => self.icon_mem = choice(&crate::liticon::MEM_CHOICES, v).unwrap_or(self.icon_mem),
                 "icon_gpu" => self.icon_gpu = choice(&crate::liticon::GPU_CHOICES, v).unwrap_or(self.icon_gpu),
                 "icon_disk" => self.icon_disk = choice(&crate::liticon::DISK_CHOICES, v).unwrap_or(self.icon_disk),
@@ -738,6 +776,10 @@ impl Settings {
                 k(&WIFI_CHOICES, self.icon_wifi),
             ));
         }
+        o.push_str(&format!(
+            "\n# Tray hover window: cpu, memory, gpu, disk, network, usage, top, battery (or none)\nhover_items = {}\n",
+            hover_text(self.hover_items)
+        ));
         if self.window.is_some() || !self.window_page.is_empty() {
             o.push_str("\n# Main window: x,y,width,height,maximized (screen pixels) and the last page\n");
             if let Some(w) = &self.window {
@@ -845,6 +887,21 @@ mod tests {
         assert_eq!((s.icon_mem, s.icon_gpu, s.icon_disk, s.icon_eth, s.icon_wifi), (3, 3, 3, 2, 2));
         s.apply("icon_memory = floppy\n");
         assert_eq!(s.icon_mem, 3, "unknown word keeps the pick");
+    }
+
+    #[test]
+    fn hover_items_round_trip() {
+        let mut s = Settings::default();
+        assert!((0..8).all(|i| s.hover(i)), "everything until picked");
+        s.apply("hover_items = CPU, network ,top\n");
+        assert!(s.hover(HOVER_CPU) && s.hover(HOVER_NET) && s.hover(HOVER_TOP));
+        assert!(!s.hover(HOVER_GPU) && !s.hover(HOVER_BAT));
+        let mut back = Settings::default();
+        back.apply(&s.to_text());
+        assert_eq!(back.hover_items, s.hover_items);
+        s.apply("hover_items = none\n");
+        back.apply(&s.to_text());
+        assert_eq!(back.hover_items, 0);
     }
 }
 

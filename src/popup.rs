@@ -301,13 +301,49 @@ fn has_space(a: &App) -> bool {
     a.snap.disk_used_pct.is_some() && a.snap.disk_total > 0
 }
 
-fn size(a: &App) -> (i32, i32) {
-    let mut h = PAD + HEADER + GAP + RINGS + GAP + DIAL_CARD + GAP + DIAL_CARD + GAP + USAGE + GAP + PROCS + PAD;
-    if has_space(a) {
-        h += DISK_SPACE;
+/// The ring gauge picked for the hover window (`Settings::hover_items`). Disk active time takes
+/// the GPU's place on a PC without a GPU.
+fn gauge_shown(a: &App, m: Metric) -> bool {
+    use crate::settings::*;
+    match m {
+        Metric::Cpu => a.s.hover(HOVER_CPU),
+        Metric::Ram => a.s.hover(HOVER_MEM),
+        Metric::Gpu => a.s.hover(HOVER_GPU),
+        _ => a.s.hover(HOVER_DISK),
     }
-    if a.s.data_cap_gb > 0.0 {
-        h += CAP;
+}
+
+/// Ring gauges the hover window shows, in order.
+fn gauge_metrics(a: &App) -> Vec<Metric> {
+    let s = &a.snap;
+    let mut v = vec![Metric::Cpu, Metric::Ram];
+    if s.gpu.is_some() {
+        v.push(Metric::Gpu);
+    } else if s.disk_active.is_some() {
+        v.push(Metric::DiskActive);
+    }
+    v.retain(|m| gauge_shown(a, *m));
+    v
+}
+
+fn size(a: &App) -> (i32, i32) {
+    use crate::settings::*;
+    let mut h = PAD + HEADER + PAD;
+    let mut card = |v: f32| h += GAP + v;
+    if !gauge_metrics(a).is_empty() {
+        card(RINGS);
+    }
+    if a.s.hover(HOVER_NET) {
+        card(DIAL_CARD);
+    }
+    if a.s.hover(HOVER_DISK) {
+        card(DIAL_CARD + if has_space(a) { DISK_SPACE } else { 0.0 });
+    }
+    if a.s.hover(HOVER_USAGE) {
+        card(USAGE + if a.s.data_cap_gb > 0.0 { CAP } else { 0.0 });
+    }
+    if a.s.hover(HOVER_TOP) {
+        card(PROCS);
     }
     (sc(a, W), sc(a, h))
 }
@@ -848,7 +884,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             x -= w + sc(6.0);
         }
     }
-    if let Some(b) = s.battery {
+    if let (Some(b), true) = (s.battery, a.s.hover(crate::settings::HOVER_BAT)) {
         let mut t = format!("Battery {}%", b.percent);
         if b.charging {
             t.push_str(" \u{2191}");
@@ -906,13 +942,15 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             hit: PopupHit::ResMon,
         });
     }
+    // Only what the Monitor page's "show in hover" buttons picked.
+    gauges.retain(|g| gauge_shown(a, g.m));
     let icons = a.s.tile_icons;
     let pk = crate::liticon::resolve([a.s.icon_mem, a.s.icon_gpu, a.s.icon_disk, a.s.icon_eth, a.s.icon_wifi, a.s.icon_net], crate::liticon::detect(a.detail(), s));
     let an = crate::liticon::Anim::default();
     let live = crate::liticon::Live { warn: a.s.warn_pct, crit: a.s.crit_pct, ..Default::default() };
-    let n = gauges.len() as i32;
+    let n = (gauges.len() as i32).max(1);
     let gw = (right - pad - gap * (n - 1)) / n;
-    let gh = sc(RINGS);
+    let gh = if gauges.is_empty() { -gap } else { sc(RINGS) };
     for (i, g) in gauges.iter().enumerate() {
         let x = pad + i as i32 * (gw + gap);
         let r = Rect { l: x, t: y, r: x + gw, b: y + gh };
@@ -958,12 +996,14 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let ix = pad + sc(14.0);
 
     // ---- network: dial (log scale), values, mirror chart
+    use crate::settings::{HOVER_DISK, HOVER_NET, HOVER_TOP, HOVER_USAGE};
+    let down_c = accent(Metric::Down, a.dark);
+    let up_c = accent(Metric::Up, a.dark);
+    if a.s.hover(HOVER_NET) {
     let nh = sc(DIAL_CARD);
     let r = Rect { l: pad, t: y, r: right, b: y + nh };
     card(c, r, rad, pal, e.hot(r), scale);
     out.hits.push((r, PopupHit::NetSettings));
-    let down_c = accent(Metric::Down, a.dark);
-    let up_c = accent(Metric::Up, a.dark);
     if icons {
         let (cx, cy) = ((pad + sc(10.0)) as f32 + dial_d as f32 / 2.0, (y + nh / 2) as f32);
         let size = (nh - sc(12.0)) as f32;
@@ -998,7 +1038,9 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         chart(c, &e, out, cr, Kind::Net, &tr, true);
     }
     y += nh + gap;
+    }
 
+    if a.s.hover(HOVER_DISK) {
     // ---- disk: active-time dial, R/W values, mirror chart, drive cells
     let space = has_space(a);
     let dh = sc(DIAL_CARD + if space { DISK_SPACE } else { 0.0 });
@@ -1062,7 +1104,9 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         }
     }
     y += dh + gap;
+    }
 
+    if a.s.hover(HOVER_USAGE) {
     // ---- data usage: today + month figures, 14-day stacked bars
     let cap = a.cycle_usage();
     let uh = sc(USAGE) + if cap.is_some() { sc(CAP) } else { 0 };
@@ -1166,7 +1210,9 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         c.text(f.small, &label, right - sc(14.0) - lw, by - sc(4.0), pal.dim);
     }
     y += uh + gap;
+    }
 
+    if a.s.hover(HOVER_TOP) {
     // ---- top processes: one list, CPU / Memory / Disk tabs, bars
     let ph = sc(PROCS);
     card(c, Rect { l: pad, t: y, r: right, b: y + ph }, rad, pal, false, scale);
@@ -1252,6 +1298,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         }
     }
 
+    }
     if let Some(t) = out.tip.take() {
         draw_tip(c, &e, &t);
     }

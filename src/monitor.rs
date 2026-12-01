@@ -108,6 +108,8 @@ pub enum Hit {
     TileStyle(bool),
     /// Icon tile's style menu: 0 memory, 1 GPU, 2 disk, 3 network.
     IconPick(u8),
+    /// "Show in hover" button: puts item `settings::HOVER_*` in the tray hover window or takes it out.
+    HoverPin(u8),
     /// Add-ons page: open / close this add-on's tile (`addons::Addon::idx`).
     AddonOpen(u8),
     /// Add-ons page: this add-on's on / off switch.
@@ -387,6 +389,8 @@ pub struct Monitor {
     pub speed: bool,
     /// Tiles drawn as lit part icons (from the settings each tick).
     pub icons: bool,
+    /// What the tray hover window shows (`Settings::hover_items`, from the settings each tick).
+    pub hover: u8,
     /// Icon picks from the settings: memory, GPU, disk, Ethernet style, Wi-Fi style.
     pub icon_picks: [u8; 6],
     /// Moving parts of the icons, stepped by the host each frame.
@@ -457,6 +461,7 @@ impl Monitor {
             sp: speedpage::SpeedState::default(),
             speed: false,
             icons: false,
+            hover: crate::settings::HOVER_ALL,
             icon_picks: [0; 6],
             ianim: liticon::Anim::default(),
         }
@@ -539,6 +544,7 @@ impl Monitor {
         static FORCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         self.icons = a.m.s.tile_icons || *FORCE.get_or_init(|| std::env::var("RESMON_TILES").is_ok_and(|v| v == "icons"));
         self.icon_picks = [a.m.s.icon_mem, a.m.s.icon_gpu, a.m.s.icon_disk, a.m.s.icon_eth, a.m.s.icon_wifi, a.m.s.icon_net];
+        self.hover = a.m.s.hover_items;
         if !self.bt_on && self.view == Some(Dev::Bluetooth) {
             self.close_dev();
         }
@@ -1017,6 +1023,7 @@ impl Monitor {
                 let rr = if i as i32 == n - 1 { r } else { x + tw };
                 let rc = Rect { l: x, t, r: rr, b: t + th };
                 self.vits.push((*v, rc));
+                self.push_pin(rc, rc.r - self.sc(6), *v);
                 if let Some(d) = self.vit_dev(*v) {
                     self.hits.push((rc, Hit::Open(d)));
                 }
@@ -1212,10 +1219,13 @@ impl Monitor {
                     Vit::Net => Some(3),
                     _ => None,
                 };
+                let b = self.sc(24);
                 if let Some(k) = pick {
-                    let b = self.sc(24);
                     self.hits.push((Rect { l: rc.r - b - self.sc(6), t: rc.t + self.sc(6), r: rc.r - self.sc(6), b: rc.t + self.sc(6) + b }, Hit::IconPick(k)));
                 }
+                // "Show in hover" sits left of the style button (or in its place).
+                let pin_r = if pick.is_some() { rc.r - self.sc(6) - b - self.sc(2) } else { rc.r - self.sc(6) };
+                self.push_pin(rc, pin_r, *v);
                 if let Some(d) = self.vit_dev(*v) {
                     self.hits.push((rc, Hit::Open(d)));
                 }
@@ -1224,6 +1234,26 @@ impl Monitor {
             t += th + gap;
         }
         t
+    }
+
+    /// The hover-window item a tile stands for.
+    fn vit_hover(v: Vit) -> u8 {
+        use crate::settings::*;
+        match v {
+            Vit::Cpu => HOVER_CPU,
+            Vit::Mem => HOVER_MEM,
+            Vit::Gpu | Vit::Vram => HOVER_GPU,
+            Vit::Disk => HOVER_DISK,
+            Vit::Net => HOVER_NET,
+            Vit::Bat => HOVER_BAT,
+        }
+    }
+
+    /// A tile's "show in hover" button, 24 px, top right of `tile` ending at `right`.
+    fn push_pin(&mut self, tile: Rect, right: i32, v: Vit) {
+        let b = self.sc(24);
+        let t = tile.t + self.sc(6);
+        self.hits.push((Rect { l: right - b, t, r: right, b: t + b }, Hit::HoverPin(Self::vit_hover(v))));
     }
 
     /// Parts of the GPU group in the icon view: load, then VRAM and temperature when known.
@@ -1358,7 +1388,15 @@ impl Monitor {
             Sec::Cpu => self.hits.push((r, Hit::Open(Dev::Cpu))),
             Sec::Mem => self.hits.push((r, Hit::Open(Dev::Mem))),
             Sec::Gpu => self.hits.push((r, Hit::Open(Dev::Gpu))),
-            Sec::Net => self.hits.push((r, Hit::Open(Dev::Net))),
+            Sec::Net => {
+                // "Show in hover" for data usage, right of the 14-day bars (see `nets`).
+                let on = self.det.adapters.iter().filter(|a| a.connected).count();
+                let off = if on < self.det.adapters.len() { self.sc(26) } else { 0 };
+                let t = r.t + head + on.max(1) as i32 * self.sc(84) + off + self.sc(24);
+                let b = self.sc(24);
+                self.hits.push((Rect { l: r.r - self.sc(12) - b, t, r: r.r - self.sc(12), b: t + b }, Hit::HoverPin(crate::settings::HOVER_USAGE)));
+                self.hits.push((r, Hit::Open(Dev::Net)));
+            }
             Sec::Bt => self.hits.push((r, Hit::Open(Dev::Bluetooth))),
             Sec::Addons => self.hits.push((r, Hit::Open(Dev::Addons))),
             Sec::Disk => {
@@ -1409,6 +1447,7 @@ impl Monitor {
         let mut x = r.r - s(16) - tw * SORTS.len() as i32 - s(4);
         let t = r.t + s(14);
         let pl = x - s(12) - s(84);
+        self.hits.push((Rect { l: pl - s(8) - s(30) - s(8) - s(24), t: t - s(1), r: pl - s(8) - s(30) - s(8), b: t + s(23) }, Hit::HoverPin(crate::settings::HOVER_TOP)));
         self.hits.push((Rect { l: pl - s(8) - s(30), t, r: pl - s(8), b: t + s(22) }, Hit::Grouping));
         self.hits.push((Rect { l: pl, t, r: x - s(12), b: t + s(22) }, Hit::Pause));
         for i in 0..SORTS.len() as u8 {
@@ -1469,6 +1508,7 @@ impl Monitor {
             let r = self.cur(Key::Vit(*v), *r);
             if vis(r) {
                 d.vital(cv, *v, d.sh(r));
+                d.pins(cv, d.sh(r));
                 if self.vit_dev(*v).is_some_and(|dv| d.hot_open(dv, r)) {
                     d.open_ring(cv, d.sh(r));
                 }
@@ -1494,6 +1534,7 @@ impl Monitor {
                 Sec::Addons => d.addons_card(cv, r),
                 Sec::Procs => d.procs(cv, r),
             }
+            d.pins(cv, r);
             let whole = match sec {
                 Sec::Bt => Some(Dev::Bluetooth),
                 Sec::Addons => Some(Dev::Addons),
@@ -1611,6 +1652,34 @@ impl Draw<'_> {
     }
     fn hit_rect(&self, h: Hit) -> Option<Rect> {
         self.m.hits.iter().find(|x| x.1 == h).map(|x| self.sh(x.0))
+    }
+
+    /// The "show in hover" buttons inside `area`: a small window over a taskbar line.
+    /// Filled with the accent when the item is in the hover window, an outline when not.
+    fn pins(&self, cv: &mut Canvas, area: Rect) {
+        for (i, (hr, h)) in self.m.hits.iter().enumerate() {
+            let Hit::HoverPin(item) = *h else { continue };
+            let b = self.sh(*hr);
+            if !area.contains(b.l, b.t) {
+                continue;
+            }
+            let on = self.m.hover & (1 << item) != 0;
+            let hot = self.hot == Some(i);
+            if hot {
+                cv.fill_round(b, b.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 30 } else { 22 }));
+            }
+            let (cx, cy) = ((b.l + b.r) / 2, (b.t + b.b) / 2);
+            let win = Rect { l: cx - self.s(6), t: cy - self.s(6), r: cx + self.s(6), b: cy + self.s(2) };
+            let bar = Rect { l: cx - self.s(6), t: cy + self.s(4), r: cx + self.s(6), b: cy + self.s(4) + self.s(2).max(1) };
+            if on {
+                cv.fill_round(win, self.sf(2.0), self.col.accent);
+                cv.fill_round(bar, self.sf(1.0), self.col.accent);
+            } else {
+                let c = if hot { self.col.fg } else { self.col.dim.with_a(170) };
+                cv.stroke_round(win, self.sf(2.0), c);
+                cv.fill_round(bar, self.sf(1.0), c.with_a(110));
+            }
+        }
     }
 
     /// The pointer is on the `Open(d)` hit that covers exactly `r` (content coordinates).
@@ -2817,7 +2886,7 @@ impl Draw<'_> {
         cv.numeral(self.f.head, &fmt::bytes(today_r + today_s), l, y + self.s(14), self.col.fg);
         self.cap(cv, "MONTH", l + self.s(120), y);
         cv.numeral(self.f.head, &fmt::bytes(m.month), l + self.s(120), y + self.s(14), self.col.fg);
-        let br = Rect { l: l + self.s(230), t: y, r: rr, b: y + self.s(58) };
+        let br = Rect { l: l + self.s(230), t: y, r: rr - self.s(28), b: y + self.s(58) };
         if br.w() > self.s(80) && !m.days.is_empty() {
             let n = m.days.len() as i32;
             let g = self.s(4);
@@ -3297,6 +3366,20 @@ mod tests {
             let pick = m.hits.iter().position(|h| h.1 == Hit::IconPick(1)).unwrap();
             let open = m.hits.iter().position(|h| h.1 == Hit::Open(Dev::Gpu)).unwrap();
             assert!(pick < open);
+            // Every tile has a "show in hover" button, inside the tile, clear of the style
+            // button, and ahead of the tile's own click.
+            use crate::settings::*;
+            for (v, item) in [(Vit::Cpu, HOVER_CPU), (Vit::Mem, HOVER_MEM), (Vit::Gpu, HOVER_GPU), (Vit::Disk, HOVER_DISK), (Vit::Net, HOVER_NET), (Vit::Bat, HOVER_BAT)] {
+                let tile = m.vits.iter().find(|x| x.0 == v).unwrap().1;
+                let (i, pin) = m.hits.iter().enumerate().find(|(_, h)| h.1 == Hit::HoverPin(item)).map(|(i, h)| (i, h.0)).unwrap();
+                assert!(pin.l >= tile.l && pin.r <= tile.r && pin.t >= tile.t && pin.b <= tile.b, "{v:?} pin inside its tile");
+                if let Some(o) = m.vit_dev(v).and_then(|d| m.hits.iter().position(|h| h.1 == Hit::Open(d))) {
+                    assert!(i < o, "{v:?} pin wins over the tile click");
+                }
+                if let Some(p) = m.hits.iter().find(|h| matches!(h.1, Hit::IconPick(_)) && tile.contains(h.0.l, h.0.t)) {
+                    assert!(pin.r <= p.0.l, "{v:?} pin left of the style button");
+                }
+            }
         }
     }
 
