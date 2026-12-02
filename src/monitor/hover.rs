@@ -318,9 +318,11 @@ impl Monitor {
     }
 }
 
-/// One drawn piece of the hover window: an item, two small ones side by side, or a run of facts.
+/// One drawn piece of the hover window.
 struct Block {
-    items: Vec<Item>,
+    it: Item,
+    /// It shares its row: its narrow drawing.
+    mini: bool,
     r: Rect,
 }
 
@@ -362,12 +364,80 @@ impl Drop for Board {
     }
 }
 
-fn half(m: &Monitor, it: &Item) -> bool {
+/// Most cells in a row.
+const PER_ROW: usize = 3;
+/// Cells in a row of two or three, and one single fact, unscaled heights.
+const MINI_H: i32 = 160;
+const FACT_H: i32 = 64;
+
+/// Items that share a row: small cards with small cards, facts with facts. The rest (charts,
+/// lists, tables) need the whole width to be read.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Class {
+    Tile,
+    Fact,
+    Wide,
+}
+
+fn class(it: &Item) -> Class {
     match it {
-        Item::Vram => true,
-        Item::Bt(i) => m.bt().get(*i).is_some_and(|d| !btpage::per_bud(d)),
-        _ => false,
+        Item::Bt(_) | Item::Vram | Item::Drive(_) | Item::Screen(_) | Item::Net(_) | Item::Part(_) | Item::Addon(_) | Item::Unit(..) => Class::Tile,
+        Item::Fact(..) => Class::Fact,
+        Item::Counts | Item::Sec(_) | Item::Chart(_) | Item::Card(..) | Item::Recent => Class::Wide,
     }
+}
+
+/// Cells per row for `n` cells: three a row, the rest share the last one (1 = the whole width,
+/// 2 = half each).
+fn row_split(n: usize) -> Vec<usize> {
+    let mut v = vec![PER_ROW; n / PER_ROW];
+    if n % PER_ROW > 0 {
+        v.push(n % PER_ROW);
+    }
+    v
+}
+
+/// Rows of items, in the order picked. A row is filled with the next items of its class, so
+/// two devices sit side by side even when something wide was picked between them.
+fn rows_of(items: &[Item]) -> Vec<Vec<Item>> {
+    let mut left: Vec<Item> = items.to_vec();
+    let mut out = Vec::new();
+    while !left.is_empty() {
+        let c = class(&left[0]);
+        if c == Class::Wide {
+            out.push(vec![left.remove(0)]);
+            continue;
+        }
+        let n = left.iter().filter(|x| class(x) == c).count();
+        let take = row_split(n)[0];
+        let mut row = Vec::with_capacity(take);
+        let mut i = 0;
+        while row.len() < take {
+            if class(&left[i]) == c {
+                row.push(left.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        out.push(row);
+    }
+    out
+}
+
+/// Cells of a row `w` px wide: equal, the last one ends at the edge.
+fn cells_of(n: usize, w: i32, gap: i32) -> Vec<(i32, i32)> {
+    let n = n.max(1) as i32;
+    let cw = (w - gap * (n - 1)) as f32 / n as f32;
+    (0..n).map(|i| ((i as f32 * (cw + gap as f32)).round() as i32, if i == n - 1 { w } else { (i as f32 * (cw + gap as f32) + cw).round() as i32 })).collect()
+}
+
+/// What a narrow cell says: a big number, a line under it, the name at the foot.
+pub(super) struct Mini {
+    pub big: String,
+    pub unit: String,
+    pub sub: String,
+    pub name: String,
+    pub warn: bool,
 }
 
 /// Where a click on the item goes (None = the overview).
@@ -424,7 +494,7 @@ impl Board {
 
     /// One more sample of each shown device's own history.
     fn push_hist(&mut self) {
-        let mut devs: Vec<Dev> = self.blocks.iter().flat_map(|b| &b.items).filter_map(dev_for).collect();
+        let mut devs: Vec<Dev> = self.blocks.iter().filter_map(|b| dev_for(&b.it)).collect();
         devs.sort_by_key(|d| format!("{d:?}"));
         devs.dedup();
         self.hist.retain(|d, _| devs.contains(d));
@@ -462,30 +532,14 @@ impl Board {
         });
         let gap = self.m.sc(GAP);
         let mut y = 0;
-        let mut i = 0;
-        while i < items.len() {
-            if matches!(items[i], Item::Fact(..)) {
-                let n = items[i..].iter().take_while(|x| matches!(x, Item::Fact(..))).count();
-                let h = self.facts_h(n);
-                self.blocks.push(Block { items: items[i..i + n].to_vec(), r: Rect { l: 0, t: y, r: w, b: y + h } });
-                y += h + gap;
-                i += n;
-                continue;
+        for row in rows_of(&items) {
+            let cells = cells_of(row.len(), w, gap);
+            // Every cell of a row is as tall as the tallest.
+            let h = row.iter().zip(&cells).map(|(it, c)| self.height(it, c.1 - c.0, row.len())).max().unwrap_or(0);
+            for (it, (l, r)) in row.into_iter().zip(cells) {
+                self.blocks.push(Block { it, mini: r - l < w, r: Rect { l, t: y, r, b: y + h } });
             }
-            // Two small cards in a row share the width; a lone one takes it all.
-            if half(&self.m, &items[i]) && items.get(i + 1).is_some_and(|n| half(&self.m, n)) {
-                let cw = (w - gap) / 2;
-                let h = self.height(&items[i], cw).max(self.height(&items[i + 1], cw));
-                self.blocks.push(Block { items: vec![items[i].clone()], r: Rect { l: 0, t: y, r: cw, b: y + h } });
-                self.blocks.push(Block { items: vec![items[i + 1].clone()], r: Rect { l: cw + gap, t: y, r: w, b: y + h } });
-                y += h + gap;
-                i += 2;
-                continue;
-            }
-            let h = self.height(&items[i], w);
-            self.blocks.push(Block { items: vec![items[i].clone()], r: Rect { l: 0, t: y, r: w, b: y + h } });
             y += h + gap;
-            i += 1;
         }
         self.h = (y - gap).max(0);
     }
@@ -517,8 +571,12 @@ impl Board {
         self.m.sc(2 * FACT_PAD) + rows * self.m.sc(48) + (rows - 1) * self.m.sc(8)
     }
 
-    fn height(&mut self, it: &Item, w: i32) -> i32 {
+    /// Height of an item `w` px wide in a row of `n`.
+    fn height(&mut self, it: &Item, w: i32, n: usize) -> i32 {
         let m = &mut self.m;
+        if n > 1 && class(it) == Class::Tile {
+            return m.sc(MINI_H);
+        }
         match it {
             Item::Counts => self.facts_h(4),
             Item::Vram => m.sc(150),
@@ -531,7 +589,7 @@ impl Board {
                 m.view = None;
                 h
             }
-            Item::Fact(..) => self.facts_h(1),
+            Item::Fact(..) => m.sc(FACT_H),
             Item::Drive(_) => m.drive_card_h() - m.sc(22),
             Item::Screen(_) => m.screen_card_h() - m.sc(22),
             Item::Net(_) => m.sc(16 + 72 + 8),
@@ -554,10 +612,8 @@ impl Board {
             if r.b <= lim.t || r.t >= lim.b {
                 continue;
             }
-            let Some(first) = b.items.first() else { continue };
-            let dev = dev_for(first);
-            out.push((r, dev));
-            self.draw_block(cv, &b.items, r, &f, &col);
+            out.push((r, dev_for(&b.it)));
+            self.draw_block(cv, &b.it, b.mini, r, &f, &col);
             if hover.is_some_and(|(hx, hy)| r.contains(hx, hy)) {
                 let rad = self.m.scf(crate::look::current_card_radius() as f32);
                 cv.stroke_round(r, rad, col.card_border.mix(col.dim, 0.55));
@@ -567,8 +623,7 @@ impl Board {
         out
     }
 
-    fn draw_block(&mut self, cv: &mut Canvas, items: &[Item], r: Rect, f: &Fonts, col: &Colors) {
-        let Some(it) = items.first() else { return };
+    fn draw_block(&mut self, cv: &mut Canvas, it: &Item, mini: bool, r: Rect, f: &Fonts, col: &Colors) {
         // What the page's drawing code reads: the device on "its page" and that device's history.
         let dev = match it {
             Item::Chart(d) | Item::Part(d) | Item::Card(d, _) => Some(*d),
@@ -576,29 +631,34 @@ impl Board {
             Item::Addon(_) => Some(Dev::Addons),
             _ => None,
         };
-        if matches!(it, Item::Fact(..) | Item::Counts) {
-            let list: Vec<(String, String)> = if *it == Item::Counts {
-                let (s, d) = (&self.m.snap, &self.m.det);
-                vec![
-                    ("UP TIME".into(), fmt::duration(s.uptime_secs)),
-                    ("PROCESSES".into(), if d.processes > 0 { d.processes.to_string() } else { s.proc_count.to_string() }),
-                    ("THREADS".into(), group(d.threads as u64)),
-                    ("HANDLES".into(), group(d.handles as u64)),
-                ]
-            } else {
-                items
-                    .iter()
-                    .filter_map(|x| match x {
-                        Item::Fact(d, c, k) => Some((format!("{} \u{00B7} {k}", self.m.fact_owner(*d)), self.fact(*d, *c, k).unwrap_or_else(|| "--".into()))),
-                        _ => None,
-                    })
-                    .collect()
-            };
+        if let Item::Fact(d, c, k) = it {
+            let v = self.fact(*d, *c, k).unwrap_or_else(|| "--".into());
+            let owner = self.m.fact_owner(*d);
+            let d = draw_for(&self.m, f, col);
+            d.card(cv, r);
+            // Its label, the value, whose it is.
+            let (x, room) = (r.l + d.s(10), r.w() - d.s(20));
+            let label = if cv.measure(f.tiny, k).0 <= room { k.as_str() } else { short_key(k).unwrap_or(k) };
+            let label = cv.ellipsize(f.tiny, label, room);
+            cv.text(f.tiny, &label, x, r.t + d.s(7), col.dim);
+            let (vf, v) = cv.fit_text(&[f.semi, f.small, f.tiny], &v, room);
+            text_mid(cv, vf, &v, x, r.t + d.s(32), col.fg);
+            let owner = cv.ellipsize(f.tiny, &owner, room);
+            text_mid(cv, f.tiny, &owner, x, r.b - d.s(13), col.dim);
+            return;
+        }
+        if *it == Item::Counts {
+            let (s, d) = (&self.m.snap, &self.m.det);
+            let list = [
+                ("UP TIME", fmt::duration(s.uptime_secs)),
+                ("PROCESSES", if d.processes > 0 { d.processes.to_string() } else { s.proc_count.to_string() }),
+                ("THREADS", group(d.threads as u64)),
+                ("HANDLES", group(d.handles as u64)),
+            ];
             let d = draw_for(&self.m, f, col);
             d.card(cv, r);
             let p = d.s(FACT_PAD);
-            let list: Vec<(&str, String)> = list.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-            d.kv_grid(cv, r.l + p, r.t + p, r.w() - 2 * p, if list.len() == 1 { 1 } else { 2 }, &list);
+            d.kv_grid(cv, r.l + p, r.t + p, r.w() - 2 * p, 2, &list);
             return;
         }
         if let Some(d) = dev {
@@ -610,6 +670,12 @@ impl Board {
         }
         let d = draw_for(&self.m, f, col);
         match it {
+            Item::Bt(i) => {
+                if let Some(x) = self.m.bt().get(*i) {
+                    d.bt_icon_tile(cv, x, r);
+                }
+            }
+            _ if mini => d.mini_tile(cv, it, r),
             Item::Vram => d.vital(cv, Vit::Vram, r),
             Item::Sec(s) => {
                 d.card(cv, r);
@@ -637,11 +703,6 @@ impl Board {
                 d.card(cv, r);
                 d.adapter_row(cv, *i, r.l + d.s(16), r.r - d.s(16), r.t + d.s(14));
             }
-            Item::Bt(i) => {
-                if let Some(x) = self.m.bt().get(*i) {
-                    d.bt_icon_tile(cv, x, r);
-                }
-            }
             Item::Addon(a) => d.addon_tile(cv, *a, self.m.addons(), r),
             Item::Unit(a, i) => {
                 if let Some(u) = addonpage::units(*a, self.m.addons()).get(*i) {
@@ -659,6 +720,120 @@ impl Board {
             std::mem::swap(&mut self.m.dp.hist, self.hist.entry(d).or_default());
             self.m.view = None;
         }
+    }
+}
+
+/// An add-on's line under its number, short enough for a third of the window (None: who or what
+/// it is about, as on the page).
+fn mini_sub(a: Addon, warn: bool) -> Option<&'static str> {
+    Some(match (a, warn) {
+        (Addon::Usb, false) => "Full speed",
+        (Addon::Usb, true) => "Slow port",
+        (Addon::Privacy, false) => "Not in use",
+        (Addon::Privacy, true) => return None,
+        (Addon::Thermal, false) => "Not slowed",
+        (Addon::Thermal, true) => "CPU slowed",
+        (Addon::Reboot, false) => "No restart",
+        (Addon::Reboot, true) => "Restart",
+    })
+}
+
+impl Monitor {
+    /// The words of an item's narrow cell.
+    fn mini(&self, it: &Item) -> Option<Mini> {
+        let pair = |t: String| t.split_once(' ').map_or((t.clone(), String::new()), |(a, b)| (a.to_string(), b.to_string()));
+        let s = &self.snap;
+        Some(match it {
+            Item::Vram => {
+                let used = s.vram_used.unwrap_or(0);
+                Mini {
+                    big: format!("{:.0}", used as f64 / self.det.vram_total.max(1) as f64 * 100.0),
+                    unit: "%".into(),
+                    sub: of(&fmt::bytes(used), &fmt::bytes(self.det.vram_total)),
+                    name: "VRAM".into(),
+                    warn: false,
+                }
+            }
+            Item::Net(i) => {
+                let a = self.det.adapters.get(*i)?;
+                let (big, unit) = pair(fmt::rate(a.down));
+                Mini { big, unit, sub: if a.connected { format!("\u{25B2} {}", fmt::rate(a.up)) } else { "Not connected".into() }, name: a.alias.clone(), warn: false }
+            }
+            Item::Addon(a) => {
+                let h = addonpage::head(*a, self.addons());
+                let sub = mini_sub(*a, h.warn).map_or(h.sub, String::from);
+                Mini { big: h.big, unit: h.unit, sub, name: a.name().into(), warn: h.warn }
+            }
+            Item::Unit(a, i) => {
+                let u = addonpage::units(*a, self.addons()).into_iter().nth(*i)?;
+                let sub = mini_sub(*a, u.warn).map_or(u.sub, String::from);
+                Mini { big: u.big, unit: u.unit, sub, name: u.name, warn: u.warn }
+            }
+            Item::Drive(_) | Item::Screen(_) | Item::Part(_) => self.mini_dev(it)?,
+            _ => return None,
+        })
+    }
+}
+
+impl Draw<'_> {
+    /// An item in a cell of a shared row, laid out like the Bluetooth cards it sits beside: the
+    /// picture on top, the number, a line under it, the name at the foot.
+    fn mini_tile(&self, cv: &mut Canvas, it: &Item, r: Rect) {
+        let m = self.m;
+        let Some(x) = m.mini(it) else { return };
+        self.card(cv, r);
+        let p = self.s(10);
+        let (ny, sy, fy) = (r.b - self.s(61), r.b - self.s(36), r.b - self.s(15));
+        let cx = (r.l + r.r) / 2;
+        let room = r.w() - 2 * p;
+        // Picture: a square box between the top and the number.
+        let b = Rect { l: r.l + p, t: r.t + self.s(10), r: r.r - p, b: ny - self.s(20) };
+        let side = b.w().min(b.h()).max(self.s(20));
+        let sq = Rect { l: cx - side / 2, t: (b.t + b.b - side) / 2, r: cx - side / 2 + side, b: (b.t + b.b - side) / 2 + side };
+        let c = if x.warn { self.col.warn } else { self.col.accent };
+        let (rx, ry, rad) = (cx as f32, (sq.t + sq.b) as f32 / 2.0, side as f32 / 2.0 - self.sf(3.0));
+        match it {
+            Item::Net(i) => {
+                let a = &m.det.adapters[*i];
+                dial(cv, rx, ry, rad - self.sf(2.0), self.sf(5.0), log_frac(a.down), self.acc(Metric::Down), self.track);
+                dial(cv, rx, ry, rad - self.sf(10.0), self.sf(4.0), log_frac(a.up), self.acc(Metric::Up), self.track);
+            }
+            Item::Vram => {
+                let pct = x.big.parse::<f32>().unwrap_or(0.0);
+                self.ring(cv, rx, ry, rad, self.sf(6.0), pct / 100.0, self.heat(self.acc(Metric::Vram), pct));
+            }
+            Item::Unit(a, i) => {
+                let frac = addonpage::units(*a, m.addons()).get(*i).map_or(0.0, |u| u.frac);
+                self.ring(cv, rx, ry, rad, self.sf(6.0), frac, c);
+            }
+            Item::Addon(a) => {
+                let w = self.s(104).min(room);
+                let h = self.s(58).min(b.h());
+                self.addon_viz(cv, *a, m.addons(), Rect { l: cx - w / 2, t: (b.t + b.b - h) / 2, r: cx + w / 2, b: (b.t + b.b + h) / 2 }, false);
+            }
+            _ => self.mini_glyph(cv, it, sq),
+        }
+        // Number and unit, centred; a size down before anything is cut.
+        let gap = self.s(4);
+        let fonts = [(m.num_sm_font, self.f.small), (self.f.semi, self.f.tiny), (self.f.small, self.f.tiny)];
+        let wide = |cv: &Canvas, f: (HFONT, HFONT)| cv.measure(f.0, &x.big).0 + if x.unit.is_empty() { 0 } else { gap + cv.measure(f.1, &x.unit).0 };
+        let (nf, uf) = fonts.into_iter().find(|f| wide(cv, *f) <= room).unwrap_or(fonts[2]);
+        let big = cv.ellipsize(nf, &x.big, room);
+        let (nw, nh) = cv.measure(nf, &big);
+        let uw = if x.unit.is_empty() { 0 } else { gap + cv.measure(uf, &x.unit).0 };
+        let shows_unit = nw + uw <= room;
+        let l = cx - (nw + if shows_unit { uw } else { 0 }) / 2;
+        cv.numeral(nf, &big, l, ny - nh / 2, if x.warn { self.col.warn } else { self.col.fg });
+        if shows_unit && uw > 0 {
+            let uh = cv.measure(uf, &x.unit).1;
+            cv.text(uf, &x.unit, l + nw + gap, ny + nh / 2 - uh - self.s(2), self.col.dim);
+        }
+        let (sf, sub) = cv.fit_text(&[self.f.small, self.f.tiny], &x.sub, room);
+        let sw = cv.measure(sf, &sub).0;
+        text_mid(cv, sf, &sub, cx - sw / 2, sy, if x.warn { self.col.warn } else { self.col.dim });
+        let (nf, nm) = cv.fit_text(&[self.f.cap, self.f.small, self.f.tiny], &x.name, room);
+        let nw = cv.measure(nf, &nm).0;
+        text_mid(cv, nf, &nm, cx - nw / 2, fy, self.col.fg);
     }
 }
 
@@ -877,6 +1052,67 @@ mod tests {
         b
     }
 
+    /// 1 to 7 cells: three a row, the leftovers share the last row's whole width.
+    #[test]
+    fn three_a_row_at_most() {
+        let want: [&[usize]; 8] = [&[], &[1], &[2], &[3], &[3, 1], &[3, 2], &[3, 3], &[3, 3, 1]];
+        for (n, w) in want.iter().enumerate() {
+            assert_eq!(row_split(n), *w, "{n} cells");
+        }
+        for n in 1..=3 {
+            for w in [368, 551, 552, 736] {
+                let c = cells_of(n, w, 8);
+                assert_eq!((c.len(), c[0].0, c[n - 1].1), (n, 0, w), "{n} in {w}: edge to edge");
+                for p in c.windows(2) {
+                    assert!((p[1].0 - p[0].1 - 8).abs() <= 1, "{n} in {w}: {c:?}");
+                }
+                let widths: Vec<i32> = c.iter().map(|x| x.1 - x.0).collect();
+                assert!(widths.iter().max().unwrap() - widths.iter().min().unwrap() <= 1, "{widths:?}");
+            }
+        }
+        // Devices come together even when a chart was picked between them; wide ones keep a row.
+        let rows = rows_of(&[Item::Bt(0), Item::Chart(Dev::Cpu), Item::Bt(1), Item::Fact(Dev::Cpu, Card::Power, "DPC".into()), Item::Bt(2), Item::Bt(3)]);
+        assert_eq!(rows.iter().map(Vec::len).collect::<Vec<_>>(), [3, 1, 1, 1]);
+        assert_eq!(rows[0], [Item::Bt(0), Item::Bt(1), Item::Bt(2)]);
+        assert_eq!(rows[1], [Item::Chart(Dev::Cpu)]);
+        assert_eq!(rows[3], [Item::Bt(3)], "the one left takes the row");
+        // In the window: one earbud card takes the row, two share it, three share it.
+        let ids: Vec<String> = ["bt|{buds}", "bt|{mx}", "bt|{kb}"].map(String::from).to_vec();
+        for n in 1..=3 {
+            let b = board(96, &ids[..n]);
+            assert!(b.blocks.iter().all(|x| x.r.t == 0 && x.r.h() == b.h), "{n} in one row");
+            assert_eq!(b.blocks.iter().map(|x| x.r.r).max(), Some(368));
+        }
+    }
+
+    /// The narrowest cell holds its numbers: three earbud levels at 100 % do not touch, in any look.
+    #[test]
+    fn narrow_cells_fit_every_look() {
+        assert!(crate::fonts::ready(), "bundled fonts did not load");
+        for dpi in [96u32, 120, 144, 192] {
+            for look in Look::ALL {
+                let fs = crate::settings_ui::Fonts::for_look(dpi, look);
+                let mut m = machine();
+                m.dpi = dpi;
+                (m.num_font, m.num_sm_font) = fs.nums();
+                let w = cells_of(3, m.sc(368), m.sc(GAP))[0].1;
+                let f = fs.view();
+                let step = btpage::three_step(&m, crate::liquid::Dev::Earbuds, w);
+                let font = btpage::level_font(&m, &f, step);
+                assert!(crate::render::measure_text(font, "100").0 < step, "{look:?} at {dpi}: 100 is wider than {step} px");
+                assert!(crate::render::measure_text(f.tiny, "CASE").0 < step, "{look:?} at {dpi}: CASE");
+                assert!(crate::render::measure_text(f.tiny, "Connected").0 <= w - m.sc(20), "{look:?} at {dpi}: Connected");
+                for a in ADDONS {
+                    for warn in [false, true] {
+                        let t = mini_sub(a, warn).unwrap_or("");
+                        assert!(crate::render::measure_text(f.tiny, t).0 <= w - m.sc(20), "{look:?} at {dpi}: {t}");
+                    }
+                }
+                fs.free();
+            }
+        }
+    }
+
     /// Any number of items: one column, in order, nothing overlapping, as tall as it takes.
     #[test]
     fn no_limit_on_items() {
@@ -892,13 +1128,13 @@ mod tests {
         assert!(ids.len() > 90, "{} items", ids.len());
         for dpi in [96, 144, 192] {
             let b = board(dpi, &ids);
-            let shown: usize = b.blocks.iter().map(|x| x.items.len()).sum();
-            assert_eq!(shown, ids.len(), "every item is in the window");
+            assert_eq!(b.blocks.len(), ids.len(), "every item is in the window");
             assert!(b.h > 5000, "{} px", b.h);
             assert_eq!(b.blocks.last().unwrap().r.b, b.h);
             for p in b.blocks.windows(2) {
                 let side = p[1].r.t == p[0].r.t && p[1].r.l > p[0].r.r;
-                assert!(side || p[1].r.t > p[0].r.b, "{:?} then {:?}", p[0].items, p[1].items);
+                assert!(side || p[1].r.t > p[0].r.b, "{:?} then {:?}", p[0].it, p[1].it);
+                assert!(!side || p[1].r.h() == p[0].r.h(), "cells of a row differ in height");
             }
         }
     }
@@ -984,6 +1220,36 @@ mod tests {
                 b.draw(&mut cv, 18, 8 - k * step, Rect { l: 0, t: 0, r: w, b: step }, true, None);
                 save(&mut cv, format!("hover-{k}"));
             }
+            // Rows of 1 to 4 cells of every kind.
+            let kinds: [&[&str]; 7] = [
+                &["bt|{buds}"],
+                &["bt|{buds}", "bt|{buds}~"],
+                &["bt|{buds}", "bt|{mx}"],
+                &["bt|{buds}", "bt|{mx}", "bt|{kb}"],
+                &["drive|drive:C", "screen|screen:LG ULTRAGEAR", "net|{aa}", "part|cpu", "vram", "part|gpu", "addon|usb", "addon|privacy", "addon|thermal", "unit|usb|USB drive", "unit|privacy|Microphone"],
+                &["drive|drive:C", "net|{bb}"],
+                &["fact|cpu|power|PERFORMANCE", "fact|memory|commit|HARD FAULTS", "fact|drive:C|drive-facts|RESPONSE", "fact|gpu|health|TEMPERATURE"],
+            ];
+            for look in ["lime", "tactile", "bento", "hud", "flash"] {
+                let Some(l) = Look::parse(look) else { continue };
+                crate::look::set(l);
+                let mut b = Board::default();
+                b.m = machine();
+                b.m.in_hover = true;
+                let mut bt = (*b.m.det.deep.bt).clone();
+                bt.push(BtDevice { id: "{buds}~".into(), name: "WF-C710N".into(), left: Some(100), right: Some(100), case: Some(100), ..bt[0].clone() });
+                b.m.det.deep.bt = Arc::new(bt);
+                cv.resize(w, 2500);
+                cv.clear(crate::look::tokens(true).bg);
+                let mut y = 10;
+                for k in kinds {
+                    b.layout(&k.iter().map(|x| x.to_string()).collect::<Vec<_>>(), 144, 368 * 144 / 96);
+                    b.draw(&mut cv, 18, y, Rect { l: 0, t: 0, r: w, b: 2500 }, true, None);
+                    y += b.h + 30;
+                }
+                save(&mut cv, format!("rows-{look}"));
+            }
+            crate::look::set(Look::Lime);
             // And the pages with their buttons, every other one picked.
             let mut m = machine();
             let fs = ready(&mut m, 96);

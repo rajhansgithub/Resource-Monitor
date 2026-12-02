@@ -25,6 +25,8 @@ const CARD_ROWS: usize = 4;
 pub(super) const TILE_H: i32 = 190;
 /// Padding on every side of a device card, unscaled: icon, numbers and name all keep it.
 const BOXPAD: i32 = 18;
+/// Cards narrower than this (three a row in the hover window) are laid out tighter (DIP).
+const NARROW_W: i32 = 150;
 
 /// Laid-out pieces of the Bluetooth page: (index into the device list, rect).
 #[derive(Clone, Default)]
@@ -529,6 +531,25 @@ impl Monitor {
     }
 }
 
+/// Padding of a device card `w` px wide: less in the hover window's narrow cells.
+fn tile_pad(m: &Monitor, w: i32) -> i32 {
+    m.sc(if w < m.sc(NARROW_W) { 8 } else { BOXPAD })
+}
+
+/// Distance between the left, case and right numbers of a card `w` px wide.
+pub(super) fn three_step(m: &Monitor, dev: Dev, w: i32) -> i32 {
+    let f = dev.frame();
+    let xs = dev.cols();
+    let k = ((w - 2 * tile_pad(m, w)) as f32 / (f[2] - f[0])).min(m.scf(2.0));
+    ((xs[1] - xs[0]) * k) as i32
+}
+
+/// The numbers' face when they are `step` px apart: the large one if three full levels fit.
+pub(super) fn level_font(m: &Monitor, f: &Fonts, step: i32) -> HFONT {
+    let fits = |x: HFONT| crate::render::measure_text(x, "100").0 + m.sc(4) <= step;
+    [m.num_sm_font, f.semi, f.small].into_iter().find(|x| fits(*x)).unwrap_or(f.tiny)
+}
+
 impl Draw<'_> {
     /// Battery colour: low red, charging green, else the accent; dim when disconnected.
     fn bt_col(&self, d: &BtDevice) -> Rgba {
@@ -702,9 +723,11 @@ impl Draw<'_> {
         let tk = crate::look::tokens(self.dark());
         let dev = liq_dev(d);
         let (vals, st) = liq_vals(d);
-        let p = self.s(BOXPAD);
-        let ny = r.b - self.s(58);
-        let sy = ny + self.s(19);
+        let narrow = r.w() < self.s(NARROW_W);
+        let p = tile_pad(m, r.w());
+        // A little higher in the hover window: Flash's tall digits keep clear of the line below.
+        let ny = r.b - self.s(if m.in_hover { 61 } else { 58 });
+        let sy = r.b - self.s(39);
         let f = dev.frame();
         let (cw, ch) = (f[2] - f[0], f[3] - f[1]);
         let max = self.sf(match dev {
@@ -729,7 +752,7 @@ impl Draw<'_> {
             Some(_) => self.col.fg,
         };
         let th = self.sf(1.7);
-        let font = m.num_sm_font;
+        let font = if dev.three() { level_font(m, self.f, three_step(m, dev, r.w())) } else { m.num_sm_font };
         let mid = |cv: &mut Canvas, t: &str, x: i32, y: i32, c: Rgba, centre: bool| {
             let (w, h) = cv.measure(font, t);
             cv.numeral(font, t, if centre { x - w / 2 } else { x }, y - h / 2, c);
@@ -740,7 +763,8 @@ impl Draw<'_> {
             cv.text(self.f.tiny, "%", x + self.s(3), y - h / 2 + self.s(3), self.col.dim);
         };
         let sub = note(d);
-        if dev.tall() {
+        // A tall shape needs the width for its number beside it; in a narrow cell it goes on top.
+        if dev.tall() && !narrow {
             let num_w = cv.measure(font, "100").0 + cv.measure(self.f.tiny, "%").0 + self.s(3);
             let col_w = num_w.max(cv.measure(self.f.small, &sub).0.min(r.w() / 2 - p));
             let tx = r.r - p - col_w;
@@ -777,9 +801,9 @@ impl Draw<'_> {
                 if has {
                     pct_sign(cv, x + w, ny);
                 }
-                let st = cv.ellipsize(self.f.small, &sub, r.w() - 2 * p);
-                let (sw, _) = cv.measure(self.f.small, &st);
-                text_mid(cv, self.f.small, &st, cx - sw / 2, sy, if on { self.bt_col(d) } else { self.col.dim });
+                let (sf, st) = cv.fit_text(&[self.f.small, if narrow { self.f.tiny } else { self.f.small }], &sub, r.w() - 2 * p);
+                let (sw, _) = cv.measure(sf, &st);
+                text_mid(cv, sf, &st, cx - sw / 2, sy, if on { self.bt_col(d) } else { self.col.dim });
             }
         }
         // Name at the foot, with the connection lamp.

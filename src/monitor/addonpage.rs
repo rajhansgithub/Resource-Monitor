@@ -598,7 +598,7 @@ impl Draw<'_> {
     }
 
     /// The tile's small live picture.
-    fn addon_viz(&self, cv: &mut Canvas, a: Addon, x: &Addons, r: Rect, off: bool) {
+    pub(super) fn addon_viz(&self, cv: &mut Canvas, a: Addon, x: &Addons, r: Rect, off: bool) {
         let m = self.m;
         let dimc = self.col.off;
         match a {
