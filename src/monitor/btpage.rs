@@ -51,8 +51,14 @@ fn per_bud(d: &BtDevice) -> bool {
     d.left.is_some() || d.right.is_some()
 }
 
+/// The levels shown are live: connected, heard nearby now, or per-bud levels the helper
+/// hears from the open case. Last-read levels (`levels_at`) are not.
+fn fresh(d: &BtDevice) -> bool {
+    d.levels_at.is_none() && (d.connected || d.nearby || per_bud(d))
+}
+
 fn is_low(d: &BtDevice) -> bool {
-    d.connected && level(d).is_some_and(|l| l <= LOW_PCT)
+    fresh(d) && level(d).is_some_and(|l| l <= LOW_PCT)
 }
 
 fn kind_label(k: Kind) -> &'static str {
@@ -89,6 +95,21 @@ fn ago(unix: u64) -> String {
 
 /// Connection state in words.
 fn state(d: &BtDevice) -> String {
+    let s = state_only(d);
+    // Earbuds report the case only while a bud is in it: say how old the case level is.
+    match d.case_at {
+        Some(t) if d.levels_at.is_none() && d.case.is_some() => format!("{s} \u{00B7} case {}", ago(t)),
+        _ => s,
+    }
+}
+
+fn state_only(d: &BtDevice) -> String {
+    if d.nearby {
+        return if d.charging == Some(true) { "Nearby \u{00B7} charging".into() } else { "Nearby \u{00B7} not paired".into() };
+    }
+    if let (Some(t), false) = (d.levels_at, d.connected) {
+        return format!("Last read {}", ago(t));
+    }
     if d.connected {
         if d.charging == Some(true) {
             "Charging".into()
@@ -101,6 +122,9 @@ fn state(d: &BtDevice) -> String {
         } else {
             "Connected".into()
         }
+    } else if per_bud(d) {
+        // Heard from the open case near this PC.
+        "In the case, nearby".into()
     } else {
         match d.last_seen {
             Some(t) => format!("Seen {}", ago(t)),
@@ -254,13 +278,14 @@ impl Monitor {
     pub(super) fn bt_module_label(&self) -> Option<&'static str> {
         use crate::sensors::deep::btmod::{available, is_apple, Get};
         // Switched off on the Modules page: nothing to offer here.
-        if !self.bt().iter().any(is_apple) || available() || !crate::sensors::deep::btmod::enabled() {
+        // Earbuds or headphones paired: the helper hears their case and nearby buds.
+        if !self.bt().iter().any(|d| is_apple(d) || is_audio(d)) || available() || !crate::sensors::deep::btmod::enabled() {
             return None;
         }
         match self.bt_get.lock().map(|g| g.clone()).unwrap_or_default() {
             Get::Working => Some("Downloading\u{2026}"),
             Get::Done => None,
-            Get::Idle | Get::Failed(..) => Some("AirPods L / R levels"),
+            Get::Idle | Get::Failed(..) => Some("Case + nearby levels"),
         }
     }
 
@@ -307,20 +332,24 @@ impl Monitor {
                 Get::Working => return (Tone::Info, "Getting the Bluetooth extras module\u{2026}".into(), "About 500 KB from this version's GitHub release, checked against its built-in checksum.".into()),
                 Get::Failed(e, at) if at.elapsed().as_secs() < 60 => return (Tone::Bad, "The Bluetooth extras module did not download.".into(), e),
                 Get::Done if !self.bt().iter().any(|d| d.left.is_some() || d.right.is_some()) => {
-                    return (Tone::Good, "Bluetooth extras installed.".into(), "AirPods and Beats show left, right and case once their case lid opens or they are in use near this PC.".into())
+                    return (Tone::Good, "Bluetooth extras installed.".into(), "AirPods, Beats and Fast Pair earbuds show left, right and case once their case opens or they are in use near this PC.".into())
                 }
                 _ => {}
             }
         }
         let b = self.bt();
         let on = b.iter().filter(|d| d.connected).count();
-        let sub = format!("{on} connected \u{00B7} {} paired \u{00B7} levels as Windows reports them", b.len());
-        if let Some(d) = b.iter().filter(|d| is_low(d)).min_by_key(|d| level(d)) {
+        let paired = b.iter().filter(|d| !d.nearby).count();
+        let near = b.len() - paired;
+        let near_t = if near > 0 { format!(" \u{00B7} {near} nearby") } else { String::new() };
+        let sub = format!("{on} connected \u{00B7} {paired} paired{near_t} \u{00B7} whole percents, as the devices send them");
+        // Someone else's buds nearby are not a reason to warn.
+        if let Some(d) = b.iter().filter(|d| is_low(d) && !d.nearby).min_by_key(|d| level(d)) {
             let l = level(d).unwrap_or(0);
             return (Tone::Bad, format!("{} is at {l}%. Charge it soon.", d.name), sub);
         }
         if on == 0 {
-            return (Tone::Info, "No Bluetooth device is connected.".into(), format!("{} paired. Levels shown are the last Windows saw.", b.len()));
+            return (Tone::Info, "No Bluetooth device is connected.".into(), format!("{paired} paired{near_t}. Dim levels are the last ones read."));
         }
         match b.iter().filter(|d| d.connected).filter_map(|d| level(d).map(|l| (l, d))).min_by_key(|x| x.0) {
             Some((l, d)) => (Tone::Good, "Every connected device has charge.".into(), format!("Lowest: {} at {l}% \u{00B7} {sub}", d.name)),
@@ -493,7 +522,7 @@ impl Monitor {
 impl Draw<'_> {
     /// Battery colour: low red, charging green, else the accent; dim when disconnected.
     fn bt_col(&self, d: &BtDevice) -> Rgba {
-        if !d.connected {
+        if !fresh(d) {
             self.col.dim
         } else if is_low(d) {
             self.col.crit
@@ -549,14 +578,14 @@ impl Draw<'_> {
                 cv.fill_rect(Rect { l, t, r: rr, b: t + 1 }, self.col.line);
             }
             let cy = t + rh / 2;
-            let ic = if d.connected { self.col.fg } else { self.col.dim };
+            let ic = if fresh(d) { self.col.fg } else { self.col.dim };
             bt_icon(cv, d.kind, (l + self.s(12)) as f32, cy as f32, self.sf(22.0), ic);
             let nx = l + self.s(36);
             let nm = cv.ellipsize(self.f.semi, &d.name, name_w - self.s(40));
             cv.text(self.f.semi, &nm, nx, cy - self.s(17), ic);
             let sub = format!("{} \u{00B7} {}", note(d).to_uppercase(), kind_label(d.kind));
             let sub = cv.ellipsize(self.f.tiny, &sub, name_w - self.s(40));
-            cv.text(self.f.tiny, &sub, nx, cy + self.s(3), if d.connected { self.bt_col(d) } else { self.col.dim });
+            cv.text(self.f.tiny, &sub, nx, cy + self.s(3), self.bt_col(d));
             // Level: big number on the right, segmented bars between.
             let c = self.bt_col(d);
             let pt = pct_text(level(d));
@@ -674,7 +703,7 @@ impl Draw<'_> {
             let iy = (y0 + y1 - ch * k) / 2.0 - f[1] * k;
             (ix, iy, k)
         };
-        let on = d.connected;
+        let on = fresh(d);
         let numc = |v: Option<u8>| match v {
             None => self.col.dim,
             Some(_) if !on => self.col.dim,
@@ -713,7 +742,9 @@ impl Draw<'_> {
                 let xs = dev.cols();
                 for (i, (lab, v)) in [("L", d.left), ("CASE", d.case), ("R", d.right)].iter().enumerate() {
                     let x = (ix + xs[i] * k) as i32;
-                    mid(cv, &pct_text(*v), x, ny, numc(*v), true);
+                    // A case level from earlier (buds out of the case) is drawn dim.
+                    let c = if i == 1 && d.case_at.is_some() { self.col.dim } else { numc(*v) };
+                    mid(cv, &pct_text(*v), x, ny, c, true);
                     let (lw, lh) = cv.measure(self.f.tiny, lab);
                     cv.text(self.f.tiny, lab, x - lw / 2, sy - self.s(2) - lh / 2, self.col.dim);
                 }
@@ -747,7 +778,7 @@ impl Draw<'_> {
         let m = self.m;
         let b = m.bt();
         let on = b.iter().filter(|d| d.connected).count();
-        let low = b.iter().filter(|d| is_low(d)).count();
+        let low = b.iter().filter(|d| is_low(d) && !d.nearby).count();
         let pw = if low > 0 { self.pill(cv, r, &format!("{low} low"), self.col.crit, true) } else { 0 };
         let y = self.header(cv, r, "Bluetooth", &format!("{on} connected"), pw + self.s(8));
         let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
@@ -891,6 +922,23 @@ mod tests {
         assert_eq!(level(&dev(Some(70), Some(90), Some(40))), Some(40));
         assert_eq!(level(&dev(Some(70), None, None)), Some(70));
         assert_eq!(level(&dev(None, None, None)), None);
+    }
+
+    #[test]
+    fn old_levels_say_when() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let mut d = dev(None, Some(78), Some(80));
+        d.kind = Kind::Earbuds;
+        d.case = Some(60);
+        d.case_at = Some(now - 1200);
+        assert_eq!(state(&d), "Connected \u{00B7} case 20 min ago");
+        d.connected = false;
+        d.levels_at = Some(now - 7200);
+        assert_eq!(state(&d), "Last read 2 h ago");
+        assert!(!fresh(&d) && !is_low(&d));
+        let n = BtDevice { nearby: true, left: Some(10), right: Some(30), ..Default::default() };
+        assert!(fresh(&n) && is_low(&n));
+        assert_eq!(state(&n), "Nearby \u{00B7} not paired");
     }
 
     #[test]

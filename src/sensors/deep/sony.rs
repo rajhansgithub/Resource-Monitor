@@ -11,10 +11,16 @@
 //! byte & !0x10. Type 0C = command, 01 = acknowledgement. Every command is acknowledged; the
 //! acknowledgement's sequence number is the next one to send. Battery: set 1 asks `10 t`,
 //! answers `11` / notifies `13`; set 2 asks `22 t`, answers `23` / notifies `25`. Type 0 one
-//! battery, 1 left + right, 2 case; each level is 0..=100 then a charging byte.
+//! battery, 1 left + right, 2 case; set 2 also has 8 / 9 / 10, the same three "with
+//! thresholds", and newer earbuds (WF-C710N, WF-1000XM5) answer only those. Each level is
+//! 0..=100 then a charging byte. The support list (`06 00`, answer `07 00 n functions`) says
+//! which types a model has (functions 20 / 21 / 22 / 28 / 29 / 2A in set 2, 11 / 15 / 18 in
+//! set 1); when it says nothing, every type is asked.
 //!
-//! One worker thread per connected Sony device holds the channel open, asks every 30 s and
-//! takes the notifications in between. The Bluetooth reader only reads its results.
+//! One worker thread per connected Sony device holds the channel open, asks every 20 s and
+//! takes the notifications (each change, at once) in between. The Bluetooth reader only reads
+//! its results. The case answers 0 while both buds are out of it: that is "unknown", and the
+//! reader keeps the last real case level with its time.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,8 +38,8 @@ const T_ACK: u8 = 0x01;
 const T_CMD: u8 = 0x0C;
 const T_CMD2: u8 = 0x0E;
 
-/// Battery asked this often (Sony's app: 30 s).
-const ASK_EVERY: Duration = Duration::from_secs(30);
+/// Battery asked this often (Sony's app: 30 s); every change also arrives as a notification.
+const ASK_EVERY: Duration = Duration::from_secs(20);
 /// Wait for an acknowledgement, and resends (Sony's app: 750 ms, 10 times).
 const ACK_WAIT: Duration = Duration::from_millis(750);
 const RESENDS: u32 = 3;
@@ -136,9 +142,37 @@ fn check(b: &[u8]) -> Option<Frame> {
     (sum == b[6 + n]).then(|| Frame { kind: b[0], seq: b[1], payload: b[6..6 + n].to_vec() })
 }
 
-/// The battery question for set 1 or 2 and a battery type (0 one, 1 left + right, 2 case).
+/// The battery question for set 1 or 2 and a battery type (0 one, 1 left + right, 2 case;
+/// set 2 also 8 / 9 / 10 with thresholds).
 fn ask(v2: bool, t: u8) -> [u8; 2] {
     [if v2 { 0x22 } else { 0x10 }, t]
+}
+
+/// The support functions question (`06 00`).
+const SUPPORT: [u8; 2] = [0x06, 0x00];
+
+/// Every battery type of a set, left + right and case first, for a model whose support
+/// list was not read.
+fn all_types(v2: bool) -> Vec<u8> {
+    if v2 {
+        vec![1, 9, 2, 10, 0, 8]
+    } else {
+        vec![1, 2, 0]
+    }
+}
+
+/// The battery types a support list (`07 00 n f..`) names, left + right and case first.
+/// None when the payload is not a support list or names no battery.
+pub fn battery_types(v2: bool, p: &[u8]) -> Option<Vec<u8>> {
+    if p.len() < 3 || p[0] != 0x07 || p[1] != 0x00 {
+        return None;
+    }
+    let n = usize::from(p[2]);
+    // Set 2 lists (function, version) pairs, set 1 one byte per function.
+    let funcs: Vec<u8> = if v2 { p[3..].chunks(2).take(n).map(|c| c[0]).collect() } else { p[3..].iter().take(n).copied().collect() };
+    let map: &[(u8, u8)] = if v2 { &[(0x21, 1), (0x29, 9), (0x22, 2), (0x2A, 10), (0x20, 0), (0x28, 8)] } else { &[(0x15, 1), (0x18, 2), (0x11, 0)] };
+    let types: Vec<u8> = map.iter().filter(|(f, _)| funcs.contains(f)).map(|x| x.1).collect();
+    (!types.is_empty()).then_some(types)
 }
 
 /// Folds a battery answer or notification into `lv`; false when the payload is none.
@@ -242,14 +276,13 @@ fn session(addr: u64, svc: u128, stop: &AtomicBool, level: &Mutex<Option<(Level,
     let mut ch = Chan { s, dec: Decoder::default(), seq: 0, frames: Vec::new() };
     // Protocol init, as Sony's app does first.
     ch.command(&[0x00, 0x00])?;
+    let types = ch.support(v2).unwrap_or_else(|| all_types(v2));
     let mut lv = Level::default();
     let mut next = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         if Instant::now() >= next {
             next = Instant::now() + ASK_EVERY;
-            // Earbuds answer left + right and the case; headphones one battery.
-            let types: &[u8] = if lv.left.is_some() || lv.right.is_some() { &[1, 2] } else { &[1, 2, 0] };
-            for &t in types {
+            for &t in &types {
                 // A model without that battery may not answer; the rest still count.
                 let _ = ch.command(&ask(v2, t));
             }
@@ -287,13 +320,15 @@ pub fn probe(addr: u64, svc: u128) -> String {
     let v2 = svc == SVC_V2;
     let mut ch = Chan { s, dec: Decoder::default(), seq: 0, frames: Vec::new() };
     let mut lv = Level::default();
-    let mut steps: Vec<(&str, Vec<u8>)> = vec![("init", vec![0x00, 0x00])];
-    for t in [1u8, 2, 0] {
-        steps.push(("battery", ask(v2, t).to_vec()));
-    }
-    for (what, p) in steps {
+    let r = ch.command(&[0x00, 0x00]);
+    let _ = writeln!(o, "    init 00 00: {}", r.err().unwrap_or_else(|| "acknowledged".into()));
+    let listed = ch.support(v2);
+    let _ = writeln!(o, "    support 06 00: battery types {listed:?}");
+    // Every type, so the report shows which ones this model answers.
+    for t in all_types(v2) {
+        let p = ask(v2, t);
         let r = ch.command(&p);
-        let _ = writeln!(o, "    {what} {}: {}", hex(&p), r.err().unwrap_or_else(|| "acknowledged".into()));
+        let _ = writeln!(o, "    battery {}: {}", hex(&p), r.err().unwrap_or_else(|| "acknowledged".into()));
     }
     let until = Instant::now() + Duration::from_secs(4);
     while Instant::now() < until {
@@ -332,6 +367,23 @@ struct Chan {
 
 #[cfg(windows)]
 impl Chan {
+    /// Ask the support list and wait up to 1.5 s for it: the battery types this model has.
+    /// The frames that came meanwhile stay for the caller.
+    fn support(&mut self, v2: bool) -> Option<Vec<u8>> {
+        self.command(&SUPPORT).ok()?;
+        let until = Instant::now() + Duration::from_millis(1500);
+        loop {
+            if let Some(t) = self.frames.iter().find_map(|f| battery_types(v2, &f.payload)) {
+                return Some(t);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            self.pump(left.min(Duration::from_millis(300))).ok()?;
+        }
+    }
+
     /// Send one command and wait for its acknowledgement.
     fn command(&mut self, payload: &[u8]) -> Result<(), String> {
         let f = encode(T_CMD, self.seq, payload);
@@ -496,6 +548,24 @@ mod tests {
         assert_eq!(lv.single, Some(45));
         // Not a battery message.
         assert!(!take_battery(&[0x01, 0x00, 0x40, 0x10], &mut lv));
+    }
+
+    #[test]
+    fn support_lists() {
+        // Set 2: (function, version) pairs; 29 and 2A = left + right and case with thresholds.
+        assert_eq!(battery_types(true, &[0x07, 0x00, 4, 0x29, 0x01, 0x2A, 0x01, 0x61, 0x01, 0x58, 0x01]), Some(vec![9, 10]));
+        assert_eq!(battery_types(true, &[0x07, 0x00, 2, 0x21, 0x00, 0x22, 0x00]), Some(vec![1, 2]));
+        // Set 1: one byte per function.
+        assert_eq!(battery_types(false, &[0x07, 0x00, 3, 0x11, 0x62, 0x15]), Some(vec![1, 0]));
+        // No battery listed, or not a support list.
+        assert_eq!(battery_types(true, &[0x07, 0x00, 1, 0x61, 0x01]), None);
+        assert_eq!(battery_types(true, &[0x01, 0x00, 0x03, 0x00]), None);
+        // Threshold answers carry the same levels first.
+        let mut lv = Level::default();
+        assert!(take_battery(&[0x23, 0x09, 72, 0, 68, 0, 30, 30], &mut lv));
+        assert_eq!((lv.left, lv.right), (Some(72), Some(68)));
+        assert!(take_battery(&[0x25, 0x0A, 55, 1, 30], &mut lv));
+        assert_eq!(lv.case, Some(55));
     }
 
     #[test]

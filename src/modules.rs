@@ -12,7 +12,7 @@ use crate::sensors::deep::addons::Addon;
 pub enum Id {
     /// Built in: paired Bluetooth devices and their batteries (`Settings::mod_bluetooth`).
     Bluetooth,
-    /// Add-on `mod_bluetooth.exe`: AirPods and Beats per-bud levels (`Settings::mod_bt_extras`).
+    /// Add-on `mod_bluetooth.exe`: per-bud, case and nearby levels from BLE advertisements (`Settings::mod_bt_extras`).
     BtExtras,
     /// Built in: the readings Windows only gives an elevated app (SATA SMART, per-app network
     /// bytes, busiest apps per drive).
@@ -65,11 +65,11 @@ pub const MODULES: [Module; 7] = [
     },
     Module {
         id: Id::BtExtras,
-        name: "AirPods and Beats",
+        name: "Earbuds nearby",
         kind: Kind::AddOn,
         needs: Needs::AppleDevice,
-        blurb: "Left, right and case levels for AirPods and Beats, from their Bluetooth signal.",
-        reads: "The Bluetooth LE advertisements AirPods and Beats send near this PC: left, right and case levels and charging. A separate small program, so its Windows Runtime code never loads into the app. Runs only while an Apple or Beats device is paired.",
+        blurb: "Left, right and case levels for AirPods, Beats and Fast Pair earbuds near this PC, paired or not.",
+        reads: "The Bluetooth LE advertisements AirPods and Beats send near this PC: left, right and case levels and charging. A separate small program, so its Windows Runtime code never loads into the app. Also Google Fast Pair battery fields (Sony, Pixel Buds, JBL and others set up with an Android phone). Listens only, never connects; runs while the Monitor page is open.",
         exe: "mod_bluetooth.exe",
     },
     Module {
@@ -286,7 +286,7 @@ impl State {
             State::On => "On".into(),
             State::Off => "Off".into(),
             State::Running => "Running".into(),
-            State::Waiting => "On, waiting for AirPods".into(),
+            State::Waiting => "On, listening soon".into(),
             State::Paused => "Needs Bluetooth devices on".into(),
             State::Shelf => "Not installed".into(),
             State::Downloading(Some(f)) => format!("Downloading {}%", (f * 100.0).round() as i32),

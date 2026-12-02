@@ -14,11 +14,11 @@ use crate::sensors::pdh::{Counter, Query};
 const STATIC_SECS: f64 = 60.0;
 /// Connections and Wi-Fi are re-read this often.
 const NET_SECS: f64 = 2.0;
-/// Paired Bluetooth devices are re-read this often on the overview (battery levels move
-/// in 10% steps; Windows itself refreshes them rarely)...
-const BT_SECS: f64 = 30.0;
-/// ...and this often while the Bluetooth page is open.
-const BT_PAGE_SECS: f64 = 10.0;
+/// Paired Bluetooth devices are re-read this often on the overview...
+const BT_SECS: f64 = 15.0;
+/// ...and this often while the Bluetooth page is open. Sony's and the helper's levels land
+/// within 2 s of arriving in between (the reader thread publishes them on their own).
+const BT_PAGE_SECS: f64 = 5.0;
 /// Add-ons are re-read this often on the overview (the tab's warning dot)...
 const ADDON_SECS: f64 = 20.0;
 /// ...and this often while the Add-ons page is open (mic in use, zone temperatures).
