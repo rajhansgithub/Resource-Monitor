@@ -3172,6 +3172,36 @@ impl Monitor {
         }
     }
 
+    /// The words of a drive, screen or part in a narrow cell of the hover window.
+    pub(super) fn mini_dev(&self, it: &hover::Item) -> Option<hover::Mini> {
+        Some(match it {
+            hover::Item::Drive(n) => {
+                let vols = self.disk_vols(*n);
+                let (free, total) = vols.iter().fold((0, 0), |a, v| (a.0 + v.free, a.1 + v.total));
+                let act = self.det.disks.iter().find(|x| x.num == Some(*n)).map_or(0.0, |x| x.active);
+                let letters = self.letters_text(*n);
+                let (big, unit) = if total > 0 {
+                    let (a, b) = split_unit(&fmt::bytes(free));
+                    (a, format!("{b} free"))
+                } else {
+                    split_unit(&self.det.hw.drive(*n).map_or("--".into(), |d| fmt::bytes(d.size)))
+                };
+                let low = total > 0 && (free < total / 10);
+                hover::Mini { big, unit, sub: format!("{act:.0}% busy"), name: if letters.is_empty() { self.drive_name(*n) } else { letters }, warn: low }
+            }
+            hover::Item::Screen(i) => {
+                let x = self.screen_info(*i);
+                let now = x.measured.unwrap_or(x.set);
+                hover::Mini { big: format!("{now:.0}"), unit: "Hz".into(), sub: if x.w > 0 { format!("{} \u{00D7} {}", x.w, x.h) } else { x.link.clone() }, name: x.name.clone(), warn: x.below_max() }
+            }
+            hover::Item::Part(_) => {
+                let p = self.part_info()?;
+                hover::Mini { big: p.num, unit: p.unit, sub: p.sub.split(" \u{00B7} ").next().unwrap_or("").to_string(), name: p.title.to_string(), warn: false }
+            }
+            _ => return None,
+        })
+    }
+
     /// Drive icon of disk `n`: the user's pick, else this drive's own bus.
     fn disk_glyph(&self, n: u32) -> Glyph {
         if self.icon_picks[2] > 0 {
@@ -3485,6 +3515,23 @@ impl Draw<'_> {
             cv.text(self.f.small, &v, vx, ty, self.col.fg);
             ty += self.s(18);
         }
+    }
+
+    /// A drive's, screen's or part's picture in a narrow cell of the hover window.
+    pub(super) fn mini_glyph(&self, cv: &mut Canvas, it: &hover::Item, sq: Rect) {
+        let m = self.m;
+        let tk = crate::look::tokens(self.dark());
+        let base = Live { warn: m.warn, crit: m.crit, ..Live::default() };
+        let (g, v) = match it {
+            hover::Item::Drive(n) => (m.disk_glyph(*n), m.det.disks.iter().find(|x| x.num == Some(*n)).map_or(0.0, |x| x.active)),
+            hover::Item::Screen(i) => {
+                let x = m.screen_info(*i);
+                let max = x.max.unwrap_or(x.set).max(x.set).max(1.0);
+                (x.glyph, (x.measured.unwrap_or(x.set) / max * 100.0).min(100.0))
+            }
+            _ => return self.part_glyph(cv, sq.l as f32, sq.t as f32, sq.w() as f32),
+        };
+        liticon::draw(cv, g, sq.l as f32, sq.t as f32, sq.w() as f32, &Live { v, ..base }, &m.ianim, &tk);
     }
 
     /// The open page's part, live, in the square of side `size` at (x, y).
