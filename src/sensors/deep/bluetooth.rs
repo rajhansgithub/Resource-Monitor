@@ -96,6 +96,13 @@ pub struct BtDevice {
     pub hands_free_idle: bool,
     /// Sony's own channel (its RFCOMM service id), for left / right / case levels.
     pub sony: Option<u128>,
+    /// Not paired: heard nearby (its BLE advertisement carries levels; the helper module).
+    pub nearby: bool,
+    /// The levels shown are the last ones read (not live), at this time (unix seconds).
+    pub levels_at: Option<u64>,
+    /// The case level shown is the last one read, at this time (unix seconds): earbuds report
+    /// the case only while a bud sits in it.
+    pub case_at: Option<u64>,
 }
 
 // ---- property keys (from the Windows SDK headers: devpkey.h, devpropdef.h, BluetoothAEP) ----
@@ -658,9 +665,12 @@ fn apply_sony(list: &mut [BtDevice], levels: &HashMap<u64, super::sony::Level>) 
         if l.left.is_some() || l.right.is_some() {
             d.left = l.left;
             d.right = l.right;
-            d.case = l.case;
-        } else if d.battery.is_none() {
+        } else if l.single.is_some() {
+            // Sony's own reading is newer than the level Windows keeps.
             d.battery = l.single;
+        }
+        if l.case.is_some() {
+            d.case = l.case;
         }
         if d.charging.is_none() {
             d.charging = l.charging;
@@ -727,8 +737,9 @@ fn fnv(s: &str) -> u64 {
 
 fn sort(out: &mut [BtDevice]) {
     out.sort_by(|a, b| {
-        b.connected
-            .cmp(&a.connected)
+        a.nearby
+            .cmp(&b.nearby)
+            .then(b.connected.cmp(&a.connected))
             .then((a.kind as u8).cmp(&(b.kind as u8)))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.id.cmp(&b.id))
@@ -1125,8 +1136,8 @@ pub fn write_watch() -> Option<std::path::PathBuf> {
 
 fn watch_line(d: &BtDevice) -> String {
     format!(
-        "{} | connected {} | battery {:?} | left {:?} | right {:?} | case {:?} | charging {:?} | receiver {}",
-        d.name, d.connected, d.battery, d.left, d.right, d.case, d.charging, d.receiver
+        "{} | connected {} | battery {:?} | left {:?} | right {:?} | case {:?} | charging {:?} | receiver {} | nearby {} | levels_at {:?} | case_at {:?}",
+        d.name, d.connected, d.battery, d.left, d.right, d.case, d.charging, d.receiver, d.nearby, d.levels_at, d.case_at
     )
 }
 
@@ -1173,7 +1184,7 @@ pub fn debug_report() -> String {
     }
 
     // The page also gets Sony's own levels (the reader thread's workers): the same here.
-    let wanted: Vec<(u64, u128)> = shown.iter().filter(|d| d.connected && d.battery.is_none()).filter_map(|d| Some((d.addr?, d.sony?))).collect();
+    let wanted: Vec<(u64, u128)> = shown.iter().filter(|d| d.connected).filter_map(|d| Some((d.addr?, d.sony?))).collect();
     if !wanted.is_empty() {
         let mut sony = super::sony::Sony::default();
         sony.tick(&wanted);
@@ -1312,6 +1323,8 @@ pub fn debug_report() -> String {
         let _ = writeln!(o, "{} | {addr:012x} | service {}", d.name, guid_string(svc));
         o.push_str(&super::sony::probe(addr, svc));
     }
+    let _ = writeln!(o, "\n== 9. Nearby BLE advertisements (helper module, 20 s) ==");
+    o.push_str(&super::btmod::scan_report(20));
     o
 }
 
@@ -1619,6 +1632,8 @@ fn to_line(d: &BtDevice) -> String {
         b(d.mic_off).into(),
         b(d.hands_free_idle).into(),
         d.sony.map_or(String::new(), |v| format!("{v:032x}")),
+        d.levels_at.map_or(String::new(), |v| v.to_string()),
+        d.case_at.map_or(String::new(), |v| v.to_string()),
     ]
     .join("\t")
 }
@@ -1649,6 +1664,9 @@ fn from_line(l: &str) -> Option<BtDevice> {
         mic_off: b(f[15]),
         hands_free_idle: b(f[16]),
         sony: f.get(17).and_then(|v| u128::from_str_radix(v, 16).ok()),
+        nearby: false,
+        levels_at: f.get(18).and_then(|v| v.parse().ok()),
+        case_at: f.get(19).and_then(|v| v.parse().ok()),
     })
 }
 
@@ -1757,6 +1775,11 @@ fn spawn() -> Shared {
             );
         }
         let demo_env = std::env::var_os("RESMON_BT_DEMO").is_some();
+        // Last levels read per device, so a level that stops coming (earbuds back in the
+        // closed case, the case with both buds out, a device switched off) stays on screen
+        // with its time instead of going blank. Seeded from the saved list.
+        let mut kept: HashMap<String, Kept> = if demo_env { HashMap::new() } else { seed_kept(&load_cache(), cache_age()) };
+        let mut saved_at = std::time::Instant::now();
         // The last read before the helper's levels went in, and what was published from it:
         // new AirPods levels go out within seconds instead of waiting for the next read.
         let mut base: Vec<BtDevice> = Vec::new();
@@ -1785,9 +1808,7 @@ fn spawn() -> Shared {
                         helper.tick(false);
                         sony.tick(&[]);
                     } else {
-                        let mut list = base.clone();
-                        super::btmod::apply(&mut list, &helper.readings());
-                        apply_sony(&mut list, &sony.levels());
+                        let list = finish(base.clone(), &helper.readings(), &sony.levels(), &mut kept);
                         if list != shown {
                             shown = list.clone();
                             m.lock().unwrap_or_else(|e| e.into_inner()).done = Some(Arc::new(list));
@@ -1809,18 +1830,22 @@ fn spawn() -> Shared {
             let list = if demo_env {
                 demo()
             } else {
-                let mut list = read_with(&mut logi);
-                helper.tick(list.iter().any(super::btmod::is_apple));
-                let wanted: Vec<(u64, u128)> =
-                    list.iter().filter(|d| d.connected && d.battery.is_none()).filter_map(|d| Some((d.addr?, d.sony?))).collect();
+                let list = read_with(&mut logi);
+                // Always listen while the page reads: nearby earbuds (AirPods, Fast Pair) are
+                // heard whether or not they are paired.
+                helper.tick(true);
+                // Every connected Sony device: its channel also has the case.
+                let wanted: Vec<(u64, u128)> = list.iter().filter(|d| d.connected).filter_map(|d| Some((d.addr?, d.sony?))).collect();
                 sony.tick(&wanted);
                 base = list.clone();
-                super::btmod::apply(&mut list, &helper.readings());
-                apply_sony(&mut list, &sony.levels());
+                let list = finish(list, &helper.readings(), &sony.levels(), &mut kept);
                 // An empty read can be the radio still starting: keep the last list then.
-                if !list.is_empty() && list != saved {
-                    save_cache(&list);
-                    saved = list.clone();
+                // Also once a minute while levels are live, so their times stay current.
+                let paired: Vec<BtDevice> = list.iter().filter(|d| !d.nearby).cloned().collect();
+                if !paired.is_empty() && (paired != saved || saved_at.elapsed().as_secs() >= 60) {
+                    save_cache(&stamped(&paired, &kept));
+                    saved = paired;
+                    saved_at = std::time::Instant::now();
                 }
                 shown = list.clone();
                 list
@@ -1836,14 +1861,126 @@ fn spawn() -> Shared {
     s
 }
 
+/// What the reader keeps of a device's last levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Kept {
+    battery: Option<u8>,
+    left: Option<u8>,
+    right: Option<u8>,
+    /// When battery / left / right were last read (unix seconds).
+    at: u64,
+    case: Option<u8>,
+    case_at: u64,
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// When the saved list was written (unix seconds), for its entries that carry no time.
+fn cache_age() -> u64 {
+    std::fs::metadata(cache_path())
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs())
+}
+
+/// The kept levels from the saved list. Only levels that came from a live source go in:
+/// per-bud levels, or a connected device's level (Windows keeps a stale one for others).
+fn seed_kept(list: &[BtDevice], written: u64) -> HashMap<String, Kept> {
+    let mut m = HashMap::new();
+    for d in list.iter().filter(|d| !d.nearby && !d.receiver) {
+        let lr = d.left.is_some() || d.right.is_some();
+        let mut k = Kept::default();
+        if lr || (d.connected && d.battery.is_some()) || d.levels_at.is_some() {
+            k.battery = d.battery;
+            k.left = d.left;
+            k.right = d.right;
+            k.at = d.levels_at.unwrap_or(written);
+        }
+        if let Some(c) = d.case {
+            k.case = Some(c);
+            k.case_at = d.case_at.unwrap_or(written);
+        }
+        if k != Kept::default() {
+            m.insert(d.id.clone(), k);
+        }
+    }
+    m
+}
+
+/// Live levels go into `kept`; a level that is not live now comes back from `kept` with the
+/// time it was read (`levels_at`, `case_at`).
+fn remember(list: &mut [BtDevice], kept: &mut HashMap<String, Kept>, now: u64) {
+    for d in list.iter_mut().filter(|d| !d.nearby && !d.receiver) {
+        let k = kept.entry(d.id.clone()).or_default();
+        let lr = d.left.is_some() || d.right.is_some();
+        // Windows keeps the last level of a device that went away: not live.
+        let live = lr || (d.connected && d.battery.is_some());
+        if live {
+            (k.battery, k.left, k.right, k.at) = (d.battery, d.left, d.right, now);
+        } else if k.at > 0 && (k.left.is_some() || k.right.is_some() || k.battery.is_some()) {
+            // Per-bud levels beat Windows' stale single level; a single level only fills a gap.
+            if k.left.is_some() || k.right.is_some() || d.battery.is_none() {
+                d.left = k.left;
+                d.right = k.right;
+                d.battery = k.battery.or(d.battery);
+                d.levels_at = Some(k.at);
+            } else if d.battery == k.battery {
+                // Windows' kept level is the one read then: say when.
+                d.levels_at = Some(k.at);
+            }
+        }
+        if let Some(c) = d.case {
+            (k.case, k.case_at) = (Some(c), now);
+        } else if let Some(c) = k.case {
+            d.case = Some(c);
+            d.case_at = Some(k.case_at);
+        }
+    }
+}
+
+/// The list as saved: each level with the time it was read.
+fn stamped(list: &[BtDevice], kept: &HashMap<String, Kept>) -> Vec<BtDevice> {
+    list.iter()
+        .map(|d| {
+            let mut d = d.clone();
+            if let Some(k) = kept.get(&d.id) {
+                if k.at > 0 {
+                    d.levels_at = Some(k.at);
+                }
+                if d.case.is_some() && k.case_at > 0 {
+                    d.case_at = Some(k.case_at);
+                }
+            }
+            d
+        })
+        .collect()
+}
+
+/// A read with everything the reader thread adds: the helper's and Sony's levels, the last
+/// levels of devices that went quiet, and the unpaired devices heard nearby (listed last).
+fn finish(mut list: Vec<BtDevice>, readings: &[super::btmod::Reading], sony: &HashMap<u64, super::sony::Level>, kept: &mut HashMap<String, Kept>) -> Vec<BtDevice> {
+    // Sony first: Fast Pair readings are matched against the levels it put on.
+    apply_sony(&mut list, sony);
+    let used = super::btmod::apply(&mut list, readings);
+    let near = super::btmod::nearby(&list, readings, &used);
+    remember(&mut list, kept, unix_now());
+    list.extend(near);
+    sort(&mut list);
+    list
+}
+
 /// The helper module stops when no read was asked for this long.
 const IDLE_STOP: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// While the helper runs, its new levels are published this often between reads.
 const HELPER_POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// A Bluetooth read slower than this is logged to diagnostics.log.
-const SLOW_READ_MS: f32 = 500.0;
+/// A Bluetooth read slower than this is logged to diagnostics.log (a sleeping Logitech
+/// mouse alone takes 0.5-2 s to not answer; that is normal and off the sensor thread).
+const SLOW_READ_MS: f32 = 3000.0;
 
 #[cfg(test)]
 mod tests {
@@ -1874,6 +2011,38 @@ mod tests {
     }
 
     /// The cache brings back every field the page and the fix button use.
+    /// A case level read once stays, with its time, while the buds are out of the case; a
+    /// device that went quiet keeps its last per-bud levels with their time.
+    #[test]
+    fn levels_are_kept_with_their_time() {
+        let mut kept = HashMap::new();
+        let buds = |l: Option<u8>, c: Option<u8>| BtDevice { id: "{buds}".into(), name: "WF-C710N".into(), kind: Kind::Earbuds, connected: true, left: l, right: l, case: c, ..Default::default() };
+        let mut list = vec![buds(Some(80), Some(60))];
+        remember(&mut list, &mut kept, 1000);
+        assert_eq!((list[0].case, list[0].case_at, list[0].levels_at), (Some(60), None, None));
+        // Both buds out: the case answers nothing.
+        let mut list = vec![buds(Some(78), None)];
+        remember(&mut list, &mut kept, 1300);
+        assert_eq!((list[0].left, list[0].case, list[0].case_at, list[0].levels_at), (Some(78), Some(60), Some(1000), None));
+        // Back in the closed case: disconnected, nothing live.
+        let mut gone = buds(None, None);
+        gone.connected = false;
+        let mut list = vec![gone.clone()];
+        remember(&mut list, &mut kept, 5000);
+        assert_eq!((list[0].left, list[0].right, list[0].levels_at, list[0].case), (Some(78), Some(78), Some(1300), Some(60)));
+        // Saved and read back on the next start: same levels, same times.
+        let saved = stamped(&list, &kept);
+        let back = parse_cache(&cache_text(&saved));
+        let mut kept2 = seed_kept(&back, 9000);
+        let mut list = vec![gone];
+        remember(&mut list, &mut kept2, 9500);
+        assert_eq!((list[0].left, list[0].levels_at, list[0].case, list[0].case_at), (Some(78), Some(1300), Some(60), Some(1000)));
+        // A disconnected device with only Windows' stale level is left alone.
+        let mut m = vec![BtDevice { id: "{m}".into(), battery: Some(40), ..Default::default() }];
+        remember(&mut m, &mut kept, 9500);
+        assert_eq!((m[0].battery, m[0].levels_at), (Some(40), None));
+    }
+
     #[test]
     fn cache_round_trip() {
         let a = BtDevice {

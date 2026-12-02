@@ -276,7 +276,7 @@ impl ModPage {
             .map(|d| [d.left, d.case, d.right])
             .next();
         BtFacts {
-            paired: list.len(),
+            paired: list.iter().filter(|d| !d.nearby).count(),
             connected: list.iter().filter(|d| d.connected).count(),
             lowest,
             pods,
@@ -918,11 +918,11 @@ fn reading(m: &modules::Module, st: &State, s: &Snap) -> (String, String, String
                 let f = |x: Option<u8>| x.map_or("--".to_string(), |v| format!("{v}%"));
                 (pct(v), format!("Left {} \u{00B7} Right {} \u{00B7} Case {}", f(l), f(r), f(c)))
             }
-            None => (("On".into(), String::new()), "Running. Levels show when the AirPods case opens near this PC.".into()),
+            None => (("On".into(), String::new()), "Listening. Levels show when earbuds near this PC open their case or play.".into()),
         },
         (Id::BtExtras, State::Waiting) => (
             ("On".into(), String::new()),
-            if bt.apple { "Starts with the next Bluetooth read.".into() } else { "Starts when AirPods or Beats are paired.".into() },
+            "Starts with the next Bluetooth read.".into(),
         ),
         (Id::BtExtras, State::Paused) => (("Paused".into(), String::new()), "Turn on Bluetooth devices: this add-on reads through it.".into()),
         (Id::BtExtras, State::Off) => (("Off".into(), String::new()), "Installed, switched off. It does not run.".into()),

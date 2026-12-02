@@ -27,14 +27,31 @@ const FRESH: Duration = Duration::from_secs(90);
 /// Wait between restarts of a helper that quit.
 const RESTART: Duration = Duration::from_secs(60);
 
+/// Where a reading came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Src {
+    /// Apple's proximity pairing advertisement (10 % steps).
+    Apple,
+    /// Google Fast Pair's battery field (1 % steps).
+    FastPair,
+}
+
 /// One device's levels from the helper.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reading {
+    pub src: Src,
+    /// Apple: the model name; Fast Pair: the (rotating) address.
+    pub key: String,
+    /// Apple: the model ("AirPods Pro"); Fast Pair: the advertised name, often empty.
     pub model: String,
     pub left: Option<u8>,
     pub right: Option<u8>,
     pub case: Option<u8>,
+    /// One battery (Fast Pair headphones).
+    pub single: Option<u8>,
+    /// A bud (or the one battery) is charging.
     pub charging: bool,
+    pub rssi: i16,
     pub at: Instant,
 }
 
@@ -297,6 +314,22 @@ pub fn download_async(st: &GetState) {
     });
 }
 
+/// Runs the helper's `--scan` for the debug report: every advertisement heard in `secs`.
+pub fn scan_report(secs: u64) -> String {
+    let Some(path) = find() else {
+        return format!("No trusted {EXE} found (looked in {:?}).\n", installed_paths());
+    };
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    match Command::new(&path).arg("--scan").arg(secs.to_string()).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output() {
+        Ok(out) => {
+            let t = String::from_utf8_lossy(&out.stdout);
+            format!("{} ({} lines)\n{t}", path.display(), t.lines().count())
+        }
+        Err(e) => format!("{}: {e}\n", path.display()),
+    }
+}
+
 /// An Apple / Beats device (what the helper reads).
 pub fn is_apple(d: &BtDevice) -> bool {
     let n = d.name.to_lowercase();
@@ -326,7 +359,7 @@ pub struct Helper {
 }
 
 impl Helper {
-    /// Runs the helper while `wanted` (an Apple device is paired) and allowed (switched
+    /// Runs the helper while `wanted` (the Bluetooth reader is active) and allowed (switched
     /// on in Settings > Modules, not just removed), stops it otherwise.
     pub fn tick(&mut self, wanted: bool) {
         if !wanted || !allowed() {
@@ -396,7 +429,7 @@ impl Helper {
                     let Ok(line) = line else { break };
                     if let Some(r) = parse_line(&line) {
                         if let Ok(mut m) = readings.lock() {
-                            m.insert(r.model.clone(), r);
+                            m.insert(format!("{:?}:{}", r.src, r.key), r);
                         }
                     }
                 }
@@ -436,16 +469,22 @@ impl Drop for Helper {
 
 /// Puts per-bud levels on the paired Apple devices: by model family in the name
 /// ("AirPods Pro", "AirPods Max", "Beats Fit Pro", ...), or the only reading to the only device.
-pub fn apply(list: &mut [BtDevice], readings: &[Reading]) {
+/// Returns which readings went onto a paired device (by index).
+pub fn apply(list: &mut [BtDevice], readings: &[Reading]) -> Vec<bool> {
+    let mut used = vec![false; readings.len()];
     let apples: Vec<usize> = (0..list.len()).filter(|&i| is_apple(&list[i])).collect();
+    let apple_reads: Vec<usize> = (0..readings.len()).filter(|&k| readings[k].src == Src::Apple).collect();
     for i in &apples {
         let name = list[*i].name.to_lowercase();
-        let hit = readings
+        let hit = apple_reads
             .iter()
-            .filter(|r| family_match(&name, &r.model.to_lowercase()))
-            .max_by_key(|r| r.at)
-            .or_else(|| (apples.len() == 1 && readings.len() == 1).then(|| &readings[0]));
-        if let Some(r) = hit {
+            .copied()
+            .filter(|&k| family_match(&name, &readings[k].model.to_lowercase()))
+            .max_by_key(|&k| readings[k].at)
+            .or_else(|| (apples.len() == 1 && apple_reads.len() == 1).then(|| apple_reads[0]));
+        if let Some(k) = hit {
+            used[k] = true;
+            let r = &readings[k];
             let d = &mut list[*i];
             d.left = r.left;
             d.right = r.right;
@@ -459,6 +498,63 @@ pub fn apply(list: &mut [BtDevice], readings: &[Reading]) {
             }
         }
     }
+    // Fast Pair: the address rotates and the advertisement names no paired device, so a
+    // reading goes onto a paired device only when it is the same buds: a connected device
+    // whose own channel reports the same left and right (within 2 %). It then adds the case.
+    for (k, r) in readings.iter().enumerate().filter(|(_, r)| r.src == Src::FastPair) {
+        let close = |a: Option<u8>, b: Option<u8>| matches!((a, b), (Some(a), Some(b)) if a.abs_diff(b) <= 2);
+        let same = list.iter_mut().find(|d| d.connected && close(d.left, r.left) && close(d.right, r.right));
+        if let Some(d) = same {
+            used[k] = true;
+            if d.case.is_none() {
+                d.case = r.case;
+            }
+        }
+    }
+    used
+}
+
+/// Devices heard nearby that are not on the paired list (readings `apply` did not use).
+pub fn nearby(list: &[BtDevice], readings: &[Reading], used: &[bool]) -> Vec<BtDevice> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut out: Vec<BtDevice> = Vec::new();
+    for (k, r) in readings.iter().enumerate() {
+        if used.get(k).copied().unwrap_or(false) {
+            continue;
+        }
+        let one = r.left.is_none() && r.right.is_none();
+        let name = match r.src {
+            Src::Apple => r.model.clone(),
+            Src::FastPair if !r.model.trim().is_empty() => r.model.trim().to_string(),
+            Src::FastPair if one => "Headphones (Fast Pair)".into(),
+            Src::FastPair => "Earbuds (Fast Pair)".into(),
+        };
+        // A paired device of the same name is that device (its name came in the advertisement).
+        if list.iter().any(|d| !d.nearby && d.name.eq_ignore_ascii_case(&name)) && r.src == Src::FastPair {
+            continue;
+        }
+        let kind = if one || name.to_lowercase().contains("max") { Kind::Headphones } else { Kind::Earbuds };
+        let battery = match (r.left, r.right) {
+            (Some(l), Some(rr)) => Some(l.min(rr)),
+            (l, rr) => l.or(rr).or(r.single),
+        };
+        out.push(BtDevice {
+            id: format!("{{near-{:?}-{}}}", r.src, r.key).to_lowercase(),
+            name,
+            kind,
+            nearby: true,
+            battery,
+            left: r.left,
+            right: r.right,
+            case: r.case,
+            charging: Some(r.charging),
+            le: true,
+            last_seen: Some(now),
+            ..Default::default()
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    out
 }
 
 /// The paired name belongs to the advertised model family.
@@ -477,19 +573,31 @@ fn family_match(name: &str, model: &str) -> bool {
     }
 }
 
-/// One helper line: `{"kind":"apple","model":"AirPods Pro","left":95,...}`.
+/// One helper line: `{"kind":"apple","model":"AirPods Pro","left":95,...}` or
+/// `{"kind":"fastpair","key":"a1b2c3d4e5f6","model":"","left":72,...}`.
 fn parse_line(line: &str) -> Option<Reading> {
-    if json_str(line, "kind")? != "apple" {
-        return None;
-    }
+    let src = match json_str(line, "kind")?.as_str() {
+        "apple" => Src::Apple,
+        "fastpair" => Src::FastPair,
+        _ => return None,
+    };
     let num = |k: &str| json_raw(line, k).and_then(|v| v.parse::<u8>().ok()).filter(|&v| v <= 100);
     let yes = |k: &str| json_raw(line, k) == Some("true");
+    let model = json_str(line, "model")?;
+    let key = match src {
+        Src::Apple => model.clone(),
+        Src::FastPair => json_str(line, "key")?,
+    };
     Some(Reading {
-        model: json_str(line, "model")?,
+        src,
+        key,
+        model,
         left: num("left"),
         right: num("right"),
         case: num("case"),
+        single: num("single"),
         charging: yes("charging_left") || yes("charging_right"),
+        rssi: json_raw(line, "rssi").and_then(|v| v.parse().ok()).unwrap_or(0),
         at: Instant::now(),
     })
 }
@@ -572,8 +680,32 @@ mod tests {
     #[test]
     fn applies() {
         let mut list = vec![BtDevice { name: "AirPods Pro #2".into(), kind: Kind::Earbuds, ..Default::default() }];
-        let r = Reading { model: "AirPods Pro".into(), left: Some(95), right: Some(75), case: Some(55), charging: false, at: Instant::now() };
-        apply(&mut list, &[r]);
+        let r = Reading { src: Src::Apple, key: "AirPods Pro".into(), model: "AirPods Pro".into(), left: Some(95), right: Some(75), case: Some(55), single: None, charging: false, rssi: -50, at: Instant::now() };
+        let used = apply(&mut list, &[r]);
         assert_eq!((list[0].left, list[0].right, list[0].case, list[0].battery), (Some(95), Some(75), Some(55), Some(75)));
+        assert_eq!(used, vec![true]);
+    }
+
+    fn fp(key: &str, l: Option<u8>, r: Option<u8>, c: Option<u8>) -> Reading {
+        Reading { src: Src::FastPair, key: key.into(), model: String::new(), left: l, right: r, case: c, single: None, charging: false, rssi: -60, at: Instant::now() }
+    }
+
+    /// Fast Pair buds that are the connected Sony buds add their case; others show nearby.
+    #[test]
+    fn fast_pair_nearby() {
+        let mut list = vec![BtDevice { id: "{sony}".into(), name: "WF-C710N".into(), kind: Kind::Earbuds, connected: true, left: Some(70), right: Some(64), ..Default::default() }];
+        let reads = [fp("aa", Some(71), Some(64), Some(45)), fp("bb", Some(30), Some(35), None)];
+        let used = apply(&mut list, &reads);
+        assert_eq!(used, vec![true, false]);
+        assert_eq!(list[0].case, Some(45));
+        let near = nearby(&list, &reads, &used);
+        assert_eq!(near.len(), 1);
+        assert!(near[0].nearby && near[0].name == "Earbuds (Fast Pair)" && near[0].battery == Some(30));
+        // Someone's AirPods with no paired Apple device: nearby too.
+        let a = Reading { src: Src::Apple, key: "AirPods Pro".into(), model: "AirPods Pro".into(), left: Some(85), right: Some(85), case: None, single: None, charging: false, rssi: -55, at: Instant::now() };
+        let used = apply(&mut list, std::slice::from_ref(&a));
+        assert_eq!(nearby(&list, std::slice::from_ref(&a), &used)[0].name, "AirPods Pro");
+        let p = parse_line(r#"{"v":1,"kind":"fastpair","key":"0a1b2c3d4e5f","model":"","left":72,"right":68,"case":null,"single":null,"charging_left":false,"charging_right":true,"charging_case":false,"rssi":-61}"#).unwrap();
+        assert_eq!((p.src, p.key.as_str(), p.left, p.right, p.case, p.charging, p.rssi), (Src::FastPair, "0a1b2c3d4e5f", Some(72), Some(68), None, true, -61));
     }
 }
