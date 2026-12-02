@@ -12,10 +12,10 @@ use crate::sensors::deep::speed::{UsbDev, UsbKind};
 
 /// Narrowest shelf tile and its height, unscaled.
 const TILE_MIN_W: i32 = 290;
-const TILE_H: i32 = 132;
+pub(super) const TILE_H: i32 = 132;
 /// Narrowest device card inside an open tile and its height, unscaled.
 const CARD_MIN_W: i32 = 330;
-const CARD_H: i32 = 164;
+pub(super) const CARD_H: i32 = 164;
 /// Rows of the "Recent apps" list (mic and camera).
 const RECENT_ROWS: usize = 6;
 /// History kept of the hottest zone (seconds; one sample per Monitor tick).
@@ -332,7 +332,7 @@ pub(super) fn units(a: Addon, x: &Addons) -> Vec<Unit> {
 }
 
 /// Rows of the recent apps list: (app, what, when).
-fn recent_rows(x: &Addons) -> Vec<(String, &'static str, String)> {
+pub(super) fn recent_rows(x: &Addons) -> Vec<(String, &'static str, String)> {
     let now = now_unix();
     let mut v: Vec<(u64, bool, String, &'static str)> = Vec::new();
     for (list, what) in [(&x.mic, "Microphone"), (&x.cam, "Camera")] {
@@ -410,6 +410,8 @@ impl Monitor {
                 let rc = Rect { l: x0, t: *t, r: x1, b: *t + th };
                 m.hits.push((switch(m, rc), Hit::AddonSwitch(a.idx() as u8)));
                 if m.addons_on.has(a) {
+                    // "Show in hover", left of the switch.
+                    m.pin(hover::Item::Addon(a), rc.r - m.sc(16 + 40 + 8), rc.t + m.sc(11));
                     m.hits.push((rc, Hit::AddonOpen(a.idx() as u8)));
                 }
                 lay.tiles.push((a, rc));
@@ -430,6 +432,7 @@ impl Monitor {
             let pad = self.sc(16);
             let head = Rect { l, t, r, b: t + th };
             self.hits.push((switch(self, head), Hit::AddonSwitch(a.idx() as u8)));
+            self.pin(hover::Item::Addon(a), head.r - self.sc(16 + 40 + 8), head.t + self.sc(11));
             self.hits.push((head, Hit::AddonOpen(a.idx() as u8)));
             let mut b = head.b;
             let n = units(a, self.addons()).len();
@@ -446,13 +449,16 @@ impl Monitor {
                     let x0 = l + pad + (c as f32 * (cw + gap as f32)).round() as i32;
                     let x1 = if c == in_row - 1 { r - pad } else { l + pad + ((c + 1) as f32 * (cw + gap as f32) - gap as f32).round() as i32 };
                     let ct = b + row_i * (ch + gap);
-                    lay.cards.push((i as usize, Rect { l: x0, t: ct, r: x1, b: ct + ch }));
+                    let rc = Rect { l: x0, t: ct, r: x1, b: ct + ch };
+                    self.pin(hover::Item::Unit(a, i as usize), rc.r - self.sc(8), rc.t + self.sc(8));
+                    lay.cards.push((i as usize, rc));
                 }
                 b += rows * (ch + gap);
             }
             if a == Addon::Privacy {
                 let rows = recent_rows(self.addons()).len().max(1) as i32;
                 let rc = Rect { l: l + pad, t: b, r: r - pad, b: b + self.sc(46) + rows * self.sc(30) };
+                self.pin_card(hover::Item::Recent, rc);
                 lay.recent = Some(rc);
                 b = rc.b + gap;
             }
@@ -507,9 +513,14 @@ impl Draw<'_> {
                 self.recent_card(cv, x, sh(r));
             }
         }
+        for (_, r) in &m.dp.addons.tiles {
+            if vis(*r) {
+                self.pins(cv, sh(*r));
+            }
+        }
     }
 
-    fn addon_tile(&self, cv: &mut Canvas, a: Addon, x: &Addons, r: Rect) {
+    pub(super) fn addon_tile(&self, cv: &mut Canvas, a: Addon, x: &Addons, r: Rect) {
         let m = self.m;
         let on = m.addons_on.has(a);
         let open = on && m.addon_open == Some(a);
@@ -533,9 +544,11 @@ impl Draw<'_> {
         let p = self.s(16);
         // Title, then the switch on the right.
         let sw = Rect { l: r.r - p - self.s(40), t: r.t + self.s(12), r: r.r - p, b: r.t + self.s(34) };
-        let title = cv.ellipsize(self.f.semi, a.name(), sw.l - self.s(10) - (r.l + p));
+        let title = cv.ellipsize(self.f.semi, a.name(), sw.l - self.s(10) - self.pin_w() - (r.l + p));
         cv.text(self.f.semi, &title, r.l + p, r.t + self.s(14), if on { self.col.fg } else { self.col.dim });
-        self.switch(cv, sw, on, self.is_hot(Hit::AddonSwitch(a.idx() as u8)));
+        if !m.in_hover {
+            self.switch(cv, sw, on, self.is_hot(Hit::AddonSwitch(a.idx() as u8)));
+        }
         // Body: the live picture on the left, the number and its line on the right.
         let by = r.t + self.s(46);
         let bh = self.s(TILE_H - 46 - 16);
@@ -561,7 +574,7 @@ impl Draw<'_> {
         }
         let sub = cv.ellipsize(self.f.small, &h.sub, r.r - p - tx);
         cv.text(self.f.small, &sub, tx, ny + nh + self.s(4), self.col.dim);
-        if !open {
+        if !open && !m.in_hover {
             let hint = match a {
                 Addon::Usb => format!("CLICK FOR {} DEVICE{}", x.usb.len(), if x.usb.len() == 1 { "" } else { "S" }),
                 Addon::Thermal => format!("CLICK FOR {} ZONE{}", x.zones.len(), if x.zones.len() == 1 { "" } else { "S" }),
@@ -701,7 +714,7 @@ impl Draw<'_> {
     }
 
     /// A device card inside an open tile: gauge, name, the big number, a line, three facts.
-    fn unit_card(&self, cv: &mut Canvas, a: Addon, u: &Unit, r: Rect) {
+    pub(super) fn unit_card(&self, cv: &mut Canvas, a: Addon, u: &Unit, r: Rect) {
         let m = self.m;
         cv.fill_round(r, self.sf(crate::look::current_card_radius() as f32), self.sub);
         let p = self.s(16);
@@ -720,7 +733,7 @@ impl Draw<'_> {
         }
         let tx = r.l + p + gs + self.s(16);
         let tw = r.r - p - tx;
-        let nm = cv.ellipsize(self.f.semi, &u.name, tw);
+        let nm = cv.ellipsize(self.f.semi, &u.name, tw - self.pin_w());
         cv.text(self.f.semi, &nm, tx, r.t + p - self.s(2), self.col.fg);
         let font = m.num_font;
         let (nw, nh) = cv.measure(font, &u.big);
@@ -741,7 +754,7 @@ impl Draw<'_> {
     }
 
     /// Mic and camera: the apps that used them last.
-    fn recent_card(&self, cv: &mut Canvas, x: &Addons, r: Rect) {
+    pub(super) fn recent_card(&self, cv: &mut Canvas, x: &Addons, r: Rect) {
         cv.fill_round(r, self.sf(crate::look::current_card_radius() as f32), self.sub);
         let rows = recent_rows(x);
         let y = self.header(cv, r, "Recent apps", "as Windows recorded them", 0);

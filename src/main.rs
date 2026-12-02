@@ -26,6 +26,7 @@ mod perf;
 mod popup;
 mod render;
 mod report;
+mod scroll;
 mod sensors;
 mod settings;
 mod settings_ui;

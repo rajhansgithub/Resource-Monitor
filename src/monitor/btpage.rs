@@ -22,7 +22,7 @@ const LOW_PCT: u8 = 20;
 /// Rows on the overview card.
 const CARD_ROWS: usize = 4;
 /// Height of a device card (Rack) and of the small cards under the hero, unscaled.
-const TILE_H: i32 = 190;
+pub(super) const TILE_H: i32 = 190;
 /// Padding on every side of a device card, unscaled: icon, numbers and name all keep it.
 const BOXPAD: i32 = 18;
 
@@ -47,7 +47,7 @@ pub(super) fn level(d: &BtDevice) -> Option<u8> {
 }
 
 /// Reports left, right and case separately (the helper module fills these).
-fn per_bud(d: &BtDevice) -> bool {
+pub(super) fn per_bud(d: &BtDevice) -> bool {
     d.left.is_some() || d.right.is_some()
 }
 
@@ -461,6 +461,16 @@ impl Monitor {
                 t
             }
         };
+        // "Show in hover" on every device, in every layout.
+        if let Some(rc) = lay.list {
+            for k in 0..n {
+                self.pin(hover::Item::Bt(k), rc.r - self.sc(16), rc.t + self.sc(46) + k as i32 * self.sc(58) + self.sc(17));
+            }
+        }
+        let tiles: Vec<(usize, Rect)> = lay.hero.into_iter().chain(lay.tiles.iter().copied()).collect();
+        for (i, rc) in tiles {
+            self.pin(hover::Item::Bt(i), rc.r - self.sc(8), rc.t + self.sc(8));
+        }
         self.dp.bt = lay;
         bottom
     }
@@ -548,16 +558,23 @@ impl Draw<'_> {
         }
         if let Some(r) = lay.list.filter(|r| vis(*r)) {
             self.bt_list(cv, sh(r));
+            self.pins(cv, sh(r));
         }
         if let Some((i, r)) = lay.hero.filter(|x| vis(x.1)) {
             if let Some(d) = m.bt().get(i) {
                 self.bt_hero(cv, d, sh(r));
+                // The tile is filled with the text colour: the button sits on a card-coloured disc.
+                let c = self.s(12);
+                let rr = sh(r);
+                cv.fill_disc((rr.r - self.s(8) - c) as f32, (rr.t + self.s(8) + c) as f32, self.sf(13.0), self.col.bubble);
+                self.pins(cv, rr);
             }
         }
         for (i, r) in &lay.tiles {
             let (Some(d), true) = (m.bt().get(*i), vis(*r)) else { continue };
             let r = sh(*r);
             self.bt_icon_tile(cv, d, r);
+            self.pins(cv, r);
         }
     }
 
@@ -568,7 +585,8 @@ impl Draw<'_> {
         self.card(cv, r);
         let on = m.bt().iter().filter(|d| d.connected).count();
         let y = self.header(cv, r, "Paired devices", &format!("{on} connected"), 0);
-        let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
+        // Each row ends with its "show in hover" button.
+        let (l, rr) = (r.l + self.s(16), r.r - self.s(16) - self.pin_w());
         let rh = self.s(58);
         let name_w = ((rr - l) as f32 * 0.34).clamp(self.sf(150.0), self.sf(300.0)) as i32;
         let pct_w = self.s(64);
@@ -678,7 +696,7 @@ impl Draw<'_> {
     /// the numbers on one row at the same height in every card, below the drawing; the
     /// name at the foot. Tall shapes (speaker, mouse) stand full height on the left with
     /// their number on the right. One padding on every side.
-    fn bt_icon_tile(&self, cv: &mut Canvas, d: &BtDevice, r: Rect) {
+    pub(super) fn bt_icon_tile(&self, cv: &mut Canvas, d: &BtDevice, r: Rect) {
         let m = self.m;
         self.card(cv, r);
         let tk = crate::look::tokens(self.dark());

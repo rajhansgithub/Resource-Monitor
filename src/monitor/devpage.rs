@@ -80,6 +80,8 @@ pub(super) enum Card {
     Outages,
     AdapterFacts,
     Wifi,
+    /// Every adapter, connected ones first.
+    NetList,
     Conns,
     /// Bytes per app (ETW; admin only, else an unlock button).
     AppTraffic,
@@ -95,7 +97,7 @@ pub(super) struct DevPage {
     /// Pointer over the page, content coordinates.
     pub hover: Option<(i32, i32)>,
     /// Extra history of the open device, newest last.
-    hist: HashMap<String, VecDeque<f32>>,
+    pub(super) hist: HashMap<String, VecDeque<f32>>,
     tops: VecDeque<Tops>,
     tabs: Vec<(Dev, Rect)>,
     /// Bluetooth page pieces.
@@ -105,7 +107,7 @@ pub(super) struct DevPage {
     verdict: Rect,
     /// The part itself (icon, number, name, key facts), left of the chart.
     pub(super) part: Rect,
-    chart: Rect,
+    pub(super) chart: Rect,
     cards: Vec<(Card, Rect)>,
     /// Drives / Displays page: one card per drive or screen.
     pub(super) units: Vec<(Dev, Rect)>,
@@ -326,7 +328,7 @@ impl Monitor {
     }
 
     /// Drive letters on PhysicalDrive `n` (b'C'), in order.
-    fn disk_letters(&self, n: u32) -> Vec<u8> {
+    pub(super) fn disk_letters(&self, n: u32) -> Vec<u8> {
         let mut v: Vec<u8> = match self.det.disks.iter().find(|x| x.num == Some(n)) {
             Some(x) => x.letters.split_whitespace().filter(|t| crate::sensors::detail::is_letter(t)).map(|t| t.as_bytes()[0].to_ascii_uppercase()).collect(),
             None => self.det.hw.vols.iter().filter(|v| v.disk == Some(n) && crate::sensors::detail::is_letter(&v.letter)).map(|v| v.letter.as_bytes()[0].to_ascii_uppercase()).collect(),
@@ -407,10 +409,13 @@ impl Monitor {
         if self.view.is_none() {
             return false;
         }
+        let fact = |p: Option<(i32, i32)>| p.and_then(|(x, y)| self.fact_tiles.iter().position(|t| t.0.contains(x, y)));
+        let was_fact = fact(self.dp.hover);
         let was = self.dp.hover.filter(|(x, y)| self.dp.chart.contains(*x, *y));
+        let now_fact = fact(p);
         self.dp.hover = p;
         let now = p.filter(|(x, y)| self.dp.chart.contains(*x, *y));
-        was.is_some() || now.is_some()
+        was.is_some() || now.is_some() || was_fact != now_fact
     }
 
     /// Record the open device's history (called from `feed`).
@@ -445,7 +450,13 @@ impl Monitor {
                 self.open_dev(Dev::Disk(first));
             }
         }
-        let Some(dev) = self.view else { return };
+        if let Some(dev) = self.view {
+            self.push_dev(dev);
+        }
+    }
+
+    /// One more sample of `dev`'s own history.
+    pub(super) fn push_dev(&mut self, dev: Dev) {
         let lv = self.det.deep.clone();
         match dev {
             Dev::Cpu => {
@@ -515,7 +526,7 @@ impl Monitor {
         v
     }
 
-    fn cards_for(&self, d: Dev) -> Vec<Card> {
+    pub(super) fn cards_for(&self, d: Dev) -> Vec<Card> {
         match d {
             Dev::Cpu => vec![Card::CoreMap, Card::Power, Card::Apps(0), Card::Clock, Card::Chip],
             Dev::Mem => vec![Card::MemMap, Card::Apps(1), Card::Commit, Card::Sticks],
@@ -536,20 +547,21 @@ impl Monitor {
                 v
             }
             Dev::Display(_) => vec![Card::Signal, Card::Link, Card::Hdr, Card::Panel],
-            Dev::Net => vec![Card::Path, Card::Outages, Card::AdapterFacts, Card::Wifi, Card::AppTraffic, Card::Conns, Card::Traffic],
+            Dev::Net => vec![Card::Path, Card::Outages, Card::AdapterFacts, Card::Wifi, Card::AppTraffic, Card::Conns, Card::Traffic, Card::NetList],
             Dev::Battery => vec![Card::Capacity, Card::BatLive],
             Dev::Bluetooth | Dev::Addons => Vec::new(),
         }
     }
 
     /// Height a card needs at width `w`.
-    fn card_h(&self, c: Card, w: i32) -> i32 {
+    pub(super) fn card_h(&self, c: Card, w: i32) -> i32 {
         let s = |v: i32| self.sc(v);
         let head = s(46);
         let foot = s(16);
         let kv_rows = |n: usize, w: i32| {
             let cols = ((w - s(32)) / s(150)).clamp(1, 3) as usize;
-            n.div_ceil(cols) as i32 * s(56)
+            // One row at least: "Not reported on this PC".
+            n.max(1).div_ceil(cols) as i32 * s(56)
         };
         let body = match c {
             Card::CoreMap => {
@@ -583,6 +595,7 @@ impl Monitor {
             Card::Conns => APP_ROWS as i32 * s(30),
             Card::AppTraffic => APP_ROWS as i32 * s(30),
             Card::Traffic => s(130),
+            Card::NetList => self.det.adapters.len().max(1) as i32 * s(84) - s(8),
             Card::Capacity => s(40 + 28) + kv_rows(self.bat_facts().len(), w),
             Card::BatLive => kv_rows(self.bat_live().len(), w),
             Card::Admin => s(96),
@@ -608,7 +621,7 @@ impl Monitor {
         let nseg = if bt { btpage::BT_LAYOUTS.len() } else if ad { 0 } else { RANGES.len() } as i32;
         let rx = r - segw * nseg - self.sc(4);
         let mut x = rx;
-        let segs: Vec<Hit> = if bt { (0..nseg as u8).map(Hit::BtLayout).collect() } else { RANGES.iter().map(|x| Hit::Range(x.1)).collect() };
+        let segs: Vec<Hit> = if bt { (0..nseg as u8).map(Hit::BtLayout).collect() } else if ad { Vec::new() } else { RANGES.iter().map(|x| Hit::Range(x.1)).collect() };
         for h in segs {
             self.hits.push((Rect { l: x, t: y + self.sc(3), r: x + segw, b: y + th - self.sc(3) }, h));
             x += segw;
@@ -712,7 +725,12 @@ impl Monitor {
                 y += ph + gap;
             }
         }
+        if !self.dp.part.is_empty() {
+            let part = self.dp.part;
+            self.pin_card(hover::Item::Part(dev), part);
+        }
         self.dp.chart = Rect { l: chart_l, t: y, r, b: y + ch };
+        self.pin_card(hover::Item::Chart(dev), self.dp.chart);
         self.hits.push((self.dp.chart, Hit::Spike));
         y += ch + gap;
         let cards = self.cards_for(dev);
@@ -741,6 +759,11 @@ impl Monitor {
                 let x1 = if i as i32 == k - 1 { r } else { x0 + cw };
                 let rc = Rect { l: x0, t: y, r: x1, b: y + h };
                 self.dp.units.push((d, rc));
+                match d {
+                    Dev::Disk(n) => self.pin_card(hover::Item::Drive(n), rc),
+                    Dev::Display(i) => self.pin_card(hover::Item::Screen(i), rc),
+                    _ => {}
+                }
                 self.hits.push((rc, Hit::Open(d)));
             }
             y += h + gap;
@@ -758,6 +781,9 @@ impl Monitor {
     /// The open drive's chart and cards, from `y`; returns the bottom.
     fn layout_drive_detail(&mut self, l: i32, r: i32, y: i32, ch: i32) -> i32 {
         self.dp.chart = Rect { l, t: y, r, b: y + ch };
+        if let Some(d) = self.view {
+            self.pin_card(hover::Item::Chart(d), self.dp.chart);
+        }
         self.hits.push((self.dp.chart, Hit::Spike));
         let cards = self.view.map_or(Vec::new(), |d| self.cards_for(d));
         self.masonry(l, r, y + ch + self.sc(12), cards)
@@ -765,7 +791,7 @@ impl Monitor {
 
     /// Height of every drive card: room for the most drive letters any drive has (2 at least),
     /// so the cards of a row line up.
-    fn drive_card_h(&self) -> i32 {
+    pub(super) fn drive_card_h(&self) -> i32 {
         self.sc(16 + DRIVE_ICON + 14) + self.drive_vrows() * self.sc(22) + self.sc(14 + 48 + 30 + 48 + 12 + 14 + 16)
     }
 
@@ -847,7 +873,16 @@ impl Monitor {
     fn card_hits(&mut self, c: Card, r: Rect) {
         let dpi = self.dpi as i32;
         let s = move |v: i32| (v * dpi + 48) / 96;
+        if let Some(d) = self.view {
+            self.pin_card(hover::Item::Card(d, c), r);
+            self.pin_facts(d, c, r);
+        }
         match c {
+            Card::NetList => {
+                for i in 0..self.det.adapters.len() {
+                    self.pin(hover::Item::Net(i), r.r - s(12), r.t + s(46) + i as i32 * s(84));
+                }
+            }
             Card::Apps(k) => {
                 let rows = self.app_rows(k);
                 for (i, row) in rows.iter().enumerate() {
@@ -869,7 +904,7 @@ impl Monitor {
             }
             Card::Outages => {
                 let cw = self.fit_w(120, "Copy for my ISP", s(12));
-                let b = Rect { l: r.r - s(16) - cw, t: r.t + s(12), r: r.r - s(16), b: r.t + s(36) };
+                let b = Rect { l: r.r - s(16 + 28) - cw, t: r.t + s(12), r: r.r - s(16 + 28), b: r.t + s(36) };
                 self.hits.push((b, Hit::CopyOutages));
             }
             Card::Admin => {
@@ -917,6 +952,121 @@ impl Monitor {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The facts a card lists, in order.
+    pub(super) fn card_facts(&self, c: Card) -> Vec<(&'static str, String)> {
+        match c {
+            Card::Chip => self.chip_facts(),
+            Card::Power => self.power_facts(),
+            Card::Commit => self.commit_facts(),
+            Card::GpuHealth => self.gpu_facts(),
+            Card::DriveFacts => self.drive_facts(),
+            Card::Health => self.health_facts(),
+            Card::Link => self.link_facts(),
+            Card::Hdr => self.hdr_facts(),
+            Card::Panel => self.panel_facts(),
+            Card::AdapterFacts => self.net_facts(),
+            Card::Wifi => self.wifi_facts(),
+            Card::Capacity => self.bat_facts(),
+            Card::BatLive => self.bat_live(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Where a card's fact tiles are, with their labels (as `dev_card` draws them).
+    pub(super) fn fact_rects(&self, c: Card, r: Rect) -> Vec<(Rect, &'static str)> {
+        let facts = self.card_facts(c);
+        if facts.is_empty() {
+            return Vec::new();
+        }
+        let (l, rr) = (r.l + self.sc(16), r.r - self.sc(16));
+        let y = r.t + self.sc(46);
+        let (l, y, w, cols, n) = match c {
+            Card::Health => {
+                let (l, cols) = self.health_grid(r);
+                (l, y, rr - l, cols, facts.len().min(cols as usize * 2))
+            }
+            Card::Hdr => {
+                let w = rr - l - self.hdr_tri(rr - l);
+                (l, y, w, (w / self.sc(120)).clamp(1, 2), facts.len())
+            }
+            _ => {
+                let y = match c {
+                    Card::Wifi if self.live().wifi.as_ref().is_none_or(|w| w.location_blocked) => y + self.sc(24),
+                    Card::Capacity => y + self.sc(40),
+                    _ => y,
+                };
+                (l, y, rr - l, ((rr - l) / self.sc(150)).clamp(1, 3), facts.len())
+            }
+        };
+        self.kv_rects(l, y, w, cols, n).into_iter().zip(facts).map(|(r, f)| (r, f.0)).collect()
+    }
+
+    /// Whose fact it is, for the hover window's label ("CPU", "C:", "LG ULTRAGEAR").
+    pub(super) fn fact_owner(&self, d: Dev) -> String {
+        match d {
+            Dev::Disk(n) => self.disk_letters(n).first().map_or_else(|| self.drive_name(n), |c| format!("{}:", *c as char)),
+            Dev::Display(i) => self.screen_info(i).name,
+            d => dev_label(self, d).to_uppercase(),
+        }
+    }
+
+    /// Health facts of the open drive.
+    fn health_facts(&self) -> Vec<(&'static str, String)> {
+        let Some(h) = self.view_disk().and_then(|n| self.st().disk(n)).and_then(|x| x.health.as_ref()) else { return Vec::new() };
+        let days = (h.power_on_hours as f64 / 24.0).max(1.0);
+        let daily = h.written_bytes as f64 / days;
+        let mut items: Vec<(&'static str, String)> = Vec::new();
+        if let Some(t) = h.temp_c {
+            items.push(("TEMPERATURE", format!("{t} \u{00B0}C")));
+        }
+        items.push(("WRITTEN", fmt::bytes(h.written_bytes.min(u128::from(u64::MAX)) as u64)));
+        items.push(("PER DAY", fmt::bytes(daily as u64)));
+        items.push(("POWERED ON", format!("{} h", group(h.power_on_hours))));
+        items.push(("SPARE", format!("{}%", h.spare)));
+        items.push(("ERRORS", h.media_errors.to_string()));
+        if let Some(y2) = crate::sensors::deep::disk::forecast(h, daily) {
+            items.push(("YEARS LEFT", format!("about {:.0}", y2.min(99.0))));
+        }
+        items.push(("UNSAFE OFFS", h.unsafe_shutdowns.to_string()));
+        items
+    }
+
+    /// Left edge and columns of the health card's facts (right of its ring).
+    fn health_grid(&self, r: Rect) -> (i32, i32) {
+        let kx = r.l + self.sc(16) + self.sc(124);
+        (kx, ((r.r - self.sc(16) - kx) / self.sc(130)).clamp(1, 3))
+    }
+
+    /// Brightness and colour of the open screen.
+    fn hdr_facts(&self) -> Vec<(&'static str, String)> {
+        let Some(s) = self.screen() else { return Vec::new() };
+        let mut items: Vec<(&'static str, String)> = Vec::new();
+        if let Some(n) = s.max_nits.filter(|n| *n > 0.0) {
+            items.push(("PEAK", format!("{:.0} nits", n)));
+        }
+        if let Some(n) = s.max_full_frame_nits.filter(|n| *n > 0.0) {
+            items.push(("FULL SCREEN", format!("{:.0} nits", n)));
+        }
+        if let Some(n) = s.min_nits.filter(|n| *n > 0.0) {
+            items.push(("BLACK", format!("{:.3} nits", n)));
+        }
+        if let Some(p) = s.primaries {
+            let (srgb, p3) = display::gamut_cover(&p);
+            items.push(("SRGB", format!("{:.0}%", srgb)));
+            items.push(("DCI-P3", format!("{:.0}%", p3)));
+        }
+        items
+    }
+
+    /// Width the colour triangle takes of `w` px (0 = none).
+    fn hdr_tri(&self, w: i32) -> i32 {
+        if self.screen().is_some_and(|s| s.primaries.is_some()) && w > self.sc(320) {
+            self.sc(110) + self.sc(16)
+        } else {
+            0
         }
     }
 
@@ -1566,9 +1716,8 @@ impl Monitor {
 
     /// What a screen card shows of screen `i` (Windows' screen list, else the basic one).
     fn screen_info(&self, i: u32) -> ScreenInfo {
-        let open = self.view == Some(Dev::Display(i));
         let mh = self.live().measured_hz;
-        let measured = (open && mh > 0.0).then_some(mh);
+        let measured = (self.live().measured == Some(i) && mh > 0.0).then_some(mh);
         let hw = self.det.hw.displays.get(i as usize);
         match self.st().screens.get(i as usize) {
             Some(sc) => {
@@ -1618,12 +1767,12 @@ impl Monitor {
     }
 
     /// Height of every screen card.
-    fn screen_card_h(&self) -> i32 {
+    pub(super) fn screen_card_h(&self) -> i32 {
         self.sc(16 + DRIVE_ICON + 14) + 2 * self.sc(22) + self.sc(14 + 48 + 30 + 48 + 12 + 14 + 16)
     }
 
     /// Model of disk `n` ("Disk 1" when unknown).
-    fn drive_name(&self, n: u32) -> String {
+    pub(super) fn drive_name(&self, n: u32) -> String {
         self.det.hw.drive(n).map(|d| d.model.trim().to_string()).filter(|m| !m.is_empty()).unwrap_or_else(|| format!("Disk {n}"))
     }
 
@@ -1795,6 +1944,7 @@ impl Monitor {
         }
         if vis(self.dp.part) && !self.dp.part.is_empty() {
             d.part_card(cv, sh(self.dp.part));
+            d.pins(cv, sh(self.dp.part));
         }
         for (u, r) in &self.dp.units {
             if vis(*r) {
@@ -1803,16 +1953,19 @@ impl Monitor {
                     Dev::Display(i) => d.screen_card(cv, i, sh(*r), *r),
                     _ => {}
                 }
+                d.pins(cv, sh(*r));
             }
         }
         if vis(self.dp.chart) {
             d.hero_chart(cv, sh(self.dp.chart));
+            d.pins(cv, sh(self.dp.chart));
         }
         for (c, r) in &self.dp.cards {
             if vis(*r) {
                 let r = sh(*r);
                 d.card(cv, r);
                 d.dev_card(cv, *c, r);
+                d.pins(cv, r);
             }
         }
     }
@@ -1912,7 +2065,7 @@ impl Draw<'_> {
         }
     }
 
-    fn hero_chart(&self, cv: &mut Canvas, r: Rect) {
+    pub(super) fn hero_chart(&self, cv: &mut Canvas, r: Rect) {
         let m = self.m;
         self.card(cv, r);
         let (sers, max, axis, title) = m.chart_series(self.dark());
@@ -1922,7 +2075,8 @@ impl Draw<'_> {
         let mut lx = r.l + self.s(16) + cv.measure(self.f.semi, title).0 + self.s(20);
         let ly = r.t + self.s(17);
         let key = "min \u{00B7} avg \u{00B7} max";
-        let key_l = r.r - self.s(16) - cv.measure(self.f.tiny, key).0;
+        let key_r = r.r - self.s(16) - self.pin_w();
+        let key_l = key_r - cv.measure(self.f.tiny, key).0;
         // Whole entries only, each ending before the key on the right.
         let mut shown = 0;
         for s in &sers {
@@ -1934,7 +2088,17 @@ impl Draw<'_> {
             shown += 1;
         }
         if shown > 0 {
-            cv.text_right(self.f.tiny, key, r.r - self.s(16), ly + self.s(1), self.col.dim);
+            cv.text_right(self.f.tiny, key, key_r, ly + self.s(1), self.col.dim);
+        } else if m.in_hover {
+            // Too narrow for the legend: each trace's value now.
+            let mut x = key_r;
+            for s in sers.iter().rev() {
+                let Some(v) = s.data.last().filter(|v| v.is_finite()) else { continue };
+                let t = axis_text(axis, *v);
+                let w = cv.measure(self.f.cap, &t).0;
+                cv.text(self.f.cap, &t, x - w, ly, self.col.legible(s.c, self.col.card));
+                x -= w + self.s(10);
+            }
         }
         let p = m.chart_plot();
         let p = Rect { t: p.t - m.dp.chart.t + r.t, b: p.b - m.dp.chart.t + r.t, ..p };
@@ -2058,9 +2222,21 @@ impl Draw<'_> {
         self.kv_grid(cv, l, y, rr - l, cols, items);
     }
 
-    fn dev_card(&self, cv: &mut Canvas, c: Card, r: Rect) {
+    pub(super) fn dev_card(&self, cv: &mut Canvas, c: Card, r: Rect) {
         let m = self.m;
         match c {
+            Card::NetList => {
+                let up = m.det.adapters.iter().filter(|a| a.connected).count();
+                let mut y = self.card_head(cv, r, "Adapters", &format!("{up} connected"));
+                let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
+                for i in 0..m.det.adapters.len() {
+                    if i > 0 {
+                        cv.fill_rect(Rect { l, t: y - self.s(6), r: rr, b: y - self.s(5) }, self.col.card_border);
+                    }
+                    self.adapter_row(cv, i, l, rr, y);
+                    y += self.s(84);
+                }
+            }
             Card::CoreMap => self.core_map(cv, r),
             Card::Chip => {
                 let y = self.card_head(cv, r, "Chip", &m.det.cpu_name);
@@ -2193,7 +2369,7 @@ impl Draw<'_> {
 
     fn apps_card(&self, cv: &mut Canvas, r: Rect, k: u8) {
         let title = ["Busiest apps", "Biggest apps", "Busiest apps, all disks", "Busiest apps"][k as usize % 4];
-        let y = self.card_head(cv, r, title, "click for its menu");
+        let y = self.card_head(cv, r, title, if self.m.in_hover { "" } else { "click for its menu" });
         let rows = self.m.app_rows(k);
         let c = [self.acc(Metric::Cpu), self.acc(Metric::Ram), self.acc(Metric::DiskRead), self.acc(Metric::Gpu)][k as usize % 4];
         self.bar_rows(cv, r, y, rows.iter().map(|x| (x.0, x.1.clone(), x.2.clone(), x.3, c)).collect());
@@ -2203,7 +2379,7 @@ impl Draw<'_> {
         let m = self.m;
         let st = m.live().vol_apps_state;
         let (title, sub) = match (st, m.view) {
-            (AppNet::On, Some(Dev::Disk(n))) => (format!("Busiest apps on {}", m.letters_text(n)).trim_end().to_string(), "click for its menu"),
+            (AppNet::On, Some(Dev::Disk(n))) => (format!("Busiest apps on {}", m.letters_text(n)).trim_end().to_string(), if m.in_hover { "" } else { "click for its menu" }),
             (AppNet::NeedsAdmin, _) => ("Busiest apps, all disks".to_string(), "per drive needs admin"),
             (AppNet::Failed, _) => ("Busiest apps, all disks".to_string(), "per-drive counter unavailable"),
             _ => ("Busiest apps, all disks".to_string(), "starting per-drive counter\u{2026}"),
@@ -2423,23 +2599,8 @@ impl Draw<'_> {
         self.ring(cv, cx, cy, self.sf(50.0), self.sf(10.0), life, c);
         self.text_c(cv, self.f.head, &format!("{}%", h.life_left), cx as i32, cy as i32 - self.s(6), self.col.fg);
         self.text_c(cv, self.f.tiny, "life left", cx as i32, cy as i32 + self.s(14), self.col.dim);
-        let days = (h.power_on_hours as f64 / 24.0).max(1.0);
-        let daily = h.written_bytes as f64 / days;
-        let mut items: Vec<(&str, String)> = Vec::new();
-        if let Some(t) = h.temp_c {
-            items.push(("TEMPERATURE", format!("{t} \u{00B0}C")));
-        }
-        items.push(("WRITTEN", fmt::bytes(h.written_bytes.min(u128::from(u64::MAX)) as u64)));
-        items.push(("PER DAY", fmt::bytes(daily as u64)));
-        items.push(("POWERED ON", format!("{} h", group(h.power_on_hours))));
-        items.push(("SPARE", format!("{}%", h.spare)));
-        items.push(("ERRORS", h.media_errors.to_string()));
-        if let Some(y2) = crate::sensors::deep::disk::forecast(h, daily) {
-            items.push(("YEARS LEFT", format!("about {:.0}", y2.min(99.0))));
-        }
-        items.push(("UNSAFE OFFS", h.unsafe_shutdowns.to_string()));
-        let kx = l + self.s(124);
-        let cols = ((r.r - self.s(16) - kx) / self.s(130)).clamp(1, 3);
+        let items = m.health_facts();
+        let (kx, cols) = m.health_grid(r);
         let shown = (cols * 2) as usize;
         self.kv_grid(cv, kx, y, r.r - self.s(16) - kx, cols, &items[..items.len().min(shown)]);
     }
@@ -2476,23 +2637,11 @@ impl Draw<'_> {
         let y = self.card_head(cv, r, "Brightness and colour", "");
         let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
         let Some(s) = m.screen() else { return };
-        let mut items: Vec<(&str, String)> = Vec::new();
-        if let Some(n) = s.max_nits.filter(|n| *n > 0.0) {
-            items.push(("PEAK", format!("{:.0} nits", n)));
-        }
-        if let Some(n) = s.max_full_frame_nits.filter(|n| *n > 0.0) {
-            items.push(("FULL SCREEN", format!("{:.0} nits", n)));
-        }
-        if let Some(n) = s.min_nits.filter(|n| *n > 0.0) {
-            items.push(("BLACK", format!("{:.3} nits", n)));
-        }
+        let items = m.hdr_facts();
         // Gamut triangle against sRGB, if the panel reports its primaries.
         let tri = self.s(110);
-        let tw = if s.primaries.is_some() && rr - l > self.s(320) { tri + self.s(16) } else { 0 };
+        let tw = m.hdr_tri(rr - l);
         if let Some(p) = s.primaries {
-            let (srgb, p3) = display::gamut_cover(&p);
-            items.push(("SRGB", format!("{:.0}%", srgb)));
-            items.push(("DCI-P3", format!("{:.0}%", p3)));
             if tw > 0 {
                 let b = Rect { l: rr - tri, t: y, r: rr, b: y + tri - self.s(10) };
                 let map = |(x, yy): (f32, f32)| (b.l as f32 + x / 0.8 * b.w() as f32, b.b as f32 - yy / 0.9 * b.h() as f32);
@@ -2722,7 +2871,7 @@ impl Draw<'_> {
     fn traffic_card(&self, cv: &mut Canvas, r: Rect) {
         let m = self.m;
         let st = m.live().app_net_state;
-        let y = self.card_head(cv, r, "Traffic by app", if st == AppNet::On { "click for its menu" } else { "" });
+        let y = self.card_head(cv, r, "Traffic by app", if st == AppNet::On && !m.in_hover { "click for its menu" } else { "" });
         let l = r.l + self.s(16);
         let note = |cv: &mut Canvas, t: &str| {
             let (f, t) = cv.fit_text(&[self.f.small, self.f.tiny], t, r.r - l - self.s(16));
@@ -3035,14 +3184,15 @@ impl Monitor {
 impl Draw<'_> {
     /// One screen on the Displays page: its shape as the icon, refresh as the big number, set
     /// against what the panel can do, frame pacing (the open screen), signal / HDR / link.
-    fn screen_card(&self, cv: &mut Canvas, i: u32, r: Rect, rc: Rect) {
+    pub(super) fn screen_card(&self, cv: &mut Canvas, i: u32, r: Rect, rc: Rect) {
         let m = self.m;
         let x = m.screen_info(i);
         let open = m.view == Some(Dev::Display(i));
+        let ringed = open && !m.in_hover;
         let rad = self.sf(crate::look::current_card_radius() as f32);
         self.card(cv, r);
         let ring = self.acc(Metric::Cpu);
-        if open {
+        if ringed {
             cv.stroke_round(r, rad, ring);
             cv.stroke_round(Rect { l: r.l + 1, t: r.t + 1, r: r.r - 1, b: r.b - 1 }, (rad - 1.0).max(0.0), ring);
         } else if self.hot_open(Dev::Display(i), rc) {
@@ -3060,7 +3210,7 @@ impl Draw<'_> {
         let tw = rr - tx;
         let slow = x.below_max();
         if tw > self.s(40) {
-            let name = cv.ellipsize(self.f.semi, &x.name, tw);
+            let name = cv.ellipsize(self.f.semi, &x.name, tw - self.pin_w());
             cv.text(self.f.semi, &name, tx, y + self.s(2), self.col.fg);
             let mut ty = y + self.s(26);
             let num = if now >= 100.0 || x.measured.is_none() { format!("{:.0}", now) } else { format!("{:.1}", now) };
@@ -3133,7 +3283,7 @@ impl Draw<'_> {
             cv.fill_round(Rect { l, t: my, r: rr, b: my + 1 }, 0.0, self.track);
             cv.spark(Rect { l, t: y, r: rr, b: y + half }, &norm, self.acc(Metric::Cpu));
         } else {
-            self.note_line(cv, "Measured when you open it", l, y + half / 2, rr);
+            self.note_line(cv, if m.in_hover { "Open Displays to measure it" } else { "Measured when you open it" }, l, y + half / 2, rr);
         }
         y += half + self.s(4);
         let line = if open { format!("Frame pacing, last minute \u{00B7} line = {:.0} Hz", max) } else { format!("{:.0} Hz set in Windows", x.set) };
@@ -3141,6 +3291,9 @@ impl Draw<'_> {
         cv.text(self.f.small, &line, l, y, self.col.dim);
         y += self.s(18 + 12);
         self.kv_grid(cv, l, y, rr - l, 3, &[("SIGNAL", x.signal.clone()), ("HDR", x.hdr.clone()), ("LINK", x.link.clone())]);
+        if m.in_hover {
+            return;
+        }
         let hint = if open { "Its signal, cable and panel are below" } else { "Click for its signal, cable and panel" };
         let cy = r.b - pad - self.s(7);
         let (f, t) = cv.fit_text(&[self.f.tiny], hint, rr - l);
@@ -3150,7 +3303,7 @@ impl Draw<'_> {
 
     /// One drive on the Drives page: live icon, free space, a bar per drive letter, read and
     /// write, health / temperature / link. `r` on screen, `rc` the same in content coordinates.
-    fn drive_card(&self, cv: &mut Canvas, n: u32, r: Rect, rc: Rect) {
+    pub(super) fn drive_card(&self, cv: &mut Canvas, n: u32, r: Rect, rc: Rect) {
         let m = self.m;
         let open = m.view == Some(Dev::Disk(n));
         let rad = self.sf(crate::look::current_card_radius() as f32);
@@ -3178,7 +3331,7 @@ impl Draw<'_> {
         let total: u64 = vols.iter().map(|v| v.total).sum();
         let drive = m.det.hw.drive(n);
         if tw > self.s(40) {
-            let name = cv.ellipsize(self.f.semi, &m.drive_name(n), tw);
+            let name = cv.ellipsize(self.f.semi, &m.drive_name(n), tw - self.pin_w());
             cv.text(self.f.semi, &name, tx, y + self.s(2), self.col.fg);
             let mut ty = y + self.s(26);
             if total > 0 {
@@ -3258,6 +3411,9 @@ impl Draw<'_> {
         };
         self.kv_grid(cv, l, y, rr - l, 3, &[("HEALTH", health), ("TEMPERATURE", temp), ("LINK", link)]);
         // What a click does.
+        if m.in_hover {
+            return;
+        }
         let hint = if open { "Its apps, health and space are below" } else { "Click for its apps, health and space" };
         let cy = r.b - pad - self.s(7);
         let (f, t) = cv.fit_text(&[self.f.tiny], hint, rr - l);
@@ -3266,7 +3422,7 @@ impl Draw<'_> {
     }
 
     /// The part card: the live icon on the left, the number, name, a sub line and the key facts beside it.
-    fn part_card(&self, cv: &mut Canvas, r: Rect) {
+    pub(super) fn part_card(&self, cv: &mut Canvas, r: Rect) {
         let m = self.m;
         let Some(p) = m.part_info() else { return };
         self.card(cv, r);

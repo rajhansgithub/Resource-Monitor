@@ -37,6 +37,8 @@ pub struct DiskStat {
 
 #[derive(Clone, Debug, Default)]
 pub struct NetStat {
+    /// Interface GUID as "{xxxxxxxx-...}": the same across renames and restarts.
+    pub guid: String,
     pub alias: String,
     pub description: String,
     pub connected: bool,

@@ -6,7 +6,7 @@
 //! pinging (two tiny ICMP echoes a second, on its own thread) so the outage log covers the
 //! whole session, not only the minutes the page was on screen.
 
-use super::{addons, battery, bluetooth, cpu, etw, etw_disk, gpu, net, reader::Reader, refresh::Meter, smooth::Smooth, AppNet, DeepLive, Dev};
+use super::{addons, battery, bluetooth, cpu, etw, etw_disk, gpu, net, reader::Reader, refresh::Meter, smooth::Smooth, AppNet, DeepLive, Dev, Needs};
 use std::sync::{Arc, Mutex};
 use crate::sensors::pdh::{Counter, Query};
 
@@ -37,22 +37,6 @@ struct Counters {
     ded: Option<Counter>,
     shr: Option<Counter>,
     eng3d: Option<Counter>,
-}
-
-/// What a device kind needs attached.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Group {
-    Cpu,
-    Gpu,
-    Other,
-}
-
-fn group(d: Dev) -> Group {
-    match d {
-        Dev::Cpu => Group::Cpu,
-        Dev::Gpu => Group::Gpu,
-        _ => Group::Other,
-    }
 }
 
 /// The ETW session for per-app bytes. Starting and stopping it can block for a second or
@@ -124,7 +108,8 @@ impl<T: Send + 'static> Etw<T> {
 
 #[derive(Default)]
 pub struct LiveSensors {
-    dev: Option<Dev>,
+    /// Everything to read: the page's facts and the hover window's.
+    need: Needs,
     c: Counters,
     buf: Vec<u64>,
     rows: Vec<(String, f64)>,
@@ -139,6 +124,8 @@ pub struct LiveSensors {
     conns: net::Conns,
     wlan: Option<net::Wlan>,
     net_age: f64,
+    /// Connections and Wi-Fi as last read (re-read every `NET_SECS`).
+    net_kept: Option<(Vec<net::Conn>, Option<net::WifiInfo>)>,
     bats: Option<battery::Batteries>,
     bat: Vec<battery::Battery>,
     etw: Etw<etw::NetEtw>,
@@ -148,6 +135,8 @@ pub struct LiveSensors {
     net_smooth: Smooth<u32>,
     /// Per-(letter, app) disk rates averaged the same way.
     disk_smooth: Smooth<(u8, u32)>,
+    /// The Monitor page is not on screen, only the hover window (set before each sample).
+    pub hover_only: bool,
     /// The Bluetooth module is on (set before each sample).
     pub bt_on: bool,
     bt: std::sync::Arc<Vec<bluetooth::BtDevice>>,
@@ -168,30 +157,46 @@ fn utf16(s: &[u16]) -> String {
 }
 
 impl LiveSensors {
-    /// Attach the counters the open page needs (None = Monitor hidden or overview).
-    pub fn sync(&mut self, q: &Query, dev: Option<Dev>) {
-        let was = self.dev.map(group);
-        let now = dev.map(group);
-        if dev.is_none() {
+    /// Attach the counters the open page (None = Monitor hidden or overview) and the hover
+    /// window's items need.
+    pub fn sync(&mut self, q: &Query, dev: Option<Dev>, hover: Needs) {
+        let need = dev.map_or(Needs::default(), Needs::page).or(hover);
+        let was = self.need;
+        if !need.st {
             self.static_age = None;
         }
-        if dev != self.dev {
-            self.leave(self.dev, dev);
-            if dev == Some(Dev::Bluetooth) {
-                self.bt_now();
-            }
-            if dev == Some(Dev::Addons) && self.addon_age.is_some() {
-                self.addon_age = Some(f64::MAX / 2.0);
-            }
+        // Stop what nothing needs any more.
+        if was.screen.is_some() && need.screen.is_none() {
+            self.meter.set(None);
         }
-        self.dev = dev;
-        if was == now {
-            return;
+        if was.bat && !need.bat {
+            self.bats = None;
+            self.bat.clear();
         }
-        self.c = Counters::default();
+        if was.net && !need.net {
+            self.wlan = None;
+            self.net_kept = None;
+        }
+        if was.app_net && !need.app_net {
+            self.etw.stop();
+            self.net_smooth.clear();
+        }
+        if was.app_disk && !need.app_disk {
+            self.etw_disk.stop();
+            self.disk_smooth.clear();
+        }
+        // Just came on screen: read now, not when the slower beat is next due.
+        if need.bt && !was.bt {
+            self.bt_now();
+        }
+        if need.addons && !was.addons && self.addon_age.is_some() {
+            self.addon_age = Some(f64::MAX / 2.0);
+        }
+        self.need = need;
         let c = &mut self.c;
-        match now {
-            Some(Group::Cpu) => {
+        if was.cpu != need.cpu {
+            (c.freq, c.perf, c.intr, c.dpc, c.ctx, c.queue) = (None, None, None, None, None, None);
+            if need.cpu {
                 c.freq = q.add(r"\Processor Information(*)\Processor Frequency");
                 c.perf = q.add(r"\Processor Information(*)\% Processor Performance");
                 c.intr = q.add(r"\Processor Information(_Total)\% Interrupt Time");
@@ -199,33 +204,14 @@ impl LiveSensors {
                 c.ctx = q.add(r"\System\Context Switches/sec");
                 c.queue = q.add(r"\System\Processor Queue Length");
             }
-            Some(Group::Gpu) => {
+        }
+        if was.gpu != need.gpu {
+            (c.ded, c.shr, c.eng3d) = (None, None, None);
+            if need.gpu {
                 c.ded = q.add(r"\GPU Process Memory(*)\Dedicated Usage");
                 c.shr = q.add(r"\GPU Process Memory(*)\Shared Usage");
                 c.eng3d = q.add(r"\GPU Engine(*engtype_3D)\Utilization Percentage");
             }
-            _ => {}
-        }
-    }
-
-    /// Stop what only the page being left needed.
-    fn leave(&mut self, old: Option<Dev>, new: Option<Dev>) {
-        if matches!(old, Some(Dev::Display(_))) && !matches!(new, Some(Dev::Display(_))) {
-            self.meter.set(None);
-        }
-        if old == Some(Dev::Battery) {
-            self.bats = None;
-            self.bat.clear();
-        }
-        if old == Some(Dev::Net) {
-            self.wlan = None;
-            self.etw.stop();
-            self.net_smooth.clear();
-        }
-        let drive = |d: Option<Dev>| matches!(d, Some(Dev::Disk(_)));
-        if drive(old) && !drive(new) {
-            self.etw_disk.stop();
-            self.disk_smooth.clear();
         }
     }
 
@@ -233,70 +219,70 @@ impl LiveSensors {
     pub fn sample(&mut self, elapsed: f64, disks: &[u32], out: &mut DeepLive) {
         self.bluetooth(elapsed);
         self.addons(elapsed);
-        let Some(dev) = self.dev else {
-            *out = DeepLive { st: self.reader.latest(), ping: self.pinger.as_ref().map(net::Pinger::snapshot), bt: self.bt.clone(), addons: self.addons.clone(), ..Default::default() };
-            return;
-        };
-
+        let need = self.need;
         // Static facts: on open, every minute, and when the drive list changes.
-        let due = self.static_age.is_none_or(|a| a >= STATIC_SECS) || self.disks != disks;
-        if due {
-            self.static_age = Some(0.0);
-            self.disks = disks.to_vec();
-            self.reader.request(disks);
-        } else if let Some(a) = &mut self.static_age {
-            *a += elapsed;
-        }
-        // Only the open page's fields are filled; the rest clear so a stale page never shows.
-        let old = std::mem::take(out);
-        out.dev = Some(dev);
-        out.st = self.reader.latest();
-        out.ping = self.pinger.as_ref().map(net::Pinger::snapshot);
-        out.bt = self.bt.clone();
-        out.addons = self.addons.clone();
-
-        match dev {
-            Dev::Cpu => self.cpu(out),
-            Dev::Gpu => self.gpu(out),
-            Dev::Display(i) => {
-                let gdi = out.st.screens.get(i as usize).map(|s| s.gdi.clone());
-                self.meter.set(gdi.as_deref());
-                out.measured_hz = super::refresh::tidy(self.meter.hz());
+        if need.st {
+            let due = self.static_age.is_none_or(|a| a >= STATIC_SECS) || self.disks != disks;
+            if due {
+                self.static_age = Some(0.0);
+                self.disks = disks.to_vec();
+                self.reader.request(disks);
+            } else if let Some(a) = &mut self.static_age {
+                *a += elapsed;
             }
-            Dev::Net => {
-                if self.pinger.is_none() {
-                    self.pinger = Some(net::Pinger::start());
+        }
+        if need.ping && self.pinger.is_none() {
+            self.pinger = Some(net::Pinger::start());
+        }
+        // Only what is needed is filled; the rest clears so a stale page never shows.
+        *out = DeepLive { st: self.reader.latest(), ping: self.pinger.as_ref().map(net::Pinger::snapshot), bt: self.bt.clone(), addons: self.addons.clone(), ..Default::default() };
+        if need.cpu {
+            self.cpu(out);
+        }
+        if need.gpu {
+            self.gpu(out);
+        }
+        if let Some(i) = need.screen {
+            let gdi = out.st.screens.get(i as usize).map(|s| s.gdi.clone());
+            self.meter.set(gdi.as_deref());
+            out.measured_hz = super::refresh::tidy(self.meter.hz());
+            out.measured = Some(i);
+        }
+        if need.net {
+            self.net_age += elapsed;
+            match &self.net_kept {
+                Some((conns, wifi)) if self.net_age < NET_SECS => {
+                    out.conns = conns.clone();
+                    out.wifi = wifi.clone();
                 }
-                self.net_age += elapsed;
-                if self.net_age >= NET_SECS || old.dev != Some(Dev::Net) {
+                _ => {
                     self.net_age = 0.0;
                     out.conns = self.conns.read();
                     out.wifi = self.wlan.get_or_insert_with(net::Wlan::new).read();
-                } else {
-                    out.conns = old.conns;
-                    out.wifi = old.wifi;
+                    self.net_kept = Some((out.conns.clone(), out.wifi.clone()));
                 }
-                self.app_net(elapsed, out);
             }
-            Dev::Battery => {
-                if self.bats.is_none() {
-                    let mut b = battery::Batteries::open();
-                    self.bat = b.statics();
-                    self.bats = Some(b);
-                } else if let Some(b) = &mut self.bats {
-                    b.live(&mut self.bat);
-                }
-                out.batteries = self.bat.clone();
+        }
+        if need.app_net {
+            self.app_net(elapsed, out);
+        }
+        if need.bat {
+            if self.bats.is_none() {
+                let mut b = battery::Batteries::open();
+                self.bat = b.statics();
+                self.bats = Some(b);
+            } else if let Some(b) = &mut self.bats {
+                b.live(&mut self.bat);
             }
-            Dev::Disk(_) => {
-                let (st, e) = self.etw_disk.poll(etw_disk::DiskEtw::start);
-                out.vol_apps_state = st;
-                out.vol_apps = match e {
-                    Some(e) => smooth_disk(&mut self.disk_smooth, elapsed, e.take(elapsed)),
-                    None => Vec::new(),
-                };
-            }
-            Dev::Mem | Dev::Bluetooth | Dev::Addons => {}
+            out.batteries = self.bat.clone();
+        }
+        if need.app_disk {
+            let (st, e) = self.etw_disk.poll(etw_disk::DiskEtw::start);
+            out.vol_apps_state = st;
+            out.vol_apps = match e {
+                Some(e) => smooth_disk(&mut self.disk_smooth, elapsed, e.take(elapsed)),
+                None => Vec::new(),
+            };
         }
     }
 
@@ -311,7 +297,11 @@ impl LiveSensors {
             }
             return;
         }
-        let every = if self.dev == Some(Dev::Addons) { ADDON_PAGE_SECS } else { ADDON_SECS };
+        // Only the hover window is open and it shows no add-on: keep what there is.
+        if self.hover_only && !self.need.addons {
+            return;
+        }
+        let every = if self.need.addons { ADDON_PAGE_SECS } else { ADDON_SECS };
         // An add-on was switched on or off: read again now.
         let changed = self.addons.on != self.addons_on;
         match &mut self.addon_age {
@@ -338,7 +328,11 @@ impl LiveSensors {
             }
             return;
         }
-        let every = if self.dev == Some(Dev::Bluetooth) { BT_PAGE_SECS } else { BT_SECS };
+        // Only the hover window is open and it shows no Bluetooth device: keep what there is.
+        if self.hover_only && !self.need.bt {
+            return;
+        }
+        let every = if self.need.bt { BT_PAGE_SECS } else { BT_SECS };
         match &mut self.bt_age {
             Some(a) if *a + elapsed < every => *a += elapsed,
             _ => {

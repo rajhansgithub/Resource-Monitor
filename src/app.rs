@@ -415,6 +415,15 @@ pub struct App {
     pub popup_dark: bool,
     /// A WM_MOUSELEAVE for the details panel is pending.
     pub popup_tracking: bool,
+    /// Items picked on the Monitor pages, as the popup draws them (None = none picked).
+    pub popup_board: Option<Box<crate::monitor::hover::Board>>,
+    pub popup_scroll: crate::scroll::Scroll,
+    /// The popup's scroll animates (its frame clock runs).
+    pub popup_scrolling: bool,
+    /// Scroll offset of the popup's last painted frame.
+    pub popup_drawn: i32,
+    /// Dragging the popup's scroll bar: where the thumb was grabbed.
+    pub popup_drag: Option<i32>,
 }
 
 impl Deref for App {
@@ -552,6 +561,11 @@ pub fn create(hinst: HINSTANCE, after_update: bool) -> Option<()> {
             popup_acrylic: false,
             popup_dark: true,
             popup_tracking: false,
+            popup_board: None,
+            popup_scroll: Default::default(),
+            popup_scrolling: false,
+            popup_drawn: 0,
+            popup_drag: None,
             icons: None,
             alerts: AlertState::default(),
             ach: crate::achievements::observer::Observer::new(),
@@ -790,6 +804,9 @@ impl App {
 
     fn opts(&self) -> SampleOpts {
         let sh = |m| self.m.s.shown(m);
+        // Items picked for the hover window are read while it is open (or about to open).
+        let page = crate::settings_ui::monitor_warm();
+        let hover = if self.detail_warm() { crate::monitor::hover::needs(&self.m.s.hover_more, self.popup_board.as_ref().and_then(|b| b.screen)) } else { Default::default() };
         SampleOpts {
             adapter: (!self.m.s.adapter.is_empty()).then(|| self.m.s.adapter.clone()),
             // GPU engine counters are the only costly source: query them only when needed.
@@ -802,7 +819,9 @@ impl App {
             procs: sh(Metric::TopProc) || self.detail_warm() || self.ins.wants_procs(),
             // The Monitor page is on screen, or was within the last minute: it stays warm so
             // coming back shows live numbers and unbroken charts at once (no extra timer).
-            detail: crate::settings_ui::monitor_warm(),
+            detail: page || hover.detail,
+            hover_only: !page,
+            hover,
             dev: crate::settings_ui::monitor_dev(),
             bt: self.m.s.mod_bluetooth,
             addons: self.m.s.addons_on(),
@@ -819,8 +838,11 @@ impl App {
         self.detail_until = Some(Instant::now() + std::time::Duration::from_secs(30));
         if cold {
             // Take a baseline now so rates/percentages exist on the next tick.
+            // Picked items need numbers as it opens: a real sample (new counters prime
+            // themselves on the sensor thread).
             let opts = self.opts();
-            self.sensors.request(opts, true);
+            let real = opts.hover.detail;
+            self.sensors.request(opts, !real);
         }
     }
 
@@ -911,6 +933,9 @@ impl App {
         }
         m.snap = snap;
         m.samples += 1;
+        if opts.detail && self.detail_warm() && !self.m.s.hover_more.is_empty() {
+            popup::update(self, true);
+        }
 
         if self.last_save.elapsed().as_secs() >= 60 {
             self.m.usage.save();

@@ -217,6 +217,9 @@ pub struct Settings {
     pub tile_icons: bool,
     /// What the tray hover window shows, a bit per `HOVER_ITEMS`. `hover_items = cpu, memory, …`.
     pub hover_items: u8,
+    /// Everything else picked for the hover window, in the order it was picked: ids made by
+    /// `monitor::hover` ("bt|{id}", "drive|C", "card|cpu|cores"). No limit.
+    pub hover_more: Vec<String>,
     /// Icon picks, indexes into `liticon::*_CHOICES` (0 = auto where offered).
     pub icon_mem: u8,
     pub icon_gpu: u8,
@@ -291,6 +294,7 @@ impl Default for Settings {
             bt_layout_set: false,
             tile_icons: false,
             hover_items: HOVER_ALL,
+            hover_more: Vec::new(),
             icon_mem: 0,
             icon_gpu: 0,
             icon_disk: 0,
@@ -320,10 +324,66 @@ impl Settings {
     pub fn hover(&self, item: u8) -> bool {
         self.hover_items & (1 << item) != 0
     }
+
+    /// Put `id` in the hover window (at the end) or take it out. Returns whether it is in now.
+    pub fn hover_flip(&mut self, id: &str) -> bool {
+        match self.hover_more.iter().position(|x| x == id) {
+            Some(i) => {
+                self.hover_more.remove(i);
+                false
+            }
+            None => {
+                self.hover_more.push(id.to_string());
+                true
+            }
+        }
+    }
 }
 
 fn hover_parse(v: &str) -> u8 {
     v.split(',').filter_map(|w| HOVER_ITEMS.iter().position(|k| k.eq_ignore_ascii_case(w.trim()))).fold(0, |m, i| m | 1 << i)
+}
+
+/// Ids hold device names: anything that could split the list or the line is %XX.
+fn id_encode(id: &str) -> String {
+    let mut o = String::with_capacity(id.len());
+    for b in id.bytes() {
+        match b {
+            b'%' | b',' | b'=' | b';' | b'#' | b'"' | 0..=0x1F | 0x7F..=0xFF => o.push_str(&format!("%{b:02X}")),
+            _ => o.push(b as char),
+        }
+    }
+    o
+}
+
+fn id_decode(t: &str) -> String {
+    let b = t.as_bytes();
+    let mut o = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = if b[i] == b'%' { b.get(i + 1..i + 3) } else { None };
+        match hex.and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(v) => {
+                o.push(v);
+                i += 3;
+            }
+            None => {
+                o.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&o).into_owned()
+}
+
+fn more_parse(v: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in v.split(',').map(|t| id_decode(t.trim())).filter(|t| !t.is_empty()) {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 fn hover_text(m: u8) -> String {
@@ -445,6 +505,14 @@ impl Settings {
         Some(s)
     }
 
+    /// Settings from a settings file's text (tests).
+    #[cfg(test)]
+    pub fn from_text(txt: &str) -> Settings {
+        let mut s = Settings::default();
+        s.apply(txt);
+        s
+    }
+
     fn apply(&mut self, txt: &str) {
         for line in txt.lines() {
             let line = line.trim();
@@ -539,6 +607,7 @@ impl Settings {
                 }
                 "tile_style" => self.tile_icons = v.eq_ignore_ascii_case("icons"),
                 "hover_items" => self.hover_items = hover_parse(v),
+                "hover_more" => self.hover_more = more_parse(v),
                 "icon_memory" => self.icon_mem = choice(&crate::liticon::MEM_CHOICES, v).unwrap_or(self.icon_mem),
                 "icon_gpu" => self.icon_gpu = choice(&crate::liticon::GPU_CHOICES, v).unwrap_or(self.icon_gpu),
                 "icon_disk" => self.icon_disk = choice(&crate::liticon::DISK_CHOICES, v).unwrap_or(self.icon_disk),
@@ -641,7 +710,7 @@ impl Settings {
     }
 
     /// The settings file's text (what `save` writes and `apply` reads back).
-    fn to_text(&self) -> String {
+    pub(crate) fn to_text(&self) -> String {
         let mut o = String::with_capacity(1024);
         o.push_str("# Resource Monitor settings. Edit freely; changes apply within a few seconds.\n");
         o.push_str("# Booleans: 1/0. Delete this file to reset everything.\n\n");
@@ -780,6 +849,10 @@ impl Settings {
             "\n# Tray hover window: cpu, memory, gpu, disk, network, usage, top, battery (or none)\nhover_items = {}\n",
             hover_text(self.hover_items)
         ));
+        if !self.hover_more.is_empty() {
+            let v: Vec<String> = self.hover_more.iter().map(|id| id_encode(id)).collect();
+            o.push_str(&format!("# Anything else picked on the Monitor pages, in order\nhover_more = {}\n", v.join(", ")));
+        }
         if self.window.is_some() || !self.window_page.is_empty() {
             o.push_str("\n# Main window: x,y,width,height,maximized (screen pixels) and the last page\n");
             if let Some(w) = &self.window {
@@ -902,6 +975,34 @@ mod tests {
         s.apply("hover_items = none\n");
         back.apply(&s.to_text());
         assert_eq!(back.hover_items, 0);
+    }
+
+    /// Any number of picked items, with whatever is in a device's name, comes back the same
+    /// and in the same order after a restart.
+    #[test]
+    fn hover_more_round_trip() {
+        let mut s = Settings::default();
+        assert!(s.hover_more.is_empty());
+        let names = ["bt|{0a1b-22}", "drive|C", "screen|LG 27\" = \"Ultra\", #1; 50%", "screen|\u{30C6}\u{30EC}\u{30D3}", "net|{GUID}", "fact|cpu|power|DPC", "usb|A, B"];
+        for n in names {
+            assert!(s.hover_flip(n));
+        }
+        for i in 0..500 {
+            assert!(s.hover_flip(&format!("card|drive-{i}|health")));
+        }
+        let mut back = Settings::default();
+        back.apply(&s.to_text());
+        assert_eq!(back.hover_more, s.hover_more);
+        assert_eq!(&back.hover_more[..names.len()], &names[..]);
+        // Taking one out keeps the others in place; a second write has no trace of it.
+        assert!(!s.hover_flip("drive|C"));
+        let mut back = Settings::default();
+        back.apply(&s.to_text());
+        assert_eq!(back.hover_more.len(), names.len() + 499);
+        assert!(!back.hover_more.iter().any(|x| x == "drive|C"));
+        // A line edited by hand: blanks and repeats are dropped.
+        back.apply("hover_more = drive|C, , drive|C,net|x\n");
+        assert_eq!(back.hover_more, ["drive|C", "net|x"]);
     }
 }
 

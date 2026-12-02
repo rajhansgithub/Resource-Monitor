@@ -33,9 +33,17 @@ struct Shared {
     wake: Condvar,
 }
 
-fn shared() -> &'static Arc<Shared> {
-    static S: OnceLock<Arc<Shared>> = OnceLock::new();
-    S.get_or_init(|| {
+/// Whose frames: the main window and the tray hover window each have a clock of their own, so
+/// one animating never takes the other's frames.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Clock {
+    Main,
+    Popup,
+}
+
+fn shared(c: Clock) -> &'static Arc<Shared> {
+    static S: [OnceLock<Arc<Shared>>; 2] = [const { OnceLock::new() }; 2];
+    S[c as usize].get_or_init(|| {
         let s = Arc::new(Shared { run: AtomicBool::new(false), queued: AtomicBool::new(false), missed: AtomicBool::new(false), hwnd: AtomicIsize::new(0), gate: Mutex::new(()), wake: Condvar::new() });
         let t = s.clone();
         let _ = std::thread::Builder::new().name("vsync".into()).spawn(move || run(&t));
@@ -44,8 +52,8 @@ fn shared() -> &'static Arc<Shared> {
 }
 
 /// Start sending frames to `hwnd`.
-pub fn start(hwnd: HWND) {
-    let s = shared();
+pub fn start(c: Clock, hwnd: HWND) {
+    let s = shared(c);
     s.hwnd.store(hwnd as isize, Relaxed);
     if !s.run.swap(true, AcqRel) {
         s.queued.store(false, Release);
@@ -55,8 +63,8 @@ pub fn start(hwnd: HWND) {
 }
 
 /// Stop sending frames (the thread goes back to sleep).
-pub fn stop() {
-    shared().run.store(false, Release);
+pub fn stop(c: Clock) {
+    shared(c).run.store(false, Release);
 }
 
 /// The window finished a frame (call it after drawing, not before): the next one may be
@@ -66,8 +74,8 @@ pub fn stop() {
 /// When that frame ran past a vblank and nothing else waits in this thread's queue (no
 /// input, paint, timer or posted message), the next frame is posted at once instead, so
 /// a frame slightly over budget does not halve the frame rate. Call on the UI thread.
-pub fn ack() {
-    let s = shared();
+pub fn ack(c: Clock) {
+    let s = shared(c);
     if s.missed.swap(false, AcqRel) && s.run.load(Acquire) {
         let busy = unsafe { GetQueueStatus(QS_INPUT | QS_PAINT | QS_TIMER | QS_POSTMESSAGE | QS_HOTKEY) } >> 16;
         if busy == 0 && unsafe { PostMessageW(s.hwnd.load(Relaxed) as HWND, WM_APP_FRAME, 0, 0) } != 0 {

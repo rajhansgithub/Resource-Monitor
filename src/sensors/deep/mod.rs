@@ -38,6 +38,18 @@ mod tests {
         assert_eq!(Dev::from_key("addons"), Some(Dev::Addons));
         assert_eq!(Dev::from_key("drives"), Some(Dev::Disk(0)));
     }
+
+    /// An open page and the hover window's items are read together; the page's screen wins.
+    #[test]
+    fn needs_add_up() {
+        use super::Needs;
+        let hover = Needs { detail: true, gpu: true, bt: true, screen: Some(1), ..Needs::default() };
+        let both = Needs::page(Dev::Display(0)).or(hover);
+        assert!(both.gpu && both.bt && both.st && both.detail && !both.cpu && !both.ping);
+        assert_eq!(both.screen, Some(0));
+        assert_eq!(Needs::default().or(hover), hover);
+        assert!(Needs::page(Dev::Net).ping && Needs::page(Dev::Net).app_net);
+    }
 }
 
 use std::sync::Arc;
@@ -97,6 +109,68 @@ impl Dev {
     }
 }
 
+/// Deep facts to read on a sample: the open device page's, plus whatever the items picked for
+/// the tray hover window show while it is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Needs {
+    /// Something picked needs the Monitor detail at all.
+    pub detail: bool,
+    /// Per-core clocks, interrupts, queue.
+    pub cpu: bool,
+    /// GPU memory by app, fan, temperature.
+    pub gpu: bool,
+    /// Wi-Fi and connections.
+    pub net: bool,
+    /// The router / internet pinger.
+    pub ping: bool,
+    pub bat: bool,
+    /// Bytes per app (ETW, admin only): network, drives.
+    pub app_net: bool,
+    pub app_disk: bool,
+    /// Static facts (topology, drive health, screens, adapters).
+    pub st: bool,
+    /// Measure this screen's refresh.
+    pub screen: Option<u32>,
+    pub bt: bool,
+    pub addons: bool,
+}
+
+impl Needs {
+    /// What a device page reads.
+    pub fn page(d: Dev) -> Needs {
+        let n = Needs { detail: true, st: true, ..Needs::default() };
+        match d {
+            Dev::Cpu => Needs { cpu: true, ..n },
+            Dev::Gpu => Needs { gpu: true, ..n },
+            Dev::Net => Needs { net: true, ping: true, app_net: true, ..n },
+            Dev::Battery => Needs { bat: true, ..n },
+            Dev::Disk(_) => Needs { app_disk: true, ..n },
+            Dev::Display(i) => Needs { screen: Some(i), ..n },
+            Dev::Bluetooth => Needs { bt: true, ..n },
+            Dev::Addons => Needs { addons: true, ..n },
+            Dev::Mem => n,
+        }
+    }
+
+    /// Both. The open page's screen is the one measured (`self` is the page).
+    pub fn or(self, o: Needs) -> Needs {
+        Needs {
+            detail: self.detail || o.detail,
+            cpu: self.cpu || o.cpu,
+            gpu: self.gpu || o.gpu,
+            net: self.net || o.net,
+            ping: self.ping || o.ping,
+            bat: self.bat || o.bat,
+            app_net: self.app_net || o.app_net,
+            app_disk: self.app_disk || o.app_disk,
+            st: self.st || o.st,
+            screen: self.screen.or(o.screen),
+            bt: self.bt || o.bt,
+            addons: self.addons || o.addons,
+        }
+    }
+}
+
 /// Health and extra facts of one physical drive.
 #[derive(Clone, Debug, Default)]
 pub struct DiskDeep {
@@ -127,8 +201,6 @@ impl DeepStatic {
 /// Live values of the open device page, sampled with the detail once a second.
 #[derive(Clone, Debug, Default)]
 pub struct DeepLive {
-    /// The page these values are for.
-    pub dev: Option<Dev>,
     pub st: Arc<DeepStatic>,
     // ---- CPU
     /// Effective clock per logical processor, MHz.
@@ -147,8 +219,10 @@ pub struct DeepLive {
     /// (adapter LUID, sensor data).
     pub gpu_perf: Vec<(u64, gpu::PerfData)>,
     // ---- display
-    /// Measured refresh of the open screen, Hz (0 = not measured yet).
+    /// Measured refresh of `measured`, Hz (0 = not measured yet).
     pub measured_hz: f32,
+    /// The screen being measured.
+    pub measured: Option<u32>,
     // ---- network
     pub ping: Option<net::PingState>,
     pub conns: Vec<net::Conn>,

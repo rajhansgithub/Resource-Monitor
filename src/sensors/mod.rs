@@ -130,6 +130,10 @@ pub struct SampleOpts {
     pub bt: bool,
     /// Add-ons that are on: read while the Monitor page is on screen.
     pub addons: deep::addons::On,
+    /// What the hover window's items need (with `detail`, while it is open).
+    pub hover: deep::Needs,
+    /// `detail` is for the hover window alone.
+    pub hover_only: bool,
 }
 
 /// Gap between the priming collection and the real one when counters were just attached:
@@ -242,7 +246,12 @@ impl Sensors {
             self.gpu.sync(q, opts.gpu);
             self.disk.sync(q, opts.disk);
             self.detail.sync(q, opts.detail);
-            self.deep.sync(q, if opts.detail { opts.dev } else { None });
+            if opts.detail {
+                self.deep.sync(q, opts.dev, opts.hover);
+            } else {
+                self.deep.sync(q, None, deep::Needs::default());
+            }
+            self.deep.hover_only = opts.hover_only;
             self.deep.bt_on = opts.bt;
             self.deep.addons_on = opts.addons;
             // Counters just attached (app start, Monitor or a device page opening) have no

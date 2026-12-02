@@ -26,6 +26,7 @@ mod addonpage;
 pub(crate) use addonpage::mic_glyph;
 mod btpage;
 mod devpage;
+pub mod hover;
 mod speedpage;
 pub use crate::sensors::deep::Dev;
 
@@ -110,6 +111,10 @@ pub enum Hit {
     IconPick(u8),
     /// "Show in hover" button: puts item `settings::HOVER_*` in the tray hover window or takes it out.
     HoverPin(u8),
+    /// "Show in hover" button of any other item (`hover::name` is its id).
+    HoverItem(u32),
+    /// The same on one fact of a card.
+    HoverFact(u32),
     /// Add-ons page: open / close this add-on's tile (`addons::Addon::idx`).
     AddonOpen(u8),
     /// Add-ons page: this add-on's on / off switch.
@@ -391,10 +396,31 @@ pub struct Monitor {
     pub icons: bool,
     /// What the tray hover window shows (`Settings::hover_items`, from the settings each tick).
     pub hover: u8,
+    /// Everything else it shows (`Settings::hover_more`, as `hover::intern` numbers).
+    pub hover_more: HashSet<u32>,
+    /// Facts with a "show in hover" button: where they are, and their id.
+    fact_tiles: Vec<(Rect, u32)>,
+    /// This one draws the hover window's items: no buttons, no "click for" hints.
+    in_hover: bool,
     /// Icon picks from the settings: memory, GPU, disk, Ethernet style, Wi-Fi style.
     pub icon_picks: [u8; 6],
     /// Moving parts of the icons, stepped by the host each frame.
     pub ianim: liticon::Anim,
+}
+
+/// 14 days of data usage (received, sent), oldest first, and this month's total.
+fn usage_days(a: &App) -> (Vec<(u64, u64)>, u64) {
+    let mut k = usage::today();
+    let (yy, mm, _) = usage::ymd(k);
+    let month = a.m.usage.month(yy, mm).total();
+    let mut days = Vec::with_capacity(14);
+    for _ in 0..14 {
+        let u = a.m.usage.get(k);
+        days.push((u.recv, u.sent));
+        k = usage::prev_day(k);
+    }
+    days.reverse();
+    (days, month)
 }
 
 impl Monitor {
@@ -462,6 +488,9 @@ impl Monitor {
             speed: false,
             icons: false,
             hover: crate::settings::HOVER_ALL,
+            hover_more: HashSet::new(),
+            fact_tiles: Vec::new(),
+            in_hover: false,
             icon_picks: [0; 6],
             ianim: liticon::Anim::default(),
         }
@@ -545,6 +574,7 @@ impl Monitor {
         self.icons = a.m.s.tile_icons || *FORCE.get_or_init(|| std::env::var("RESMON_TILES").is_ok_and(|v| v == "icons"));
         self.icon_picks = [a.m.s.icon_mem, a.m.s.icon_gpu, a.m.s.icon_disk, a.m.s.icon_eth, a.m.s.icon_wifi, a.m.s.icon_net];
         self.hover = a.m.s.hover_items;
+        self.set_hover_more(&a.m.s.hover_more);
         if !self.bt_on && self.view == Some(Dev::Bluetooth) {
             self.close_dev();
         }
@@ -567,18 +597,7 @@ impl Monitor {
             push_detail(&mut self.cores, &mut self.kern, &mut self.engines, &mut self.disks, &mut self.nets, &self.det);
         }
 
-        // 14 days of data usage, oldest first.
-        let mut k = usage::today();
-        let (yy, mm, _) = usage::ymd(k);
-        self.month = a.m.usage.month(yy, mm).total();
-        let mut days = Vec::with_capacity(14);
-        for _ in 0..14 {
-            let u = a.m.usage.get(k);
-            days.push((u.recv, u.sent));
-            k = usage::prev_day(k);
-        }
-        days.reverse();
-        self.days = days;
+        (self.days, self.month) = usage_days(a);
 
         if !self.grouped_init {
             self.grouped_init = true;
@@ -835,6 +854,20 @@ impl Monitor {
         v
     }
 
+    /// Tiles of a key/value grid (see `Draw::kv_grid`).
+    fn kv_rects(&self, l: i32, t: i32, w: i32, cols: i32, n: usize) -> Vec<Rect> {
+        let g = self.sc(8);
+        let tw = (w - g * (cols - 1)) / cols;
+        let th = self.sc(48);
+        (0..n as i32)
+            .map(|i| {
+                let (cx, cy) = (i % cols, i / cols);
+                let x = l + cx * (tw + g);
+                Rect { l: x, t: t + cy * (th + g), r: if cx == cols - 1 { l + w } else { x + tw }, b: t + cy * (th + g) + th }
+            })
+            .collect()
+    }
+
     fn sys_cols(&self, w: i32) -> i32 {
         (w / self.sc(200)).clamp(1, 4)
     }
@@ -960,6 +993,7 @@ impl Monitor {
         self.vits.clear();
         self.boxes.clear();
         self.hits.clear();
+        self.fact_tiles.clear();
         if self.speed {
             self.anim = None;
             return self.speed_layout(l, r, y0);
@@ -990,6 +1024,9 @@ impl Monitor {
             self.hits.push((seg, Hit::TileStyle(on)));
             x += tw;
         }
+        // "Show in hover" for the chips (up time, processes, threads, handles).
+        let pr = range_l - self.sc(12) - tw * 2 - self.sc(10);
+        self.pin(hover::Item::Counts, pr, y + self.sc(2));
         y += sh + gap;
 
         // Vitals.
@@ -1242,7 +1279,7 @@ impl Monitor {
         match v {
             Vit::Cpu => HOVER_CPU,
             Vit::Mem => HOVER_MEM,
-            Vit::Gpu | Vit::Vram => HOVER_GPU,
+            Vit::Gpu | Vit::Vram => HOVER_GPU, // the VRAM tile has an item of its own (`push_pin`)
             Vit::Disk => HOVER_DISK,
             Vit::Net => HOVER_NET,
             Vit::Bat => HOVER_BAT,
@@ -1253,6 +1290,9 @@ impl Monitor {
     fn push_pin(&mut self, tile: Rect, right: i32, v: Vit) {
         let b = self.sc(24);
         let t = tile.t + self.sc(6);
+        if v == Vit::Vram {
+            return self.pin(hover::Item::Vram, right, t);
+        }
         self.hits.push((Rect { l: right - b, t, r: right, b: t + b }, Hit::HoverPin(Self::vit_hover(v))));
     }
 
@@ -1384,6 +1424,10 @@ impl Monitor {
 
     fn section_hits(&mut self, sec: Sec, r: Rect) {
         let head = self.sc(14 + 20 + 12);
+        // "Show in hover" first: it wins over what is under it.
+        if sec != Sec::Procs {
+            self.pin_card(hover::Item::Sec(sec), r);
+        }
         match sec {
             Sec::Cpu => self.hits.push((r, Hit::Open(Dev::Cpu))),
             Sec::Mem => self.hits.push((r, Hit::Open(Dev::Mem))),
@@ -1392,6 +1436,9 @@ impl Monitor {
                 // "Show in hover" for data usage, right of the 14-day bars (see `nets`).
                 let on = self.det.adapters.iter().filter(|a| a.connected).count();
                 let off = if on < self.det.adapters.len() { self.sc(26) } else { 0 };
+                for i in 0..on {
+                    self.pin(hover::Item::Net(i), r.r - self.sc(12), r.t + head + i as i32 * self.sc(84));
+                }
                 let t = r.t + head + on.max(1) as i32 * self.sc(84) + off + self.sc(24);
                 let b = self.sc(24);
                 self.hits.push((Rect { l: r.r - self.sc(12) - b, t, r: r.r - self.sc(12), b: t + b }, Hit::HoverPin(crate::settings::HOVER_USAGE)));
@@ -1405,6 +1452,7 @@ impl Monitor {
                 for n in rows {
                     let rh = self.sc(84);
                     if n != u32::MAX {
+                        self.pin(hover::Item::Drive(n), r.r - self.sc(12), y);
                         self.hits.push((Rect { l: r.l + self.sc(8), t: y, r: r.r - self.sc(8), b: y + rh }, Hit::Open(Dev::Disk(n))));
                     }
                     y += rh;
@@ -1422,6 +1470,7 @@ impl Monitor {
                 let (dl, dt) = if iw >= self.sc(640) { ((l + rr) / 2 + self.sc(14), top) } else { (l, top + self.dimm_h(self.sys_mem_w(iw)) + self.sc(16)) };
                 let mut y = dt + self.sc(20);
                 for i in 0..screens {
+                    self.pin(hover::Item::Screen(i as u32), r.r - self.sc(12), y + self.sc(6));
                     self.hits.push((Rect { l: dl, t: y, r: r.r - self.sc(16), b: y + self.sc(44) }, Hit::Open(Dev::Display(i as u32))));
                     y += self.sc(44);
                 }
@@ -1503,6 +1552,7 @@ impl Monitor {
         let sy = self.y0 + dy;
         if sy + s(28) >= vt && sy <= vb {
             d.strip(cv, sy);
+            d.pins(cv, Rect { l: self.l, t: sy, r: self.r, b: sy + s(28) });
         }
         for (v, r) in &self.vits {
             let r = self.cur(Key::Vit(*v), *r);
@@ -1658,13 +1708,24 @@ impl Draw<'_> {
     /// Filled with the accent when the item is in the hover window, an outline when not.
     fn pins(&self, cv: &mut Canvas, area: Rect) {
         for (i, (hr, h)) in self.m.hits.iter().enumerate() {
-            let Hit::HoverPin(item) = *h else { continue };
+            let on = match *h {
+                Hit::HoverPin(item) => self.m.hover & (1 << item) != 0,
+                Hit::HoverItem(id) | Hit::HoverFact(id) => self.m.hover_more.contains(&id),
+                _ => continue,
+            };
             let b = self.sh(*hr);
             if !area.contains(b.l, b.t) {
                 continue;
             }
-            let on = self.m.hover & (1 << item) != 0;
             let hot = self.hot == Some(i);
+            if let Hit::HoverFact(_) = h {
+                // A fact's button: there while the pointer is on the fact, or once picked.
+                let over = self.m.dp.hover.is_some_and(|(x, y)| self.m.fact_tiles.iter().any(|(t, _)| t.contains(hr.l, hr.t) && t.contains(x, y)));
+                if !(on || hot || over) {
+                    continue;
+                }
+                cv.fill_round(b, self.sf(6.0), crate::look::over(self.sub, crate::look::over(self.col.card, crate::look::tokens(self.dark()).panel)));
+            }
             if hot {
                 cv.fill_round(b, b.h() as f32 / 2.0, self.col.fg.with_a(if self.dark() { 30 } else { 22 }));
             }
@@ -1703,6 +1764,15 @@ impl Draw<'_> {
         }
     }
 
+    /// Room the "show in hover" button takes at a card's top right.
+    fn pin_w(&self) -> i32 {
+        if self.m.in_hover {
+            0
+        } else {
+            self.s(28)
+        }
+    }
+
     /// Small uppercase label.
     fn cap(&self, cv: &mut Canvas, s: &str, x: i32, y: i32) {
         cv.text(self.f.tiny, s, x, y, self.col.dim);
@@ -1711,6 +1781,7 @@ impl Draw<'_> {
     /// Section title + dim subtitle; returns the y below the header.
     fn header(&self, cv: &mut Canvas, r: Rect, title: &str, sub: &str, right_w: i32) -> i32 {
         let (x, y) = (r.l + self.s(16), r.t + self.s(14));
+        let right_w = right_w + self.pin_w();
         let title = cv.ellipsize(self.f.semi, title, r.r - self.s(16) - right_w - x);
         let tw = cv.text(self.f.semi, &title, x, y, self.col.fg);
         let tw = tw.max(cv.measure(self.f.semi, &title).0);
@@ -1739,7 +1810,8 @@ impl Draw<'_> {
         let (tw, th) = cv.measure(self.f.small, text);
         let h = self.s(20);
         let w = tw + self.s(if dot { 26 } else { 16 });
-        let pr = Rect { l: r.r - self.s(16) - w, t: r.t + self.s(14), r: r.r - self.s(16), b: r.t + self.s(14) + h };
+        let right = r.r - self.s(16) - self.pin_w();
+        let pr = Rect { l: right - w, t: r.t + self.s(14), r: right, b: r.t + self.s(14) + h };
         let mut tint = c.with_a(if self.dark() { 40 } else { 32 });
         if self.look_chip(cv, pr, false, false).is_some() {
             // The look's own chip ground: the tone stays in the dot and the (legible) text.
@@ -1814,7 +1886,10 @@ impl Draw<'_> {
     /// Key/value tile.
     fn kv(&self, cv: &mut Canvas, r: Rect, k: &str, v: &str) {
         cv.fill_round(r, self.sf(6.0), self.sub);
-        let room = r.w() - self.s(20);
+        let full = r.w() - self.s(20);
+        // A picked fact's button sits at the right of its label.
+        let picked = self.m.fact_tiles.iter().any(|(t, id)| t.l == r.l && t.t + self.dy == r.t && self.m.hover_more.contains(id));
+        let room = if picked { full - self.s(18) } else { full };
         // A key too wide for the tile closes up ("CORES / THREADS" -> "CORES/THREADS"), then takes its short
         // form ("CORES/THR", "PERF"), before it loses letters (the wide faces of HUD and Bento at some scales).
         let closed = k.replace(" / ", "/");
@@ -1828,20 +1903,14 @@ impl Draw<'_> {
         let k = cv.ellipsize(self.f.tiny, draw, room);
         self.cap(cv, &k, r.l + self.s(10), r.t + self.s(6));
         // A long value steps down a size before it loses characters.
-        let (f, v) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], v, room);
+        let (f, v) = cv.fit_text(&[self.f.semi, self.f.small, self.f.tiny], v, full);
         let dy = (cv.measure(self.f.semi, "0").1 - cv.measure(f, "0").1) / 2;
         cv.text(f, &v, r.l + self.s(10), r.t + self.s(22) + dy, self.col.fg);
     }
 
     /// Grid of key/value tiles in `cols` columns starting at (l, t) across width `w`.
     fn kv_grid(&self, cv: &mut Canvas, l: i32, t: i32, w: i32, cols: i32, items: &[(&str, String)]) {
-        let g = self.s(8);
-        let tw = (w - g * (cols - 1)) / cols;
-        let th = self.s(48);
-        for (i, (k, v)) in items.iter().enumerate() {
-            let (cx, cy) = (i as i32 % cols, i as i32 / cols);
-            let x = l + cx * (tw + g);
-            let r = Rect { l: x, t: t + cy * (th + g), r: if cx == cols - 1 { l + w } else { x + tw }, b: t + cy * (th + g) + th };
+        for (r, (k, v)) in self.m.kv_rects(l, t, w, cols, items.len()).into_iter().zip(items) {
             self.kv(cv, r, k, v);
         }
     }
@@ -1916,7 +1985,7 @@ impl Draw<'_> {
             let (vw, th) = cv.measure(self.f.cap, v);
             let lw = cv.measure(self.f.small, label).0;
             let w = vw + lw + self.s(26);
-            let stop = self.hit_rect(Hit::TileStyle(false)).map_or(m.r - self.s(140), |h| h.l - self.s(8));
+            let stop = self.hit_rect(Hit::TileStyle(false)).map_or(m.r - self.s(140), |h| h.l - self.s(8 + 30));
             if x + w > stop {
                 break;
             }
@@ -2671,7 +2740,8 @@ impl Draw<'_> {
         }
         let st = cv.ellipsize(self.f.tiny, sub, vw);
         cv.text(self.f.tiny, &st, vx, y + self.s(56), self.col.dim);
-        let cr = Rect { l: vx + vw + self.s(12), t: y + self.s(4), r: rr, b: y + self.s(68) };
+        // The button at the row's right end keeps clear of the chart.
+        let cr = Rect { l: vx + vw + self.s(12), t: y + self.s(4), r: rr - self.pin_w(), b: y + self.s(68) };
         if cr.w() > self.s(40) {
             self.mirror(cv, cr, a, b, vals[0].2, vals[1].2);
             if !note.is_empty() && cr.w() > self.s(160) {
@@ -2810,7 +2880,7 @@ impl Draw<'_> {
             cv.fill_rect(Rect { l: cx - self.s(1), t: scr.b, r: cx + self.s(1), b: scr.b + self.s(4) }, acc.with_a(110));
             cv.fill_rect(Rect { l: cx - self.s(6), t: scr.b + self.s(4), r: cx + self.s(6), b: scr.b + self.s(5) }, acc.with_a(110));
             let tx = l + self.s(74);
-            let nm = cv.ellipsize(self.f.cap, &d.name, r - tx);
+            let nm = cv.ellipsize(self.f.cap, &d.name, r - self.pin_w() - tx);
             cv.text(self.f.cap, &nm, tx, t + self.s(2), self.col.fg);
             let mut sub: Vec<String> = Vec::new();
             if d.w > 0 {
@@ -2825,7 +2895,7 @@ impl Draw<'_> {
             if d.primary && ds.len() > 1 {
                 sub.push("Main".into());
             }
-            let st = cv.ellipsize(self.f.small, &sub.join(" \u{00B7} "), r - tx);
+            let st = cv.ellipsize(self.f.small, &sub.join(" \u{00B7} "), r - self.pin_w() - tx);
             cv.text(self.f.small, &st, tx, t + self.s(20), self.col.dim);
             t += self.s(44);
         }
@@ -2842,25 +2912,11 @@ impl Draw<'_> {
         let (l, rr) = (r.l + self.s(16), r.r - self.s(16));
         let (dn, up) = (self.acc(Metric::Down), self.acc(Metric::Up));
         // Connected adapters come first; the rest collapse to one line.
-        for (i, x) in d.adapters.iter().enumerate().filter(|(_, x)| x.connected) {
+        for (i, _) in d.adapters.iter().enumerate().filter(|(_, x)| x.connected) {
             if i > 0 {
                 cv.fill_rect(Rect { l, t: y - self.s(6), r: rr, b: y - self.s(5) }, self.col.card_border);
             }
-            let h = m.nets.get(i);
-            let a: Vec<f32> = h.map_or(Vec::new(), |s| s.a.iter().copied().collect());
-            let b: Vec<f32> = h.map_or(Vec::new(), |s| s.b.iter().copied().collect());
-            let mut sub = Vec::new();
-            if !x.description.is_empty() {
-                sub.push(x.description.clone());
-            }
-            if x.link_bps > 0 {
-                sub.push(link(x.link_bps));
-            }
-            if !x.ipv4.is_empty() {
-                sub.push(x.ipv4.clone());
-            }
-            let cap = if x.wifi { "WI-FI" } else { "" };
-            self.device_row(cv, l, rr, y, 0.0, dn, "", cap, &x.alias, [("\u{25BC}", x.down, dn), ("\u{25B2}", x.up, up)], &sub.join(" \u{00B7} "), "", &a, &b, true);
+            self.adapter_row(cv, i, l, rr, y);
             y += self.s(84);
         }
         let off: Vec<&str> = d.adapters.iter().filter(|a| !a.connected).map(|a| a.alias.as_str()).collect();
@@ -2906,6 +2962,31 @@ impl Draw<'_> {
                 }
             }
         }
+    }
+
+    /// One network adapter: dial, down and up, its chart.
+    fn adapter_row(&self, cv: &mut Canvas, i: usize, l: i32, rr: i32, y: i32) {
+        let m = self.m;
+        let Some(x) = m.det.adapters.get(i) else { return };
+        let (dn, up) = (self.acc(Metric::Down), self.acc(Metric::Up));
+        let h = m.nets.get(i);
+        let a: Vec<f32> = h.map_or(Vec::new(), |s| s.a.iter().copied().collect());
+        let b: Vec<f32> = h.map_or(Vec::new(), |s| s.b.iter().copied().collect());
+        let mut sub = Vec::new();
+        if !x.connected {
+            sub.push("Not connected".to_string());
+        }
+        if !x.description.is_empty() {
+            sub.push(x.description.clone());
+        }
+        if x.link_bps > 0 {
+            sub.push(link(x.link_bps));
+        }
+        if !x.ipv4.is_empty() {
+            sub.push(x.ipv4.clone());
+        }
+        let cap = if x.wifi { "WI-FI" } else { "" };
+        self.device_row(cv, l, rr, y, 0.0, dn, "", cap, &x.alias, [("\u{25BC}", x.down, dn), ("\u{25B2}", x.up, up)], &sub.join(" \u{00B7} "), "", &a, &b, true);
     }
 
     // ---- processes
