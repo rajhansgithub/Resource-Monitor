@@ -731,6 +731,8 @@ fn chip(c: &mut Canvas, f: HFONT, text: &str, x: &mut i32, min_x: i32, y: i32, h
 thread_local! {
     /// The next paint differs from the last one by the scroll offset alone.
     static SCROLL_ONLY: Cell<bool> = const { Cell::new(false) };
+    /// The frame on screen has a chart's tooltip over it.
+    static TIP_ON: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Scroll bar of the window: track (its hit area) and thumb, when there is more than fits.
@@ -780,7 +782,12 @@ fn paint(a: &mut App, hwnd: HWND) {
     let now = a.popup_scroll.px();
     let d = now - a.popup_drawn;
     let mut board = a.popup_board.take();
-    if scroll_only && same && d.abs() < body.h() / 2 && crate::looks::scroll_shift(crate::look::current()) {
+    // While it scrolls nothing is under the pointer: a highlight or a tip would be dragged along.
+    let hover = a.popup_hover;
+    if a.popup_scrolling {
+        a.popup_hover = None;
+    }
+    if scroll_only && same && !TIP_ON.with(Cell::get) && d.abs() < body.h() / 2 && crate::looks::scroll_shift(crate::look::current()) {
         // Only the scroll moved since the last frame: move the pixels, draw the strip that came in.
         let _p = crate::perf::span("popup_scroll");
         if d != 0 {
@@ -788,14 +795,12 @@ fn paint(a: &mut App, hwnd: HWND) {
             let strip = if d > 0 { Rect { t: body.b - d, ..body } } else { Rect { b: body.t - d, ..body } };
             // The scroll bar sits in the right margin: redraw that column too.
             let bar = Rect { l: cw - (PAD * scale).round() as i32, ..body };
-            let hover = a.popup_hover.take();
             for lim in [strip, bar] {
                 c.set_limit(Some(lim));
                 let mut out = Out::default();
                 draw(a, &mut c, &f, scale, &mut out, board.as_deref_mut(), Some(lim));
             }
             c.set_limit(None);
-            a.popup_hover = hover;
             for (r, _) in a.popup_hits.iter_mut().filter(|x| x.0.b > body.t) {
                 r.t -= d;
                 r.b -= d;
@@ -807,6 +812,7 @@ fn paint(a: &mut App, hwnd: HWND) {
         draw(a, &mut c, &f, scale, &mut out, board.as_deref_mut(), None);
         a.popup_hits = out.hits;
     }
+    a.popup_hover = hover;
     a.popup_board = board;
     a.popup_drawn = now;
     c.blit(dc, 0, 0);
@@ -921,7 +927,10 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out, board: Op
     }
     let head_hits = out.hits.len();
     c.set_clip(Some(body));
-    draw_body(a, c, f, scale, out, &e, &tk, rad, chip_h, board, lim.unwrap_or(body));
+    // The scroll bar's column (the right margin) has no cards in it.
+    if lim.is_none_or(|l| l.l < c.w - pad) {
+        draw_body(a, c, f, scale, out, &e, &tk, rad, chip_h, board, lim.unwrap_or(body));
+    }
     c.set_clip(None);
     // Regions that slid under the header are not there to click.
     for (r, _) in &mut out.hits[head_hits..] {
@@ -931,7 +940,11 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out, board: Op
     if let Some((_, thumb)) = scrollbar(a, c.w, c.h, scale, a.popup_drag.is_some() || a.popup_hover.is_some_and(|(x, y)| x >= c.w - pad && y >= body.t)) {
         c.fill_round(thumb, thumb.w() as f32 / 2.0, pal.dim.with_a(if a.popup_drag.is_some() { 230 } else { 150 }));
     }
-    if let Some(t) = out.tip.take() {
+    let tip = out.tip.take();
+    if lim.is_none() {
+        TIP_ON.with(|f| f.set(tip.is_some()));
+    }
+    if let Some(t) = tip {
         draw_tip(c, &e, &t);
     }
 }
