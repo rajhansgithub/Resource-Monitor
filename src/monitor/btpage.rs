@@ -63,6 +63,11 @@ fn is_low(d: &BtDevice) -> bool {
     fresh(d) && level(d).is_some_and(|l| l <= LOW_PCT)
 }
 
+/// A part with charge of its own on a device that is low.
+fn part_calm(d: &BtDevice, v: Option<u8>) -> bool {
+    is_low(d) && v.is_some_and(|v| v > LOW_PCT)
+}
+
 fn kind_label(k: Kind) -> &'static str {
     match k {
         Kind::Earbuds => "EARBUDS",
@@ -564,6 +569,17 @@ impl Draw<'_> {
         }
     }
 
+    /// Colour of one part's level (left, right or case): a low device's other parts are not red.
+    fn part_col(&self, d: &BtDevice, v: Option<u8>) -> Rgba {
+        if !part_calm(d, v) {
+            self.bt_col(d)
+        } else if d.charging == Some(true) {
+            self.col.good
+        } else {
+            self.col.accent
+        }
+    }
+
     pub(super) fn draw_bt(&self, cv: &mut Canvas, vis: &dyn Fn(Rect) -> bool) {
         let m = self.m;
         let lay = &m.dp.bt;
@@ -642,7 +658,7 @@ impl Draw<'_> {
                 for (j, (lab, v)) in [("L", d.left), ("R", d.right), ("C", d.case)].iter().enumerate() {
                     let bt = cy - self.s(13) + j as i32 * self.s(9);
                     cv.text(self.f.tiny, lab, bl, bt - self.s(5), self.col.dim);
-                    self.segs(cv, Rect { l: bl + self.s(12), t: bt, r: br, b: bt + bh }, *v, c);
+                    self.segs(cv, Rect { l: bl + self.s(12), t: bt, r: br, b: bt + bh }, *v, self.part_col(d, *v));
                 }
             } else {
                 self.segs(cv, Rect { l: bl, t: cy - self.s(5), r: br, b: cy + self.s(5) }, level(d), c);
@@ -981,6 +997,20 @@ mod tests {
         let n = BtDevice { nearby: true, left: Some(10), right: Some(30), ..Default::default() };
         assert!(fresh(&n) && is_low(&n));
         assert_eq!(state(&n), "Nearby \u{00B7} not paired");
+    }
+
+    /// Buds at 10 %, case at 100 %: only the buds take the low colour.
+    #[test]
+    fn a_full_case_is_not_low() {
+        let mut d = dev(None, Some(10), Some(10));
+        d.case = Some(100);
+        assert!(is_low(&d));
+        assert!(part_calm(&d, d.case));
+        assert!(!part_calm(&d, d.left) && !part_calm(&d, None));
+        d.left = Some(90);
+        d.right = Some(90);
+        assert!(!part_calm(&d, d.case), "nothing is low: as before");
+        assert_eq!(f32::from(LOW_PCT), crate::liquid::LOW);
     }
 
     #[test]

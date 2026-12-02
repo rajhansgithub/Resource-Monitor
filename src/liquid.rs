@@ -45,6 +45,9 @@ pub enum St {
     Low,
 }
 
+/// At or below this a part of a low device is drawn low.
+pub const LOW: f32 = 20.0;
+
 impl St {
     /// Something moves: the caller keeps repainting only while this is true.
     pub fn moves(self) -> bool {
@@ -993,6 +996,16 @@ impl Pen<'_> {
     }
 }
 
+/// The state one part of `d` is drawn in at level `v` (0..100). A low device's parts go by their
+/// own level: a full case is not red because the buds are low.
+pub fn part_state(d: Dev, st: St, v: f32) -> St {
+    if d.three() && st == St::Low && v > LOW {
+        St::Normal
+    } else {
+        st
+    }
+}
+
 /// The scale a cached mask was built at (sizes snap to 1/16 px per unit).
 fn mask_k(k: f32) -> f32 {
     (k * 16.0).round().max(1.0) / 16.0
@@ -1012,9 +1025,10 @@ pub fn draw(cv: &mut Canvas, d: Dev, x: f32, y: f32, k: f32, vals: [f32; 3], st:
     let regs = regions_of(d);
     for (i, r) in regs.iter().enumerate() {
         let v = if d.three() { vals[r.vi] } else { vals[0] };
-        p.region(d, i, r, (v / 100.0).clamp(0.0, 1.0), st);
+        p.region(d, i, r, (v / 100.0).clamp(0.0, 1.0), part_state(d, st, v));
     }
-    p.deco(d, st, vals);
+    // Earbuds: the parts that are not fills (the case's light) belong to the case.
+    p.deco(d, if d.three() { part_state(d, st, vals[1]) } else { st }, vals);
 }
 
 #[cfg(test)]
@@ -1075,6 +1089,39 @@ mod tests {
         assert!(k.len() >= 40, "{} keys", k.len());
         let rows: std::collections::BTreeSet<i32> = k.iter().map(|q| q[1].round() as i32).collect();
         assert_eq!(rows.len(), 4);
+    }
+
+    /// Buds at 10 %, case at 100 %: the buds are red, the case is not, in every look.
+    #[test]
+    fn each_part_has_its_own_colour() {
+        for look in crate::look::Look::ALL {
+            for dark in [true, false] {
+                let tk = crate::look::tokens_for(look, dark);
+                for d in [Dev::Earbuds, Dev::Pods] {
+                    // How many pixels of a part differ between two states.
+                    let shot = |vals: [f32; 3], st: St| {
+                        let mut cv = Canvas::new();
+                        cv.resize(400, 400);
+                        cv.clear(tk.panel);
+                        draw(&mut cv, d, 0.0, 0.0, 4.0, vals, st, 0.4, &tk, 1.7);
+                        cv.pixels().to_vec()
+                    };
+                    let (low, calm) = (shot([10.0, 100.0, 10.0], St::Low), shot([10.0, 100.0, 10.0], St::Normal));
+                    let diff = |x0: usize, x1: usize| (0..400).flat_map(|y| (x0..x1).map(move |x| y * 400 + x)).filter(|&i| low[i] != calm[i]).count();
+                    // The case is the middle of the drawing (units 31..69), the buds its sides.
+                    assert_eq!(diff(31 * 4, 69 * 4), 0, "{look:?} {d:?}: the full case changed with the low buds");
+                    assert!(diff(0, 31 * 4) > 0, "{look:?} {d:?}: the low bud is not marked");
+                    // A low case beside full buds: the other way round.
+                    let (low, calm) = (shot([90.0, 10.0, 90.0], St::Low), shot([90.0, 10.0, 90.0], St::Normal));
+                    let side = (0..400).flat_map(|y| (0..28 * 4).map(move |x| y * 400 + x)).filter(|&i| low[i] != calm[i]).count();
+                    assert_eq!(side, 0, "{look:?} {d:?}: a full bud changed with the low case");
+                }
+            }
+        }
+        assert_eq!(part_state(Dev::Earbuds, St::Low, 20.0), St::Low);
+        assert_eq!(part_state(Dev::Earbuds, St::Low, 21.0), St::Normal);
+        assert_eq!(part_state(Dev::Earbuds, St::Charging, 90.0), St::Charging);
+        assert_eq!(part_state(Dev::Mouse, St::Low, 90.0), St::Low, "a device with one level is as it was");
     }
 
     #[test]
