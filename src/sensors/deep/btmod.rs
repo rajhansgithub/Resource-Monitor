@@ -27,6 +27,9 @@ const FRESH: Duration = Duration::from_secs(90);
 /// Wait between restarts of a helper that quit.
 const RESTART: Duration = Duration::from_secs(60);
 
+/// A lone Apple reading of an unknown model counts as the paired device only this close.
+const LONE_RSSI: i16 = -60;
+
 /// Where a reading came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Src {
@@ -481,7 +484,9 @@ pub fn apply(list: &mut [BtDevice], readings: &[Reading]) -> Vec<bool> {
             .copied()
             .filter(|&k| family_match(&name, &readings[k].model.to_lowercase()))
             .max_by_key(|&k| readings[k].at)
-            .or_else(|| (apples.len() == 1 && apple_reads.len() == 1).then(|| apple_reads[0]));
+            // An unknown model goes onto the only paired Apple device only when it is the only
+            // one heard and right next to this PC (someone else's buds are farther away).
+            .or_else(|| (apples.len() == 1 && apple_reads.len() == 1 && readings[apple_reads[0]].rssi >= LONE_RSSI).then(|| apple_reads[0]));
         if let Some(k) = hit {
             used[k] = true;
             let r = &readings[k];
@@ -705,6 +710,12 @@ mod tests {
         let a = Reading { src: Src::Apple, key: "AirPods Pro".into(), model: "AirPods Pro".into(), left: Some(85), right: Some(85), case: None, single: None, charging: false, rssi: -55, at: Instant::now() };
         let used = apply(&mut list, std::slice::from_ref(&a));
         assert_eq!(nearby(&list, std::slice::from_ref(&a), &used)[0].name, "AirPods Pro");
+        // A paired AirPods and an unknown Apple model: theirs only when right next to the PC.
+        let mut mine = vec![BtDevice { name: "Rajhans's AirPods Pro #2".into(), kind: Kind::Earbuds, ..Default::default() }];
+        let far = Reading { model: "Apple headphones".into(), key: "Apple headphones".into(), rssi: -70, ..a.clone() };
+        assert_eq!(apply(&mut mine, std::slice::from_ref(&far)), vec![false]);
+        let near = Reading { rssi: -48, ..far };
+        assert_eq!(apply(&mut mine, std::slice::from_ref(&near)), vec![true]);
         let p = parse_line(r#"{"v":1,"kind":"fastpair","key":"0a1b2c3d4e5f","model":"","left":72,"right":68,"case":null,"single":null,"charging_left":false,"charging_right":true,"charging_case":false,"rssi":-61}"#).unwrap();
         assert_eq!((p.src, p.key.as_str(), p.left, p.right, p.case, p.charging, p.rssi), (Src::FastPair, "0a1b2c3d4e5f", Some(72), Some(68), None, true, -61));
     }
