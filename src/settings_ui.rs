@@ -4375,6 +4375,18 @@ fn activate(hwnd: HWND, id: i32) {
                 }
                 invalidate(hwnd);
             }
+            Some(MonHit::HoverPin(item)) => {
+                // Put the item in the tray hover window, or take it out.
+                u.mon.hover ^= 1 << item;
+                let m = u.mon.hover;
+                u.draft.hover_items = m;
+                invalidate(hwnd);
+                if let Some(a) = app() {
+                    a.m.s.hover_items = m;
+                    a.save_settings();
+                    crate::popup::refresh();
+                }
+            }
             Some(MonHit::AddonOpen(i)) => {
                 u.mon.addon_click(i);
                 u.layout();

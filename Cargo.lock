@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "resmon"
-version = "2.32.0"
+version = "2.33.0"
 dependencies = [
  "embed-resource",
  "windows",
