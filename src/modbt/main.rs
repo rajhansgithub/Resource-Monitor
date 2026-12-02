@@ -51,7 +51,9 @@ struct Pods {
 /// Decodes Apple manufacturer data (company id already stripped):
 /// `[0x07, len, 0x01, model hi, model lo, status, pods, flags|case, lid, ...]`.
 fn decode(b: &[u8]) -> Option<Pods> {
-    if b.len() < 9 || b[0] != 0x07 {
+    // `01` = the message with model and levels. Other forms (`07 11 06 ..`, sent by buds away from
+    // their phone) hold scrambled bytes: read as levels they give random numbers.
+    if b.len() < 9 || b[0] != 0x07 || b[2] != 0x01 {
         return None;
     }
     let model_id = u16::from_be_bytes([b[3], b[4]]);
@@ -433,6 +435,9 @@ mod tests {
     fn rejects_other_types() {
         assert!(decode(&[0x10, 0x05, 0x01]).is_none());
         assert!(decode(&[0x07, 0x19]).is_none());
+        // Heard on a real PC: scrambled, not left 55 % charging, right 85 %, case 100 %.
+        assert!(decode(&[0x07, 0x11, 0x06, 0x5F, 0x81, 0x5D, 0x58, 0xAA, 0xF8, 0xEE, 0x34]).is_none());
+        assert!(decode(&[0x07, 0x11, 0x06, 0x50, 0x50, 0x50, 0x74, 0xAC, 0x2C, 0x39, 0x92]).is_none());
     }
 
     #[test]

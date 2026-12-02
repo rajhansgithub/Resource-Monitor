@@ -1221,10 +1221,13 @@ mod tests {
                 save(&mut cv, format!("hover-{k}"));
             }
             // Rows of 1 to 4 cells of every kind.
-            let kinds: [&[&str]; 7] = [
+            let kinds: [&[&str]; 10] = [
                 &["bt|{buds}"],
                 &["bt|{buds}", "bt|{buds}~"],
-                &["bt|{buds}", "bt|{mx}"],
+                &["bt|{old}"],
+                &["bt|{buds}~"],
+                &["bt|{old}", "bt|{mx}"],
+                &["bt|{buds}~", "bt|{old}", "bt|{mx}"],
                 &["bt|{buds}", "bt|{mx}", "bt|{kb}"],
                 &["drive|drive:C", "screen|screen:LG ULTRAGEAR", "net|{aa}", "part|cpu", "vram", "part|gpu", "addon|usb", "addon|privacy", "addon|thermal", "unit|usb|USB drive", "unit|privacy|Microphone"],
                 &["drive|drive:C", "net|{bb}"],
@@ -1237,14 +1240,17 @@ mod tests {
                 b.m = machine();
                 b.m.in_hover = true;
                 let mut bt = (*b.m.det.deep.bt).clone();
-                bt.push(BtDevice { id: "{buds}~".into(), name: "WF-C710N".into(), left: Some(10), right: Some(10), case: Some(100), ..bt[0].clone() });
+                bt.push(BtDevice { id: "{buds}~".into(), name: "WF-C710N".into(), left: Some(10), right: Some(10), case: Some(100), parts: [Some(true), Some(true), Some(true)], ..bt[0].clone() });
+                bt.push(BtDevice { id: "{old}".into(), name: "WF-C510".into(), connected: false, parts: [Some(true), Some(false), Some(true)], levels_at: Some(crate::insights::unix_ms() as u64 / 1000 - 1260), ..bt[0].clone() });
+                bt[1].charging = Some(true);
+                bt[2].receiver = true;
                 b.m.det.deep.bt = Arc::new(bt);
-                cv.resize(w, 2500);
+                cv.resize(w, 3600);
                 cv.clear(crate::look::tokens(true).bg);
                 let mut y = 10;
                 for k in kinds {
                     b.layout(&k.iter().map(|x| x.to_string()).collect::<Vec<_>>(), 144, 368 * 144 / 96);
-                    b.draw(&mut cv, 18, y, Rect { l: 0, t: 0, r: w, b: 2500 }, true, None);
+                    b.draw(&mut cv, 18, y, Rect { l: 0, t: 0, r: w, b: 3600 }, true, None);
                     y += b.h + 30;
                 }
                 save(&mut cv, format!("rows-{look}"));

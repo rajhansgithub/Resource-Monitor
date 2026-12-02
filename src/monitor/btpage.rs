@@ -63,6 +63,75 @@ fn is_low(d: &BtDevice) -> bool {
     fresh(d) && level(d).is_some_and(|l| l <= LOW_PCT)
 }
 
+/// Charging flags older than this say nothing about now: the buds are full by then.
+const CHARGE_KEEP: u64 = 3 * 3600;
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// What is known about one part's charging (0 left, 1 case, 2 right).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Chg {
+    No,
+    /// It says so now.
+    Live,
+    /// It said so in its last message, then went quiet (buds in the closed case).
+    Was,
+}
+
+fn chg(d: &BtDevice, part: usize) -> Chg {
+    match (d.parts[part], d.levels_at) {
+        (Some(true), None) if fresh(d) => Chg::Live,
+        (Some(true), Some(t)) if now_unix().saturating_sub(t) < CHARGE_KEEP => Chg::Was,
+        _ => Chg::No,
+    }
+}
+
+/// A single battery charging now (mouse, keyboard, headphones).
+fn chg_one(d: &BtDevice) -> bool {
+    fresh(d) && d.charging == Some(true)
+}
+
+/// A bud charged in its last message: buds charge only in their case.
+fn in_case(d: &BtDevice) -> bool {
+    !d.connected && d.levels_at.is_some() && (d.parts[0] == Some(true) || d.parts[2] == Some(true))
+}
+
+/// What charges now, in words ("Buds and case charging"); None = nothing says so.
+fn chg_words(d: &BtDevice) -> Option<String> {
+    let on = |p: usize| chg(d, p) == Chg::Live;
+    let buds = match (on(0), on(2)) {
+        (true, true) => "Buds",
+        (true, false) => "Left bud",
+        (false, true) => "Right bud",
+        _ => "",
+    };
+    match (buds, on(1)) {
+        ("", true) => Some("Case charging".into()),
+        ("", false) => chg_one(d).then(|| "Charging".into()),
+        (b, true) => Some(format!("{b} and case charging")),
+        (b, false) => Some(format!("{b} charging")),
+    }
+}
+
+/// "20 min ago" -> "20m", "3 h ago" -> "3h": for a narrow cell.
+fn ago_short(unix: u64) -> String {
+    let t = ago(unix);
+    let t = t.strip_suffix(" ago").unwrap_or("now");
+    t.replace(" min", "m").replace(" h", "h").replace(" d", "d")
+}
+
+/// How old the levels on an earbud card are, longest wording first (empty = live).
+fn age_words(d: &BtDevice) -> Vec<String> {
+    let Some(t) = d.levels_at else { return Vec::new() };
+    if in_case(d) {
+        vec![format!("In case \u{00B7} {}", ago(t)), format!("In case {}", ago_short(t)), ago_short(t)]
+    } else {
+        vec![format!("Last read {}", ago(t)), ago(t), ago_short(t)]
+    }
+}
+
 /// A part with charge of its own on a device that is low.
 fn part_calm(d: &BtDevice, v: Option<u8>) -> bool {
     is_low(d) && v.is_some_and(|v| v > LOW_PCT)
@@ -112,14 +181,25 @@ fn state(d: &BtDevice) -> String {
 
 fn state_only(d: &BtDevice) -> String {
     if d.nearby {
-        return if d.charging == Some(true) { "Nearby \u{00B7} charging".into() } else { "Nearby \u{00B7} not paired".into() };
+        return match chg_words(d) {
+            Some(w) => format!("Nearby \u{00B7} {}", w.to_lowercase()),
+            None => "Nearby \u{00B7} not paired".into(),
+        };
     }
     if let (Some(t), false) = (d.levels_at, d.connected) {
-        return format!("Last read {}", ago(t));
+        return if in_case(d) {
+            if chg(d, 0) == Chg::Was || chg(d, 2) == Chg::Was {
+                format!("In the case, was charging {}", ago(t))
+            } else {
+                format!("In the case {}", ago(t))
+            }
+        } else {
+            format!("Last read {}", ago(t))
+        };
     }
     if d.connected {
-        if d.charging == Some(true) {
-            "Charging".into()
+        if let Some(w) = chg_words(d) {
+            w
         } else if d.hands_free_off {
             "Connected \u{00B7} Hands-Free off, no level".into()
         } else if d.hands_free_idle {
@@ -131,7 +211,7 @@ fn state_only(d: &BtDevice) -> String {
         }
     } else if per_bud(d) {
         // Heard from the open case near this PC.
-        "In the case, nearby".into()
+        chg_words(d).map_or("In the case, nearby".into(), |w| format!("In the case \u{00B7} {}", w.to_lowercase()))
     } else {
         match d.last_seen {
             Some(t) => format!("Seen {}", ago(t)),
@@ -505,26 +585,36 @@ fn liq_dev(d: &BtDevice) -> Dev {
     }
 }
 
-/// Levels (left, case, right for earbuds) and what the device is doing.
-fn liq_vals(d: &BtDevice) -> ([f32; 3], St) {
+/// Levels (left, case, right for earbuds) and what each part is doing.
+fn liq_vals(d: &BtDevice) -> ([f32; 3], [St; 3]) {
     let f = |v: Option<u8>| v.map_or(0.0, f32::from);
-    let vals = if liq_dev(d).three() { [f(d.left), f(d.case), f(d.right)] } else { [f(level(d)); 3] };
-    let st = if !d.connected {
-        St::Normal
-    } else if d.charging == Some(true) {
-        St::Charging
-    } else if is_low(d) {
-        St::Low
-    } else {
-        St::Normal
-    };
-    (vals, st)
+    let dev = liq_dev(d);
+    let low = d.connected && is_low(d);
+    if !dev.three() {
+        let st = if d.connected && d.charging == Some(true) {
+            St::Charging
+        } else if low {
+            St::Low
+        } else {
+            St::Normal
+        };
+        return ([f(level(d)); 3], [st; 3]);
+    }
+    let vals = [f(d.left), f(d.case), f(d.right)];
+    let mut sts = vals.map(|v| if low { crate::liquid::part_state(dev, St::Low, v) } else { St::Normal });
+    for (p, st) in sts.iter_mut().enumerate() {
+        // Moves only while the part says it charges now.
+        if chg(d, p) == Chg::Live {
+            *st = St::Charging;
+        }
+    }
+    (vals, sts)
 }
 
 impl Monitor {
     /// A device card on the Bluetooth page moves (charging, low).
     pub(super) fn bt_moving(&self) -> bool {
-        self.view == Some(crate::sensors::deep::Dev::Bluetooth) && self.bt_layout != 0 && self.bt().iter().any(|d| liq_vals(d).1.moves())
+        self.view == Some(crate::sensors::deep::Dev::Bluetooth) && self.bt_layout != 0 && self.bt().iter().any(|d| liq_vals(d).1.iter().any(|s| s.moves()))
     }
 
     /// The band of device cards on the Bluetooth page (content coordinates).
@@ -560,10 +650,11 @@ impl Draw<'_> {
     fn bt_col(&self, d: &BtDevice) -> Rgba {
         if !fresh(d) {
             self.col.dim
+        } else if chg_words(d).is_some() {
+            // Charging says more than low: it is being taken care of.
+            self.col.good
         } else if is_low(d) {
             self.col.crit
-        } else if d.charging == Some(true) {
-            self.col.good
         } else {
             self.col.accent
         }
@@ -571,12 +662,10 @@ impl Draw<'_> {
 
     /// Colour of one part's level (left, right or case): a low device's other parts are not red.
     fn part_col(&self, d: &BtDevice, v: Option<u8>) -> Rgba {
-        if !part_calm(d, v) {
-            self.bt_col(d)
-        } else if d.charging == Some(true) {
-            self.col.good
-        } else {
+        if part_calm(d, v) {
             self.col.accent
+        } else {
+            self.bt_col(d)
         }
     }
 
@@ -725,6 +814,17 @@ impl Draw<'_> {
             let (_, th) = cv.measure(m.num_sm_font, &t);
             cv.numeral_center(m.num_sm_font, &t, cx as i32, cy as i32 - th / 2 - self.s(5), ink);
             cv.text_center(self.f.tiny, lab, cx as i32, cy as i32 + self.s(11), dim);
+            let part = match lab {
+                "LEFT" => chg(d, 0),
+                "RIGHT" => chg(d, 2),
+                "CASE" => chg(d, 1),
+                _ if chg_one(d) => Chg::Live,
+                _ => Chg::No,
+            };
+            if part != Chg::No {
+                let h = self.sf(9.0);
+                crate::liquid::bolt(cv, cx - h * 0.3, cy + self.sf(23.0), h, ink, &crate::look::tokens(self.dark()));
+            }
             cx += step;
         }
     }
@@ -738,7 +838,7 @@ impl Draw<'_> {
         self.card(cv, r);
         let tk = crate::look::tokens(self.dark());
         let dev = liq_dev(d);
-        let (vals, st) = liq_vals(d);
+        let (vals, sts) = liq_vals(d);
         let narrow = r.w() < self.s(NARROW_W);
         let p = tile_pad(m, r.w());
         // A little higher in the hover window: Flash's tall digits keep clear of the line below.
@@ -779,23 +879,33 @@ impl Draw<'_> {
             cv.text(self.f.tiny, "%", x + self.s(3), y - h / 2 + self.s(3), self.col.dim);
         };
         let sub = note(d);
+        // Charging: a bolt, dim when it is what the buds last said.
+        let bolt_h = self.sf(9.0);
+        let bolt = |cv: &mut Canvas, x: i32, cy: i32, c: Chg| {
+            if c != Chg::No {
+                let col = if c == Chg::Live { self.col.good } else { self.col.dim };
+                crate::liquid::bolt(cv, x as f32, cy as f32 - bolt_h / 2.0, bolt_h, col, &tk);
+            }
+        };
+        let one = if chg_one(d) && !dev.three() { Chg::Live } else { Chg::No };
         // A tall shape needs the width for its number beside it; in a narrow cell it goes on top.
         if dev.tall() && !narrow {
             let num_w = cv.measure(font, "100").0 + cv.measure(self.f.tiny, "%").0 + self.s(3);
             let col_w = num_w.max(cv.measure(self.f.small, &sub).0.min(r.w() / 2 - p));
             let tx = r.r - p - col_w;
             let (ix, iy, k) = fit(r.l + p, r.t + p, tx - self.s(12), r.b - self.s(34), true);
-            crate::liquid::draw(cv, dev, ix, iy, k, vals, st, m.ianim.t, &tk, th);
+            crate::liquid::draw_parts(cv, dev, ix, iy, k, vals, sts, m.ianim.t, &tk, th);
             let t = pct_text(level(d));
             let w = mid(cv, &t, tx, ny, numc(level(d)), false);
             if level(d).is_some() {
                 pct_sign(cv, tx + w, ny);
+                bolt(cv, tx + w + self.s(4) + cv.measure(self.f.tiny, "%").0 + self.s(3), ny, one);
             }
             let st = cv.ellipsize(self.f.small, &sub, r.r - p - tx);
             text_mid(cv, self.f.small, &st, tx, sy, if on { self.bt_col(d) } else { self.col.dim });
         } else {
             let (ix, iy, k) = fit(r.l + p, r.t + p, r.r - p, ny - self.s(22), false);
-            crate::liquid::draw(cv, dev, ix, iy, k, vals, st, m.ianim.t, &tk, th);
+            crate::liquid::draw_parts(cv, dev, ix, iy, k, vals, sts, m.ianim.t, &tk, th);
             if dev.three() {
                 let xs = dev.cols();
                 for (i, (lab, v)) in [("L", d.left), ("CASE", d.case), ("R", d.right)].iter().enumerate() {
@@ -804,7 +914,11 @@ impl Draw<'_> {
                     let c = if i == 1 && d.case_at.is_some() { self.col.dim } else { numc(*v) };
                     mid(cv, &pct_text(*v), x, ny, c, true);
                     let (lw, lh) = cv.measure(self.f.tiny, lab);
-                    cv.text(self.f.tiny, lab, x - lw / 2, sy - self.s(2) - lh / 2, self.col.dim);
+                    // The bolt stands right of the label; both stay centred under the number.
+                    let c = chg(d, i);
+                    let bw = if c == Chg::No { 0 } else { (bolt_h * 0.6) as i32 + self.s(2) };
+                    cv.text(self.f.tiny, lab, x - (lw + bw) / 2, sy - self.s(2) - lh / 2, self.col.dim);
+                    bolt(cv, x - (lw + bw) / 2 + lw + self.s(2), sy - self.s(2), c);
                 }
             } else {
                 let t = pct_text(level(d));
@@ -816,8 +930,12 @@ impl Draw<'_> {
                 mid(cv, &t, x, ny, numc(level(d)), false);
                 if has {
                     pct_sign(cv, x + w, ny);
+                    bolt(cv, x + w + sw + self.s(3), ny, one);
                 }
-                let (sf, st) = cv.fit_text(&[self.f.small, if narrow { self.f.tiny } else { self.f.small }], &sub, r.w() - 2 * p);
+                // Too long for a narrow cell ("Connected \u{00B7} via receiver"): its first part, whole.
+                let short = sub.split(" \u{00B7} ").next().unwrap_or(&sub);
+                let tiny = if narrow { self.f.tiny } else { self.f.small };
+                let (sf, st) = cv.fit_first(&[(self.f.small, &sub), (tiny, &sub), (self.f.small, short), (tiny, short)], r.w() - 2 * p);
                 let (sw, _) = cv.measure(sf, &st);
                 text_mid(cv, sf, &st, cx - sw / 2, sy, if on { self.bt_col(d) } else { self.col.dim });
             }
@@ -826,7 +944,22 @@ impl Draw<'_> {
         let fy = r.b - self.s(16);
         let lamp = if on { self.bt_col(d) } else { self.col.off };
         cv.fill_disc((r.l + p + self.s(3)) as f32, fy as f32, self.sf(3.5), lamp);
-        let nm = cv.ellipsize(self.f.cap, &d.name, r.w() - 2 * p - self.s(12));
+        // Earbuds have no state line: the age of old levels, or what charges, at the right of the
+        // name, in the longest wording that leaves the name whole.
+        let room = r.w() - 2 * p - self.s(12);
+        let mut words = if dev.three() { age_words(d) } else { Vec::new() };
+        if dev.three() && words.is_empty() {
+            words.extend(chg_words(d));
+        }
+        let name_w = cv.measure(self.f.cap, &d.name).0;
+        let side = words.iter().find(|t| name_w + self.s(8) + cv.measure(self.f.tiny, t).0 <= room).or(words.last().filter(|_| d.levels_at.is_some()));
+        let mut used = 0;
+        if let Some(t) = side {
+            let w = cv.measure(self.f.tiny, t).0;
+            used = w + self.s(8);
+            text_mid(cv, self.f.tiny, t, r.r - p - w, fy, if d.levels_at.is_none() { self.col.good } else { self.col.dim });
+        }
+        let nm = cv.ellipsize(self.f.cap, &d.name, room - used);
         text_mid(cv, self.f.cap, &nm, r.l + p + self.s(12), fy, if on { self.col.fg } else { self.col.dim });
     }
 
@@ -1011,6 +1144,58 @@ mod tests {
         d.right = Some(90);
         assert!(!part_calm(&d, d.case), "nothing is low: as before");
         assert_eq!(f32::from(LOW_PCT), crate::liquid::LOW);
+    }
+
+    /// Charging is said only where a flag says so, per part; old flags carry their age.
+    #[test]
+    fn charging_words_are_honest() {
+        let now = now_unix();
+        let mut d = dev(None, Some(10), Some(10));
+        d.case = Some(100);
+        assert_eq!(chg_words(&d), None);
+        d.parts = [Some(true), Some(false), Some(true)];
+        assert_eq!(chg_words(&d).as_deref(), Some("Buds charging"));
+        assert_eq!(state(&d), "Buds charging");
+        d.parts = [Some(true), Some(true), Some(false)];
+        assert_eq!(chg_words(&d).as_deref(), Some("Left bud and case charging"));
+        d.parts = [None, Some(true), None];
+        assert_eq!(chg_words(&d).as_deref(), Some("Case charging"));
+        // Lid closed five minutes ago while they charged: in the case, never "charging" now.
+        d.connected = false;
+        d.levels_at = Some(now - 300);
+        d.parts = [Some(true), Some(false), Some(true)];
+        assert_eq!(chg_words(&d), None);
+        assert_eq!((chg(&d, 0), chg(&d, 1), chg(&d, 2)), (Chg::Was, Chg::No, Chg::Was));
+        assert_eq!(state(&d), "In the case, was charging 5 min ago");
+        assert_eq!(age_words(&d)[0], "In case \u{00B7} 5 min ago");
+        assert_eq!(age_words(&d)[2], "5m");
+        assert!(liq_vals(&d).1.iter().all(|s| !s.moves()), "old flags do not move");
+        // Hours later the flag is worth nothing; being in the case still holds.
+        d.levels_at = Some(now - 5 * 3600);
+        assert_eq!(chg(&d, 0), Chg::No);
+        assert_eq!(state(&d), "In the case 5 h ago");
+        // Gone without a charging flag: in the case or out of range, so neither is claimed.
+        d.parts = [Some(false), Some(false), Some(false)];
+        assert_eq!(state(&d), "Last read 5 h ago");
+        assert_eq!(age_words(&d).last().map(String::as_str), Some("5h"));
+        // One battery: its own flag.
+        let mut m = dev(Some(70), None, None);
+        m.kind = Kind::Mouse;
+        m.charging = Some(true);
+        assert_eq!(state(&m), "Charging");
+        assert_eq!(liq_vals(&m).1, [St::Charging; 3]);
+        m.connected = false;
+        assert_eq!(chg_words(&m), None);
+    }
+
+    /// Only the part that charges moves; a low bud that charges is charging, the rest keep theirs.
+    #[test]
+    fn parts_move_by_their_own_flag() {
+        let mut d = dev(None, Some(10), Some(10));
+        d.kind = Kind::Earbuds;
+        d.case = Some(100);
+        d.parts = [Some(true), Some(false), Some(false)];
+        assert_eq!(liq_vals(&d).1, [St::Charging, St::Normal, St::Low]);
     }
 
     #[test]

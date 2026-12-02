@@ -54,6 +54,8 @@ pub struct Reading {
     pub single: Option<u8>,
     /// A bud (or the one battery) is charging.
     pub charging: bool,
+    /// Left, case and right charging (None = that part gave no level).
+    pub parts: [Option<bool>; 3],
     pub rssi: i16,
     pub at: Instant,
 }
@@ -495,6 +497,7 @@ pub fn apply(list: &mut [BtDevice], readings: &[Reading]) -> Vec<bool> {
             d.right = r.right;
             d.case = r.case;
             d.charging = Some(r.charging);
+            d.parts = r.parts;
             if d.battery.is_none() {
                 d.battery = match (r.left, r.right) {
                     (Some(l), Some(r)) => Some(l.min(r)),
@@ -513,6 +516,10 @@ pub fn apply(list: &mut [BtDevice], readings: &[Reading]) -> Vec<bool> {
             used[k] = true;
             if d.case.is_none() {
                 d.case = r.case;
+            }
+            // The earbuds' own channel goes first; the advertisement fills what it left out.
+            for (p, q) in d.parts.iter_mut().zip(r.parts) {
+                *p = p.or(q);
             }
         }
     }
@@ -553,6 +560,7 @@ pub fn nearby(list: &[BtDevice], readings: &[Reading], used: &[bool]) -> Vec<BtD
             right: r.right,
             case: r.case,
             charging: Some(r.charging),
+            parts: r.parts,
             le: true,
             last_seen: Some(now),
             ..Default::default()
@@ -602,6 +610,7 @@ fn parse_line(line: &str) -> Option<Reading> {
         case: num("case"),
         single: num("single"),
         charging: yes("charging_left") || yes("charging_right"),
+        parts: [num("left").map(|_| yes("charging_left")), num("case").map(|_| yes("charging_case")), num("right").map(|_| yes("charging_right"))],
         rssi: json_raw(line, "rssi").and_then(|v| v.parse().ok()).unwrap_or(0),
         at: Instant::now(),
     })
@@ -685,14 +694,14 @@ mod tests {
     #[test]
     fn applies() {
         let mut list = vec![BtDevice { name: "AirPods Pro #2".into(), kind: Kind::Earbuds, ..Default::default() }];
-        let r = Reading { src: Src::Apple, key: "AirPods Pro".into(), model: "AirPods Pro".into(), left: Some(95), right: Some(75), case: Some(55), single: None, charging: false, rssi: -50, at: Instant::now() };
+        let r = Reading { src: Src::Apple, key: "AirPods Pro".into(), model: "AirPods Pro".into(), left: Some(95), right: Some(75), case: Some(55), single: None, charging: false, parts: [None; 3], rssi: -50, at: Instant::now() };
         let used = apply(&mut list, &[r]);
         assert_eq!((list[0].left, list[0].right, list[0].case, list[0].battery), (Some(95), Some(75), Some(55), Some(75)));
         assert_eq!(used, vec![true]);
     }
 
     fn fp(key: &str, l: Option<u8>, r: Option<u8>, c: Option<u8>) -> Reading {
-        Reading { src: Src::FastPair, key: key.into(), model: String::new(), left: l, right: r, case: c, single: None, charging: false, rssi: -60, at: Instant::now() }
+        Reading { src: Src::FastPair, key: key.into(), model: String::new(), left: l, right: r, case: c, single: None, charging: false, parts: [None; 3], rssi: -60, at: Instant::now() }
     }
 
     /// Fast Pair buds that are the connected Sony buds add their case; others show nearby.
@@ -707,7 +716,7 @@ mod tests {
         assert_eq!(near.len(), 1);
         assert!(near[0].nearby && near[0].name == "Earbuds (Fast Pair)" && near[0].battery == Some(30));
         // Someone's AirPods with no paired Apple device: nearby too.
-        let a = Reading { src: Src::Apple, key: "AirPods Pro".into(), model: "AirPods Pro".into(), left: Some(85), right: Some(85), case: None, single: None, charging: false, rssi: -55, at: Instant::now() };
+        let a = Reading { src: Src::Apple, key: "AirPods Pro".into(), model: "AirPods Pro".into(), left: Some(85), right: Some(85), case: None, single: None, charging: false, parts: [None; 3], rssi: -55, at: Instant::now() };
         let used = apply(&mut list, std::slice::from_ref(&a));
         assert_eq!(nearby(&list, std::slice::from_ref(&a), &used)[0].name, "AirPods Pro");
         // A paired AirPods and an unknown Apple model: theirs only when right next to the PC.
