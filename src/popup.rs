@@ -7,6 +7,7 @@ use crate::settings::Metric;
 use crate::taskbar::Edge;
 use crate::usage;
 use crate::util::*;
+use std::cell::Cell;
 use std::collections::VecDeque;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::*;
@@ -17,7 +18,7 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
 };
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: &str = "ResourceMonitor.Popup";
@@ -259,6 +260,8 @@ pub enum PopupHit {
     Chart,
     /// Tiles as ring gauges (false) or lit part icons (true).
     TileStyle(bool),
+    /// A picked Monitor item: opens its device page (None = the overview).
+    Dev(Option<crate::sensors::deep::Dev>),
 }
 
 const RANGES: [(&str, usize); 3] = [("1m", 60), ("5m", 300), ("1h", 3600)];
@@ -297,6 +300,9 @@ const PROCS: f32 = 36.0 + 5.0 * PROC_ROW + 4.0;
 const DIAL_A0: f32 = std::f32::consts::PI * 0.75;
 const DIAL_SPAN: f32 = std::f32::consts::PI * 1.5;
 
+/// Between the window and the taskbar strip it opens from: the same px at every DPI.
+const TASKBAR_GAP: i32 = 5;
+
 fn has_space(a: &App) -> bool {
     a.snap.disk_used_pct.is_some() && a.snap.disk_total > 0
 }
@@ -326,7 +332,8 @@ fn gauge_metrics(a: &App) -> Vec<Metric> {
     v
 }
 
-fn size(a: &App) -> (i32, i32) {
+/// Height of everything the window shows, px: it scrolls when that does not fit (`size`).
+fn natural_h(a: &App) -> i32 {
     use crate::settings::*;
     let mut h = PAD + HEADER + PAD;
     let mut card = |v: f32| h += GAP + v;
@@ -345,11 +352,78 @@ fn size(a: &App) -> (i32, i32) {
     if a.s.hover(HOVER_TOP) {
         card(PROCS);
     }
-    (sc(a, W), sc(a, h))
+    let more = a.popup_board.as_ref().map_or(0, |b| b.h);
+    sc(a, h) + if more > 0 { sc(a, GAP) + more } else { 0 }
+}
+
+fn size(a: &App) -> (i32, i32) {
+    let room = max_h(a).unwrap_or(i32::MAX);
+    (sc(a, W), natural_h(a).min(room))
+}
+
+/// Top of the part that scrolls (under the header), px at `scale`.
+fn body_top(scale: f32) -> i32 {
+    ((PAD + HEADER + GAP / 2.0) * scale).round() as i32
+}
+
+/// Tallest the window may be next to the strip it opens from.
+fn max_h(a: &App) -> Option<i32> {
+    let (anchor, tb, _) = a.anchor()?;
+    let center = POINT { x: (anchor.l + anchor.r) / 2, y: (anchor.t + anchor.b) / 2 };
+    let work = crate::taskbar::monitor_info(unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) }).map_or(tb.work, |m| m.1);
+    let docked = a.s.mode != crate::settings::Mode::Float;
+    Some(tallest(work, anchor, docked.then_some(tb.edge), sc(a, 10.0), TASKBAR_GAP, sc(a, 320.0)))
+}
+
+/// Room for the window in the work area: `g` px from the screen's edges, `tg` from the taskbar it
+/// is docked to (`edge`; None = a floating widget), never over the strip it opens from. `least` is
+/// the height below which a floating widget's window goes beside it instead.
+fn tallest(work: Rect, anchor: Rect, edge: Option<Edge>, g: i32, tg: i32, least: i32) -> i32 {
+    let whole = work.h() - 2 * g;
+    let h = match edge {
+        // The strip can reach past the work area (an auto-hidden taskbar keeps no room).
+        Some(Edge::Bottom) => work.b.min(anchor.t) - tg - (work.t + g),
+        Some(Edge::Top) => (work.b - g) - (work.t.max(anchor.b) + tg),
+        Some(Edge::Left | Edge::Right) => whole,
+        None => {
+            let beside = (anchor.t - tg - (work.t + g)).max((work.b - g) - (anchor.b + tg));
+            if beside >= least {
+                beside
+            } else {
+                whole
+            }
+        }
+    };
+    // Some odd monitor set-up: still a window, inside the screen.
+    if h < 160 {
+        whole.max(160)
+    } else {
+        h
+    }
+}
+
+/// Lay the picked items out again (a sample came, something was picked or taken out).
+/// `feed`: take the sample the app just made.
+pub fn update(a: &mut App, feed: bool) {
+    if a.m.s.hover_more.is_empty() {
+        a.popup_board = None;
+        return;
+    }
+    let fresh = a.popup_board.is_none();
+    let mut b = a.popup_board.take().unwrap_or_default();
+    if feed || fresh {
+        b.feed(a);
+    }
+    let dpi = (scale(a) * 96.0).round() as u32;
+    b.layout(&a.m.s.hover_more, dpi, sc(a, W) - 2 * sc(a, PAD));
+    a.popup_board = Some(b);
 }
 
 pub fn reposition(a: &mut App) {
+    update(a, false);
     let (w, h) = size(a);
+    let max = natural_h(a) - h;
+    a.popup_scroll.set_max(max);
     let Some((x, y)) = place(a, w, h) else {
         return;
     };
@@ -362,7 +436,7 @@ pub fn reposition(a: &mut App) {
 /// Where a `w`×`h` box goes next to the taskbar strip: the hover popup's spot.
 /// The update window uses it too, so both sit in the same place.
 pub fn place(a: &App, w: i32, h: i32) -> Option<(i32, i32)> {
-    place_gap(a, w, h, 5)
+    place_gap(a, w, h, TASKBAR_GAP)
 }
 
 /// `place` with `tg` px between the box and the taskbar strip it sits next to. The incident flyout
@@ -406,6 +480,8 @@ pub fn show(a: &mut App, pinned: bool) {
     a.popup_pinned = pinned;
     a.popup_acrylic = style_popup(a.popup, a.dark);
     a.popup_dark = a.dark;
+    a.popup_scroll.reset();
+    a.popup_drag = None;
     reposition(a);
     unsafe { ShowWindow(a.popup, SW_SHOWNOACTIVATE) };
 }
@@ -414,6 +490,11 @@ pub fn hide(a: &mut App) {
     a.popup_pinned = false;
     a.popup_hover = None;
     a.popup_tracking = false;
+    if a.popup_drag.take().is_some() {
+        unsafe { ReleaseCapture() };
+    }
+    crate::vsync::stop(crate::vsync::Clock::Popup);
+    a.popup_scrolling = false;
     if !a.popup.is_null() {
         unsafe { ShowWindow(a.popup, SW_HIDE) };
     }
@@ -431,6 +512,8 @@ struct Env<'a> {
     base: Pal,
     scale: f32,
     hover: Option<(i32, i32)>,
+    /// Where the scrolling part starts: what slid under the header is not under the pointer.
+    body_t: i32,
     /// Corner factor of small shapes (1 = the old rounding; the 2.32 looks scale it with their card radius).
     rk: f32,
     /// Chart window in samples.
@@ -442,7 +525,7 @@ impl Env<'_> {
         (v * self.scale).round() as i32
     }
     fn hot(&self, r: Rect) -> bool {
-        self.hover.is_some_and(|(x, y)| r.contains(x, y))
+        self.hover.is_some_and(|(x, y)| r.contains(x, y) && (y >= self.body_t) == (r.b > self.body_t))
     }
 }
 
@@ -558,8 +641,8 @@ fn chart(c: &mut Canvas, e: &Env, out: &mut Out, r: Rect, kind: Kind, traces: &[
     }
     let hit = Rect { t: r.t - e.sc(4.0), b: r.b + e.sc(4.0), ..r };
     out.hits.push((hit, PopupHit::Chart));
-    let Some((hx, hy)) = e.hover else { return };
-    if !hit.contains(hx, hy) || raws.iter().all(|v| v.iter().all(|x| x.is_nan())) {
+    let Some((hx, _)) = e.hover else { return };
+    if !e.hot(hit) || raws.iter().all(|v| v.iter().all(|x| x.is_nan())) {
         return;
     }
     // Nearest point to the mouse, and the column the chart draws it in.
@@ -645,14 +728,39 @@ fn chip(c: &mut Canvas, f: HFONT, text: &str, x: &mut i32, min_x: i32, y: i32, h
     *x -= w + gap;
 }
 
+thread_local! {
+    /// The next paint differs from the last one by the scroll offset alone.
+    static SCROLL_ONLY: Cell<bool> = const { Cell::new(false) };
+    /// The frame on screen has a chart's tooltip over it.
+    static TIP_ON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Scroll bar of the window: track (its hit area) and thumb, when there is more than fits.
+fn scrollbar(a: &App, w: i32, h: i32, scale: f32, wide: bool) -> Option<(Rect, Rect)> {
+    let sc = |v: f32| (v * scale).round() as i32;
+    if a.popup_scroll.max <= 0 {
+        return None;
+    }
+    let track = Rect { l: w - sc(PAD), t: body_top(scale) + sc(4.0), r: w, b: h - sc(8.0) };
+    // The bar shows the scrolling part's share: the header does not scroll.
+    let view = h - body_top(scale);
+    let (t, th) = crate::scroll::thumb(track.h(), view, view + a.popup_scroll.max, a.popup_scroll.pos, sc(28.0));
+    let bw = sc(if wide { 6.0 } else { 4.0 });
+    let l = track.l + (track.w() - bw) / 2;
+    Some((track, Rect { l, t: track.t + t, r: l + bw, b: track.t + t + th }))
+}
+
 fn paint(a: &mut App, hwnd: HWND) {
     // Size can change (GPU appears, cap set…): keep window in sync.
     let (w, h) = size(a);
+    let scroll_only = SCROLL_ONLY.with(|f| f.replace(false));
     if let Some(r) = window_rect(hwnd) {
         if r.w() != w || r.h() != h {
             reposition(a);
         }
     }
+    let max = natural_h(a) - size(a).1;
+    a.popup_scroll.set_max(max);
     // Theme switched while open: restyle the backdrop (acrylic tint, frame).
     if a.popup_dark != a.dark {
         a.popup_acrylic = style_popup(hwnd, a.dark);
@@ -668,11 +776,45 @@ fn paint(a: &mut App, hwnd: HWND) {
     // Fonts and canvas are cached across the once-per-second repaints.
     let mut cache = a.popup_cache.take().filter(|(f, _)| f.scale == scale && f.look == crate::look::current());
     let (f, mut c) = cache.take().unwrap_or_else(|| (Fonts::gray(scale), Canvas::new()));
+    let same = c.w == cw && c.h == ch;
     c.resize(cw, ch);
-    let mut out = Out { hits: std::mem::take(&mut a.popup_hits), tip: None };
-    out.hits.clear();
-    draw(a, &mut c, &f, scale, &mut out);
-    a.popup_hits = out.hits;
+    let body = Rect { l: 0, t: body_top(scale), r: cw, b: ch };
+    let now = a.popup_scroll.px();
+    let d = now - a.popup_drawn;
+    let mut board = a.popup_board.take();
+    // While it scrolls nothing is under the pointer: a highlight or a tip would be dragged along.
+    let hover = a.popup_hover;
+    if a.popup_scrolling {
+        a.popup_hover = None;
+    }
+    if scroll_only && same && !TIP_ON.with(Cell::get) && d.abs() < body.h() / 2 && crate::looks::scroll_shift(crate::look::current()) {
+        // Only the scroll moved since the last frame: move the pixels, draw the strip that came in.
+        let _p = crate::perf::span("popup_scroll");
+        if d != 0 {
+            c.shift_rows(body, -d);
+            let strip = if d > 0 { Rect { t: body.b - d, ..body } } else { Rect { b: body.t - d, ..body } };
+            // The scroll bar sits in the right margin: redraw that column too.
+            let bar = Rect { l: cw - (PAD * scale).round() as i32, ..body };
+            for lim in [strip, bar] {
+                c.set_limit(Some(lim));
+                let mut out = Out::default();
+                draw(a, &mut c, &f, scale, &mut out, board.as_deref_mut(), Some(lim));
+            }
+            c.set_limit(None);
+            for (r, _) in a.popup_hits.iter_mut().filter(|x| x.0.b > body.t) {
+                r.t -= d;
+                r.b -= d;
+            }
+        }
+    } else {
+        let mut out = Out { hits: std::mem::take(&mut a.popup_hits), tip: None };
+        out.hits.clear();
+        draw(a, &mut c, &f, scale, &mut out, board.as_deref_mut(), None);
+        a.popup_hits = out.hits;
+    }
+    a.popup_hover = hover;
+    a.popup_board = board;
+    a.popup_drawn = now;
     c.blit(dc, 0, 0);
     a.popup_cache = Some((f, c));
     unsafe { EndPaint(hwnd, &ps) };
@@ -759,21 +901,17 @@ fn value_row(c: &mut Canvas, f: &Fonts, x: i32, y: i32, max_w: i32, mark: &str, 
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
+/// Draw the window; with `lim`, only what meets that strip of the scrolling part.
+fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out, board: Option<&mut crate::monitor::hover::Board>, lim: Option<Rect>) {
     let sc = |v: f32| (v * scale).round() as i32;
     let base = palette(a.dark);
-    // Metric colours drawn as text go through `legible` (a custom metric colour can be anything).
     let tk = crate::look::tokens(a.dark);
-    let ink = |col: Rgba| tk.legible(col, tk.panel);
     let pal = if a.popup_acrylic { translucent(palette(a.dark), a.dark) } else { palette(a.dark) };
     let ms = a.s.interval_ms.max(1) as usize;
     let rk = if tk.look.is_new() { crate::looks::popup_style(tk.look).radius.map_or(1.0, |r| r as f32 / 10.0) } else { 1.0 };
-    let e = Env { a, f, pal, base, scale, hover: a.popup_hover, rk, n: (a.popup_range * 1000 / ms).clamp(2, HIST) };
+    let e = Env { a, f, pal, base, scale, hover: a.popup_hover, body_t: body_top(scale), rk, n: (a.popup_range * 1000 / ms).clamp(2, HIST) };
     let pal = &e.pal;
-    let s = &a.snap;
     let pad = sc(PAD);
-    let gap = sc(GAP);
-    let right = c.w - pad;
     let rad = if tk.look.is_new() { crate::looks::popup_style(tk.look).radius.map_or(10.0, |r| r as f32) * scale } else { 10.0 * scale };
     c.clear(pal.bg);
     if tk.look.is_new() {
@@ -781,7 +919,43 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         crate::looks::decor(c, tk.look, &ctx);
     }
 
-    // ---- header: logo + name, range control, uptime (clock icon), battery
+    // Under the header everything scrolls.
+    let chip_h = sc(22.0);
+    let body = Rect { l: 0, t: e.body_t, r: c.w, b: c.h };
+    if lim.is_none() {
+        header(a, c, f, scale, out, &e, &tk);
+    }
+    let head_hits = out.hits.len();
+    c.set_clip(Some(body));
+    // The scroll bar's column (the right margin) has no cards in it.
+    if lim.is_none_or(|l| l.l < c.w - pad) {
+        draw_body(a, c, f, scale, out, &e, &tk, rad, chip_h, board, lim.unwrap_or(body));
+    }
+    c.set_clip(None);
+    // Regions that slid under the header are not there to click.
+    for (r, _) in &mut out.hits[head_hits..] {
+        r.t = r.t.max(body.t);
+        r.b = r.b.max(r.t);
+    }
+    if let Some((_, thumb)) = scrollbar(a, c.w, c.h, scale, a.popup_drag.is_some() || a.popup_hover.is_some_and(|(x, y)| x >= c.w - pad && y >= body.t)) {
+        c.fill_round(thumb, thumb.w() as f32 / 2.0, pal.dim.with_a(if a.popup_drag.is_some() { 230 } else { 150 }));
+    }
+    let tip = out.tip.take();
+    if lim.is_none() {
+        TIP_ON.with(|f| f.set(tip.is_some()));
+    }
+    if let Some(t) = tip {
+        draw_tip(c, &e, &t);
+    }
+}
+
+/// Logo + name, range control, uptime (clock icon), battery.
+fn header(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out, e: &Env, tk: &crate::look::Tokens) {
+    let sc = |v: f32| (v * scale).round() as i32;
+    let pal = &e.pal;
+    let s = &a.snap;
+    let pad = sc(PAD);
+    let right = c.w - pad;
     // Two lines beside the logo: "Resource Monitor" over "by Emulsion Labs".
     let chip_h = sc(22.0);
     let logo = sc(HEADER);
@@ -796,14 +970,14 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     // A click on the logo and name opens the Monitor page.
     out.hits.push((Rect { l: pad, t: pad, r: min_x - sc(4.0), b: pad + logo }, PopupHit::Monitor));
     // The chips sit on the logo's centre line.
-    let mut y = pad + (logo - chip_h) / 2;
+    let y = pad + (logo - chip_h) / 2;
     let mut x = right;
     {
         // Segmented time-range control.
         let widths: Vec<i32> = RANGES.iter().map(|(t, _)| c.measure(f.small, t).0 + sc(16.0)).collect();
         let total = widths.iter().sum::<i32>() + sc(4.0);
         let r = Rect { l: x - total, t: y, r: x, b: y + chip_h };
-        if look_chip(c, &tk, scale, r, false, false).is_none() {
+        if look_chip(c, tk, scale, r, false, false).is_none() {
             c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
         }
         let mut sx = r.l + sc(2.0);
@@ -812,7 +986,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             let on = a.popup_range == *secs;
             let mut sel_ink = None;
             if on {
-                sel_ink = look_chip(c, &tk, scale, seg, true, e.hot(seg));
+                sel_ink = look_chip(c, tk, scale, seg, true, e.hot(seg));
                 if sel_ink.is_none() {
                     c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
                 }
@@ -830,7 +1004,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let segw = chip_h + sc(4.0);
         let r = Rect { l: x - segw * 2 - sc(4.0), t: y, r: x, b: y + chip_h };
         if r.l >= min_x {
-            if look_chip(c, &tk, scale, r, false, false).is_none() {
+            if look_chip(c, tk, scale, r, false, false).is_none() {
                 c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
             }
             for (i, on) in [false, true].into_iter().enumerate() {
@@ -838,7 +1012,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
                 let sel = a.s.tile_icons == on;
                 let mut sel_ink = None;
                 if sel {
-                    sel_ink = look_chip(c, &tk, scale, seg, true, e.hot(seg));
+                    sel_ink = look_chip(c, tk, scale, seg, true, e.hot(seg));
                     if sel_ink.is_none() {
                         c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
                     }
@@ -870,7 +1044,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let w = tw + icon + sc(5.0) + chip_h;
         if x - w >= min_x {
             let r = Rect { l: x - w, t: y, r: x, b: y + chip_h };
-            if look_chip(c, &tk, scale, r, false, false).is_none() {
+            if look_chip(c, tk, scale, r, false, false).is_none() {
                 c.fill_round(r, chip_h as f32 / 2.0, pal.chip);
             }
             let (icx, icy) = ((r.l + chip_h / 2) as f32 + icon as f32 / 2.0, (y + chip_h / 2) as f32);
@@ -891,9 +1065,23 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         } else if let (Some(sec), false) = (b.secs_left, b.on_ac) {
             t.push_str(&format!(" \u{00B7} {}", fmt::duration(sec as u64)));
         }
-        chip(c, f.small, &t, &mut x, min_x, y, chip_h, sc(6.0), pal, (&tk, scale));
+        chip(c, f.small, &t, &mut x, min_x, y, chip_h, sc(6.0), pal, (tk, scale));
     }
-    y = pad + sc(HEADER) + gap;
+}
+
+/// The cards under the header, scrolled; only those that meet `lim`.
+#[allow(clippy::too_many_arguments)]
+fn draw_body(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out, e: &Env, tk: &crate::look::Tokens, rad: f32, chip_h: i32, board: Option<&mut crate::monitor::hover::Board>, lim: Rect) {
+    let sc = |v: f32| (v * scale).round() as i32;
+    // Metric colours drawn as text go through `legible` (a custom metric colour can be anything).
+    let ink = |col: Rgba| tk.legible(col, tk.panel);
+    let pal = &e.pal;
+    let s = &a.snap;
+    let pad = sc(PAD);
+    let gap = sc(GAP);
+    let right = c.w - pad;
+    let vis = |t: i32, h: i32| t + h > lim.t && t < lim.b;
+    let mut y = pad + sc(HEADER) + gap - a.popup_scroll.px();
 
     // ---- ring gauges: ring, label, one short line, sparkline
     struct Gauge {
@@ -951,7 +1139,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let n = (gauges.len() as i32).max(1);
     let gw = (right - pad - gap * (n - 1)) / n;
     let gh = if gauges.is_empty() { -gap } else { sc(RINGS) };
-    for (i, g) in gauges.iter().enumerate() {
+    for (i, g) in gauges.iter().enumerate().filter(|_| vis(y, gh)) {
         let x = pad + i as i32 * (gw + gap);
         let r = Rect { l: x, t: y, r: x + gw, b: y + gh };
         card(c, r, rad, pal, e.hot(r), scale);
@@ -971,7 +1159,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             };
             let size = (54.0 * scale).min((gw - sc(16.0)) as f32);
             let lv = crate::liticon::Live { v: g.pct, cores: &a.detail().core_pct, ..live };
-            crate::liticon::draw(c, glyph, cx - size / 2.0, (y + sc(6.0)) as f32, size, &lv, &an, &tk);
+            crate::liticon::draw(c, glyph, cx - size / 2.0, (y + sc(6.0)) as f32, size, &lv, &an, tk);
             c.numeral_center(f.mid, &v, cx as i32, y + sc(68.0) - vh / 2, a.heat_text(pal.fg, g.pct));
         } else {
             let rr = 34.0 * scale;
@@ -984,7 +1172,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let sub = c.ellipsize(f.small, &g.sub, gw - sc(16.0));
         c.text_center(f.small, &sub, cx as i32, y + sc(99.0), g.sub_col);
         let cr = Rect { l: x + sc(12.0), t: y + sc(118.0), r: x + gw - sc(12.0), b: y + gh - sc(9.0) };
-        chart(c, &e, out, cr, Kind::Pct, &[Trace { m: g.m, col: acc, tag: "" }], false);
+        chart(c, e, out, cr, Kind::Pct, &[Trace { m: g.m, col: acc, tag: "" }], false);
     }
     y += gh + gap;
 
@@ -1001,6 +1189,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     let up_c = accent(Metric::Up, a.dark);
     if a.s.hover(HOVER_NET) {
     let nh = sc(DIAL_CARD);
+    if vis(y, nh) {
     let r = Rect { l: pad, t: y, r: right, b: y + nh };
     card(c, r, rad, pal, e.hot(r), scale);
     out.hits.push((r, PopupHit::NetSettings));
@@ -1008,7 +1197,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let (cx, cy) = ((pad + sc(10.0)) as f32 + dial_d as f32 / 2.0, (y + nh / 2) as f32);
         let size = (nh - sc(12.0)) as f32;
         let lv = crate::liticon::Live { down: log_frac(s.net_down), up: log_frac(s.net_up), ..live };
-        crate::liticon::draw(c, pk.net, cx - size / 2.0, cy - size / 2.0, size, &lv, &an, &tk);
+        crate::liticon::draw(c, pk.net, cx - size / 2.0, cy - size / 2.0, size, &lv, &an, tk);
     } else {
         let (cx, cy) = ((pad + sc(10.0)) as f32 + dial_d as f32 / 2.0, (y + nh / 2) as f32);
         dial(c, cx, cy, 32.0 * scale, 5.5 * scale, log_frac(s.net_down), down_c, pal.track);
@@ -1035,7 +1224,8 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             Trace { m: Metric::Down, col: down_c, tag: "\u{25BC}" },
             Trace { m: Metric::Up, col: up_c, tag: "\u{25B2}" },
         ];
-        chart(c, &e, out, cr, Kind::Net, &tr, true);
+        chart(c, e, out, cr, Kind::Net, &tr, true);
+    }
     }
     y += nh + gap;
     }
@@ -1044,6 +1234,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     // ---- disk: active-time dial, R/W values, mirror chart, drive cells
     let space = has_space(a);
     let dh = sc(DIAL_CARD + if space { DISK_SPACE } else { 0.0 });
+    if vis(y, dh) {
     let r = Rect { l: pad, t: y, r: right, b: y + dh };
     card(c, r, rad, pal, e.hot(r), scale);
     out.hits.push((r, PopupHit::ResMon));
@@ -1062,7 +1253,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         if icons {
             let size = 52.0 * scale;
             let lv = crate::liticon::Live { v: act, ..live };
-            crate::liticon::draw(c, pk.disk, cx - size / 2.0, cy - sc(38.0) as f32, size, &lv, &an, &tk);
+            crate::liticon::draw(c, pk.disk, cx - size / 2.0, cy - sc(38.0) as f32, size, &lv, &an, tk);
             c.text_center(f.bold, &v, cx as i32, cy as i32 + sc(20.0) - vh / 2, a.heat_text(pal.fg, act));
         } else {
             dial(c, cx, cy, 30.0 * scale, 6.0 * scale, act / 100.0, act_c, pal.track);
@@ -1076,7 +1267,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     {
         let cr = Rect { l: chart_l, t: y + sc(14.0), r: right - sc(12.0), b: y + nh - sc(14.0) };
         let tr = [Trace { m: Metric::DiskRead, col: rd_c, tag: "R" }, Trace { m: Metric::DiskWrite, col: wr_c, tag: "W" }];
-        chart(c, &e, out, cr, Kind::Disk, &tr, true);
+        chart(c, e, out, cr, Kind::Disk, &tr, true);
     }
     if space {
         let drive = std::env::var("SystemDrive").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "C:".into());
@@ -1103,6 +1294,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             }
         }
     }
+    }
     y += dh + gap;
     }
 
@@ -1110,6 +1302,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
     // ---- data usage: today + month figures, 14-day stacked bars
     let cap = a.cycle_usage();
     let uh = sc(USAGE) + if cap.is_some() { sc(CAP) } else { 0 };
+    if vis(y, uh) {
     let r = Rect { l: pad, t: y, r: right, b: y + uh };
     card(c, r, rad, pal, e.hot(r), scale);
     out.hits.push((r, PopupHit::UsageReport));
@@ -1209,12 +1402,14 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         c.meter(bar, (pct / 100.0).min(1.0) as f32, col, pal.track);
         c.text(f.small, &label, right - sc(14.0) - lw, by - sc(4.0), pal.dim);
     }
+    }
     y += uh + gap;
     }
 
     if a.s.hover(HOVER_TOP) {
     // ---- top processes: one list, CPU / Memory / Disk tabs, bars
     let ph = sc(PROCS);
+    if vis(y, ph) {
     card(c, Rect { l: pad, t: y, r: right, b: y + ph }, rad, pal, false, scale);
     c.text(f.caps, "TOP", ix, y + sc(14.0), pal.dim);
     let tabs: [(&str, Rgba); 3] = [
@@ -1228,7 +1423,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
         let widths: Vec<i32> = tabs.iter().map(|(t, _)| c.measure(f.small, t).0 + dot + sc(5.0) + sc(18.0)).collect();
         let total = widths.iter().sum::<i32>() + sc(4.0);
         let tr = Rect { l: right - sc(10.0) - total, t: y + sc(8.0), r: right - sc(10.0), b: y + sc(8.0) + chip_h };
-        if look_chip(c, &tk, scale, tr, false, false).is_none() {
+        if look_chip(c, tk, scale, tr, false, false).is_none() {
             c.fill_round(tr, chip_h as f32 / 2.0, pal.chip);
         }
         let mut sx = tr.l + sc(2.0);
@@ -1237,7 +1432,7 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             let on = i == sel;
             let mut sel_ink = None;
             if on {
-                sel_ink = look_chip(c, &tk, scale, seg, true, e.hot(seg));
+                sel_ink = look_chip(c, tk, scale, seg, true, e.hot(seg));
                 if sel_ink.is_none() {
                     c.fill_round(seg, seg.h() as f32 / 2.0, pal.fg.with_a(if a.dark { 46 } else { 34 }));
                 }
@@ -1297,10 +1492,14 @@ fn draw(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out) {
             c.text_right(f.small, text, inner_r, mid - nh / 2, pal.dim);
         }
     }
-
     }
-    if let Some(t) = out.tip.take() {
-        draw_tip(c, &e, &t);
+    y += ph + gap;
+    }
+
+    // ---- everything else picked on the Monitor pages, in the order it was picked
+    if let Some(b) = board {
+        let at = e.hover.filter(|p| p.1 >= e.body_t);
+        out.hits.extend(b.draw(c, pad, y, lim, a.dark, at).into_iter().map(|(r, d)| (r, PopupHit::Dev(d))));
     }
 }
 
@@ -1332,12 +1531,17 @@ fn on_mouse_move(hwnd: HWND, l: LPARAM) {
         a.popup_tracking = unsafe { TrackMouseEvent(&mut t) } != 0;
     }
     let (x, y) = (get_x(l), get_y(l));
+    if let Some(off) = a.popup_drag {
+        drag_to(a, hwnd, y - off);
+        return;
+    }
     // Repaint only when the hovered region (or the position inside a chart) changed.
     let key = |a: &App, p: Option<(i32, i32)>| {
         p.map(|(x, y)| {
             let i = hit_index(a, x, y);
             let in_chart = i.is_some_and(|i| a.popup_hits[i].1 == PopupHit::Chart);
-            (i, if in_chart { x } else { 0 })
+            let bar = a.popup_scroll.max > 0 && x >= sc(a, W) - sc(a, PAD) && y >= body_top(scale(a));
+            (i, if in_chart { x } else { 0 }, bar)
         })
     };
     let old = key(a, a.popup_hover);
@@ -1370,7 +1574,7 @@ fn on_set_cursor(hwnd: HWND) -> bool {
     }
     let hand = matches!(
         hit_at(a, pt.x, pt.y, true),
-        Some(PopupHit::Range(_) | PopupHit::TopTab(_) | PopupHit::TaskMgr | PopupHit::ResMon | PopupHit::NetSettings | PopupHit::UsageReport | PopupHit::Monitor)
+        Some(PopupHit::Range(_) | PopupHit::TopTab(_) | PopupHit::TaskMgr | PopupHit::ResMon | PopupHit::NetSettings | PopupHit::UsageReport | PopupHit::Monitor | PopupHit::Dev(_))
     );
     unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), if hand { IDC_HAND } else { IDC_ARROW })) };
     true
@@ -1381,6 +1585,7 @@ fn on_click(hwnd: HWND, l: LPARAM) {
     match hit_at(a, get_x(l), get_y(l), true) {
         Some(PopupHit::Range(secs)) => {
             a.popup_range = secs;
+            update(a, true);
             unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
         }
         Some(PopupHit::TopTab(i)) => {
@@ -1400,6 +1605,10 @@ fn on_click(hwnd: HWND, l: LPARAM) {
             hide(a);
             crate::settings_ui::open(a, crate::nav::Page::Monitor);
         }
+        Some(PopupHit::Dev(d)) => {
+            hide(a);
+            crate::settings_ui::open_dev(a, d);
+        }
         Some(PopupHit::UsageReport) => {
             hide(a);
             crate::report::open(a);
@@ -1408,12 +1617,88 @@ fn on_click(hwnd: HWND, l: LPARAM) {
     }
 }
 
-/// Repaint the panel if it is open (an icon setting changed elsewhere).
+/// Repaint the panel if it is open (a setting changed elsewhere: an icon, what it shows).
 pub fn refresh() {
     if let Some(a) = crate::app::app() {
         if a.popup_open() {
-            unsafe { InvalidateRect(a.popup, std::ptr::null(), 0) };
+            reposition(a);
         }
+    }
+}
+
+// ================================================================ scrolling
+
+/// The wheel over the window (it never has the focus: Windows sends the wheel to the window under
+/// the pointer).
+fn on_wheel(hwnd: HWND, delta: i32) {
+    let Some(a) = crate::app::app() else { return };
+    let view = size(a).1 - body_top(scale(a));
+    let step = crate::scroll::wheel_px(sc(a, 34.0), view);
+    if a.popup_drag.is_some() || !a.popup_scroll.wheel(delta, step, std::time::Instant::now()) {
+        return;
+    }
+    if !crate::settings_ui::animations_on() {
+        let t = a.popup_scroll.target;
+        a.popup_scroll.jump(t);
+        unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+        return;
+    }
+    if !a.popup_scrolling {
+        a.popup_scrolling = true;
+        a.popup_scroll.begin();
+        crate::vsync::start(crate::vsync::Clock::Popup, hwnd);
+    }
+}
+
+/// One frame of the scroll.
+fn on_frame(hwnd: HWND) {
+    if let Some(a) = crate::app::app() {
+        if a.popup_scrolling {
+            let was = a.popup_scroll.px();
+            let busy = a.popup_scroll.tick(std::time::Instant::now());
+            if !busy {
+                a.popup_scrolling = false;
+                crate::vsync::stop(crate::vsync::Clock::Popup);
+            }
+            // Something else asked for a repaint meanwhile, or it came to rest (hover follows now):
+            // the whole window. Else just the move.
+            let pending = unsafe { GetUpdateRect(hwnd, std::ptr::null_mut(), 0) } != 0;
+            if !busy || pending || was != a.popup_scroll.px() {
+                SCROLL_ONLY.with(|f| f.set(busy && !pending));
+                unsafe {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                    UpdateWindow(hwnd);
+                }
+                SCROLL_ONLY.with(|f| f.set(false));
+            }
+        }
+    }
+    crate::vsync::ack(crate::vsync::Clock::Popup);
+}
+
+/// Press on the scroll bar: grab the thumb, or page toward the press.
+fn on_down(hwnd: HWND, l: LPARAM) {
+    let Some(a) = crate::app::app() else { return };
+    let (x, y) = (get_x(l), get_y(l));
+    let (w, h) = size(a);
+    let Some((track, thumb)) = scrollbar(a, w, h, scale(a), true) else { return };
+    if !track.contains(x, y) {
+        return;
+    }
+    let off = if y >= thumb.t && y < thumb.b { y - thumb.t } else { thumb.h() / 2 };
+    a.popup_drag = Some(off);
+    unsafe { SetCapture(hwnd) };
+    drag_to(a, hwnd, y - off);
+}
+
+/// The thumb's top was dragged to client `top`.
+fn drag_to(a: &mut App, hwnd: HWND, top: i32) {
+    let (w, h) = size(a);
+    if let Some((track, thumb)) = scrollbar(a, w, h, scale(a), true) {
+        let room = (track.h() - thumb.h()).max(1) as f32;
+        let to = ((top - track.t) as f32 / room).clamp(0.0, 1.0) * a.popup_scroll.max as f32;
+        a.popup_scroll.jump(to.round() as i32);
+        unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
     }
 }
 
@@ -1614,7 +1899,30 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 DefWindowProcW(hwnd, msg, w, l)
             }
         }
+        WM_MOUSEWHEEL => {
+            on_wheel(hwnd, (w >> 16) as u16 as i16 as i32);
+            0
+        }
+        crate::vsync::WM_APP_FRAME => {
+            on_frame(hwnd);
+            0
+        }
+        WM_LBUTTONDOWN => {
+            on_down(hwnd, l);
+            0
+        }
+        WM_CAPTURECHANGED => {
+            if let Some(a) = crate::app::app() {
+                a.popup_drag = None;
+            }
+            0
+        }
         WM_LBUTTONUP => {
+            if crate::app::app().is_some_and(|a| a.popup_drag.take().is_some()) {
+                ReleaseCapture();
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+                return 0;
+            }
             on_click(hwnd, l);
             0
         }
@@ -1634,6 +1942,44 @@ mod tests {
 
     fn tw(f: HFONT, s: &str) -> i32 {
         crate::render::measure_text(f, s).0
+    }
+
+    /// Any number of items fits any screen: the window stops at the work area and scrolls.
+    #[test]
+    fn height_stops_at_the_work_area() {
+        // 2560 x 1440 at 150 %, taskbar 72 px at the bottom, strip inside it.
+        let work = Rect { l: 0, t: 0, r: 2560, b: 1368 };
+        let strip = Rect { l: 1800, t: 1374, r: 2100, b: 1434 };
+        let (g, tg, least) = (15, 5, 480);
+        let h = tallest(work, strip, Some(Edge::Bottom), g, tg, least);
+        assert_eq!(h, 1368 - 5 - 15, "5 px from the taskbar, the margin at the top");
+        // Placed at the bottom limit it starts at the top margin and ends above the taskbar.
+        let top = work.b - tg - h;
+        assert_eq!(top, work.t + g);
+        // Taskbar on top, strip inside it.
+        let work2 = Rect { l: 0, t: 72, r: 2560, b: 1440 };
+        let h = tallest(work2, Rect { l: 0, t: 6, r: 300, b: 66 }, Some(Edge::Top), g, tg, least);
+        assert_eq!(h, 1440 - 15 - 77);
+        // An auto-hidden taskbar keeps no work area: still clear of the strip.
+        let full = Rect { l: 0, t: 0, r: 2560, b: 1440 };
+        assert_eq!(tallest(full, strip, Some(Edge::Bottom), g, tg, least), 1374 - 5 - 15);
+        // Taskbar on a side: the whole height.
+        assert_eq!(tallest(full, Rect { l: 0, t: 1000, r: 60, b: 1400 }, Some(Edge::Left), g, tg, least), 1410);
+        // A floating widget: the bigger side of it, or beside it when neither has room.
+        assert_eq!(tallest(full, Rect { l: 500, t: 900, r: 800, b: 940 }, None, g, tg, least), 900 - 5 - 15);
+        assert_eq!(tallest(full, Rect { l: 500, t: 400, r: 800, b: 1000 }, None, g, tg, least), 1410);
+        // A second monitor left of and above the first (negative coordinates).
+        let work3 = Rect { l: -1920, t: -300, r: 0, b: 740 };
+        assert_eq!(tallest(work3, Rect { l: -600, t: 745, r: -300, b: 775 }, Some(Edge::Bottom), 10, tg, 320), 740 - 5 + 290);
+        // Content taller than that scrolls by exactly the rest; shorter content does not scroll.
+        let mut s = crate::scroll::Scroll::default();
+        let content = 9000;
+        s.set_max(content - content.min(1348));
+        assert_eq!(s.max, 9000 - 1348);
+        s.jump(i32::MAX);
+        assert_eq!(content - s.px(), 1348, "the last item ends at the window's end");
+        s.set_max(700 - 700.min(1348));
+        assert_eq!((s.max, s.px()), (0, 0));
     }
 
     #[test]

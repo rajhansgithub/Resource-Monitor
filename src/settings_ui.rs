@@ -124,9 +124,7 @@ const CELL_GAP: i32 = 8;
 const WHEEL_STEP: i32 = 48;
 /// One wheel notch per wheel "line" (Windows default: 3 lines = 108 epx).
 const WHEEL_LINE: i32 = 36;
-/// Scroll smoothing (s): a notch eases out over ~0.2 s; touchpads follow closely.
-const SCROLL_TAU: f32 = 0.065;
-const SCROLL_TAU_PRECISE: f32 = 0.028;
+use crate::scroll::TAU as SCROLL_TAU;
 const BTN_W: i32 = 112;
 const STEPPER_W: i32 = 132;
 
@@ -456,6 +454,11 @@ pub(crate) fn accent_color(dark: bool) -> Rgba {
     }
 }
 
+/// Colours the Monitor cards are drawn with outside this window (the tray hover window).
+pub(crate) fn view_colors(dark: bool) -> view::Colors {
+    Pal::new(dark, false, hx(0)).view()
+}
+
 // ------------------------------------------------------------------ dark mode
 
 /// Undocumented uxtheme ordinals every dark-mode Win32 app (Explorer,
@@ -655,6 +658,11 @@ impl Fonts {
             num_sm: create_font(sc(24), 300, display, true),
             mono: create_font(sc(t), 400, fc.mono, true),
         }
+    }
+
+    /// Big and small light numerals.
+    pub(crate) fn nums(&self) -> (HFONT, HFONT) {
+        (self.num, self.num_sm)
     }
 
     pub(crate) fn view(&self) -> view::Fonts {
@@ -857,7 +865,7 @@ fn ease(t: f32) -> f32 {
 
 /// Windows "Animate controls and elements inside windows" (Settings >
 /// Accessibility > Visual effects > Animation effects).
-fn animations_on() -> bool {
+pub(crate) fn animations_on() -> bool {
     let mut on: BOOL = 1;
     // SAFETY: valid out pointer of the documented size.
     unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut BOOL as _, 0) };
@@ -2386,8 +2394,8 @@ impl Ui {
         }
         let (vt, vb) = self.view();
         let track = Rect { l: self.cw - self.sc(16), t: vt + self.sc(4), r: self.cw - self.sc(2), b: vb - self.sc(4) };
-        let th = (track.h() * (vb - vt) / self.content_h.max(1)).max(self.sc(32)).min(track.h());
-        let ty = track.t + ((track.h() - th) as f32 * (self.scroll / max as f32)).round() as i32;
+        let (ty, th) = crate::scroll::thumb(track.h(), vb - vt, max + vb - vt, self.scroll, self.sc(32));
+        let ty = track.t + ty;
         let wide = self.sb_hover || matches!(self.drag, Drag::Thumb(_));
         let w = if wide { self.sc(6) } else { self.sc(4) };
         let r = track.r - self.sc(2);
@@ -2401,14 +2409,14 @@ impl Ui {
         if !self.anim.timer {
             self.anim.timer = true;
             self.last_frame = Some(Instant::now());
-            crate::vsync::start(self.hwnd);
+            crate::vsync::start(crate::vsync::Clock::Main, self.hwnd);
         }
     }
 
     fn stop_timer(&mut self) {
         self.anim.timer = false;
         self.last_frame = None;
-        crate::vsync::stop();
+        crate::vsync::stop(crate::vsync::Clock::Main);
     }
 
     /// The Modules page's slow timer (LED blink, download progress) runs only while it is
@@ -2460,21 +2468,8 @@ impl Ui {
         let now = Instant::now();
         let dt = self.last_frame.map_or(1.0 / 60.0, |t| (now - t).as_secs_f32()).clamp(0.0, 0.1);
         self.last_frame = Some(now);
-        let mut busy = false;
-        let d = self.target as f32 - self.scroll;
-        if d.abs() < 0.5 {
-            self.scroll = self.target as f32;
-        } else {
-            // Exponential ease toward the target: quick start, soft landing.
-            let k = 1.0 - (-dt / self.scroll_tau.max(0.005)).exp();
-            self.scroll += d * k;
-            if (self.target as f32 - self.scroll).abs() < 0.5 {
-                self.scroll = self.target as f32;
-            } else {
-                busy = true;
-            }
-        }
-        let scrolling = busy;
+        let (pos, scrolling) = crate::scroll::ease(self.scroll, self.target as f32, self.scroll_tau, dt);
+        self.scroll = pos;
         // Anything besides the scroll offset moving this frame.
         let mut other = false;
         let done = |t: Option<Instant>, dur: f32| t.is_none_or(|t| t.elapsed().as_secs_f32() >= dur);
@@ -3893,6 +3888,8 @@ fn merge(dst: &mut Settings, src: &Settings) {
     dst.crit_pct = src.crit_pct;
     dst.data_cap_gb = src.data_cap_gb;
     dst.cap_reset_day = src.cap_reset_day;
+    dst.hover_items = src.hover_items;
+    dst.hover_more = src.hover_more.clone();
     dst.alerts = src.alerts;
     dst.alert_cpu_pct = src.alert_cpu_pct;
     dst.alert_ram_pct = src.alert_ram_pct;
@@ -4387,6 +4384,17 @@ fn activate(hwnd: HWND, id: i32) {
                     crate::popup::refresh();
                 }
             }
+            Some(MonHit::HoverItem(n) | MonHit::HoverFact(n)) => {
+                // Any other item: in at the end of the hover window, or out.
+                if let Some(a) = app() {
+                    a.m.s.hover_flip(&crate::monitor::hover::name(n));
+                    u.draft.hover_more = a.m.s.hover_more.clone();
+                    u.mon.set_hover_more(&a.m.s.hover_more);
+                    a.save_settings();
+                    crate::popup::refresh();
+                }
+                invalidate(hwnd);
+            }
             Some(MonHit::AddonOpen(i)) => {
                 u.mon.addon_click(i);
                 u.layout();
@@ -4828,39 +4836,13 @@ fn on_wheel(hwnd: HWND, delta: i32, sx: i32, sy: i32) {
             }
         }
     }
-    let now = Instant::now();
-    // Precision touchpads send small deltas many times a second: follow them
-    // closely. A mouse wheel sends whole notches (120): ease each one out, and
-    // quick notches in a row build speed (like a browser).
-    let notch = delta % 120 == 0;
-    let dir = delta.signum();
-    let mut boost = 1.0f32;
-    if notch {
-        if let Some((t, d, b)) = u.wheel {
-            let gap = (now - t).as_secs_f32();
-            if d == dir && gap < 0.09 {
-                boost = (b + 0.2).min(2.5);
-            }
-        }
-        u.wheel = Some((now, dir, boost));
-    }
-    u.scroll_tau = if notch { SCROLL_TAU } else { SCROLL_TAU_PRECISE };
-    let step = wheel_px(u.sc(WHEEL_LINE), u.view().1 - u.view().0);
+    let (tau, boost) = crate::scroll::wheel(&mut u.wheel, delta, Instant::now());
+    u.scroll_tau = tau;
+    let step = crate::scroll::wheel_px(u.sc(WHEEL_LINE), u.view().1 - u.view().0);
     let px = (delta as f32 * step as f32 / 120.0 * boost).round() as i32;
     // Keep adding to where the scroll is heading, so fast notches add up.
     let t = u.target - px;
     u.scroll_to(t, true);
-}
-
-/// Pixels per wheel notch: the user's "lines to scroll" (Mouse settings) times
-/// a line, or a page when it is set to one screen at a time.
-fn wheel_px(line: i32, page: i32) -> i32 {
-    let mut lines: u32 = 3;
-    unsafe { SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &mut lines as *mut u32 as *mut core::ffi::c_void, 0) };
-    if lines == u32::MAX {
-        return (page * 7 / 8).max(line);
-    }
-    line * lines.clamp(1, 20) as i32
 }
 
 fn track_mouse(hwnd: HWND, hover: bool) -> bool {
@@ -5372,6 +5354,23 @@ fn mark_monitor_seen() {
     *MON_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
 }
 
+/// Open the Monitor page on a device (None = its overview).
+pub fn open_dev(a: &mut crate::app::App, d: Option<crate::sensors::deep::Dev>) {
+    open(a, Page::Monitor);
+    let Some(u) = ui().filter(|u| !u.hwnd.is_null()) else { return };
+    match d {
+        Some(d) => u.mon.open_dev(d),
+        None => {
+            u.mon.close_dev();
+        }
+    }
+    u.layout();
+    u.scroll_to(0, false);
+    u.refresh_hover();
+    invalidate(u.hwnd);
+    a.request_sample();
+}
+
 /// The Monitor page is on screen, or was within the last minute.
 pub fn monitor_warm() -> bool {
     monitor_visible()
@@ -5641,7 +5640,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             // waiting: input would starve, clicks pile up and replay seconds later, and
             // the coin could not be dragged. Acked here, the clock posts again at the
             // next vblank, and input queued meanwhile is handled first.
-            crate::vsync::ack();
+            crate::vsync::ack(crate::vsync::Clock::Main);
             0
         }
         WM_TIMER => {
@@ -5704,7 +5703,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_DESTROY => {
             KillTimer(hwnd, T_LIVE);
             KillTimer(hwnd, T_ANIM);
-            crate::vsync::stop();
+            crate::vsync::stop(crate::vsync::Clock::Main);
             crate::util::interactive(false);
             KillTimer(hwnd, T_REPEAT);
             KillTimer(hwnd, T_BLINK);

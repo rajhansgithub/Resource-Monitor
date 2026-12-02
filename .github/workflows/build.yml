@@ -390,6 +390,7 @@ jobs:
           }
           "@
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $env:RESMON_PERF = "1"
           $p = Start-Process target/release/ResourceMonitor.exe -PassThru
           Start-Sleep -Seconds 12
           # A second launch asks the running app to show the panel, pinned.
@@ -423,8 +424,26 @@ jobs:
             Start-Sleep -Seconds 6
             Grab "target/popup-shots/popup-light.png"
             if ($ov -ne [IntPtr]::Zero) { Grab "target/popup-shots/widget-both.png" $ov }
+            # More picked than the screen is tall: the panel stops at the work area and scrolls.
+            $more = "counts", "sec|cpu", "sec|memory", "sec|disks", "sec|network", "sec|pc", "chart|cpu", "part|memory", "card|cpu|cores", "card|cpu|power", "card|memory|commit", "fact|cpu|power|DPC",
+              "fact|memory|commit|HARD FAULTS", "drive|drive:C", "chart|drive:C", "card|drive:C|drive-facts", "card|net|adapters-list", "card|net|connection", "addon|usb", "bt|{not-here}"
+            Add-Content "$dir/settings.ini" "`ntheme = dark`naddon_usb = 1`nhover_more = $($more -join ', ')`n"
+            Start-Sleep -Seconds 8
+            Grab "target/popup-shots/popup-more.png"
+            [void][W4]::GetWindowRect($h, [ref]$r)
+            $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+            Write-Host "panel $($r.L),$($r.T) - $($r.Rt),$($r.B); work area $($wa.Left),$($wa.Top) - $($wa.Right),$($wa.Bottom)"
+            if ($r.T -lt $wa.Top -or $r.B -gt $wa.Bottom) { Write-Error "panel leaves the work area"; exit 1 }
+            if (($r.B - $r.T) -lt ($wa.Height - 60)) { Write-Error "panel did not fill the work area"; exit 1 }
+            [void][W4]::SetCursorPos($r.L + 200, $r.T + 300); Start-Sleep -Milliseconds 300
+            for ($i = 0; $i -lt 60; $i++) { [W4]::mouse_event(0x0800, 0, 0, [uint32]4294967176, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80 }
+            Start-Sleep -Seconds 2
+            Grab "target/popup-shots/popup-more-end.png"
+            $a = (Get-FileHash target/popup-shots/popup-more.png).Hash; $b = (Get-FileHash target/popup-shots/popup-more-end.png).Hash
+            if ($a -eq $b) { Write-Error "the panel did not scroll"; exit 1 }
           }
           $log = "$dir/diagnostics.log"
+          if (Test-Path $log) { Select-String -Path $log -Pattern "perf popup" | Select-Object -Last 8 | ForEach-Object { $_.Line } }
           if (Test-Path $log) { Get-Content $log -Tail 30 }
           if ($p.HasExited) { Write-Error "app exited early (code $($p.ExitCode))"; exit 1 }
           Stop-Process -Id $p.Id
