@@ -1237,7 +1237,7 @@ mod tests {
                 b.m = machine();
                 b.m.in_hover = true;
                 let mut bt = (*b.m.det.deep.bt).clone();
-                bt.push(BtDevice { id: "{buds}~".into(), name: "WF-C710N".into(), left: Some(100), right: Some(100), case: Some(100), ..bt[0].clone() });
+                bt.push(BtDevice { id: "{buds}~".into(), name: "WF-C710N".into(), left: Some(10), right: Some(10), case: Some(100), ..bt[0].clone() });
                 b.m.det.deep.bt = Arc::new(bt);
                 cv.resize(w, 2500);
                 cv.clear(crate::look::tokens(true).bg);

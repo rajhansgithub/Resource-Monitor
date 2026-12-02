@@ -1,6 +1,6 @@
 [package]
 name = "resmon"
-version = "2.35.1"
+version = "2.35.2"
 edition = "2021"
 authors = ["Emulsion Labs"]
 description = "Ultra-light taskbar resource monitor for Windows 10/11"
