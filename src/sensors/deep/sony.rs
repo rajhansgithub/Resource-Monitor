@@ -56,7 +56,10 @@ pub struct Level {
     pub left: Option<u8>,
     pub right: Option<u8>,
     pub case: Option<u8>,
+    /// A bud (or the one battery) is charging.
     pub charging: Option<bool>,
+    /// Left, case and right charging.
+    pub parts: [Option<bool>; 3],
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -192,8 +195,14 @@ pub fn take_battery(p: &[u8], lv: &mut Level) -> bool {
             lv.left = pct(p[2]);
             lv.right = pct(p[4]);
             lv.charging = Some(p[3] == 1 || p[5] == 1);
+            // A bud with no level said nothing about charging either.
+            lv.parts[0] = lv.left.map(|_| p[3] == 1);
+            lv.parts[2] = lv.right.map(|_| p[5] == 1);
         }
-        2 if p.len() >= 3 => lv.case = pct(p[2]),
+        2 if p.len() >= 3 => {
+            lv.case = pct(p[2]);
+            lv.parts[1] = lv.case.and_then(|_| p.get(3)).map(|c| *c == 1);
+        }
         _ => return false,
     }
     true
@@ -290,7 +299,12 @@ fn session(addr: u64, svc: u128, stop: &AtomicBool, level: &Mutex<Option<(Level,
         ch.pump(Duration::from_millis(1000))?;
         let mut got = false;
         for f in ch.frames.drain(..) {
+            let was = lv.parts;
             got |= take_battery(&f.payload, &mut lv);
+            if was != lv.parts {
+                // Proof of what the earbuds say about charging (left, case, right), with the raw answer.
+                crate::util::diag(&format!("sony charging {addr:012x}: left {:?} case {:?} right {:?} ({})", lv.parts[0], lv.parts[1], lv.parts[2], hex(&f.payload)));
+            }
         }
         if got {
             if let Ok(mut g) = level.lock() {
@@ -537,12 +551,16 @@ mod tests {
         // Set 2, left 80 % not charging, right 70 % charging.
         assert!(take_battery(&[0x23, 0x01, 80, 0, 70, 1], &mut lv));
         assert_eq!((lv.left, lv.right, lv.charging), (Some(80), Some(70), Some(true)));
-        // Case 50 % (set 2 notification).
+        assert_eq!(lv.parts, [Some(false), None, Some(true)], "each bud's own flag");
+        // Case 50 % (set 2 notification), then the case on its cable.
         assert!(take_battery(&[0x25, 0x02, 50, 0], &mut lv));
-        assert_eq!(lv.case, Some(50));
+        assert_eq!((lv.case, lv.parts[1]), (Some(50), Some(false)));
+        assert!(take_battery(&[0x25, 0x0A, 50, 1, 30], &mut lv));
+        assert_eq!(lv.parts, [Some(false), Some(true), Some(true)]);
         // Set 1, a missing right bud reports 0.
         assert!(take_battery(&[0x11, 0x01, 60, 0, 0, 0], &mut lv));
         assert_eq!((lv.left, lv.right), (Some(60), None));
+        assert_eq!(lv.parts[2], None, "a bud that is not heard is not \"not charging\"");
         // Headphones: one battery.
         assert!(take_battery(&[0x23, 0x00, 45, 0], &mut lv));
         assert_eq!(lv.single, Some(45));

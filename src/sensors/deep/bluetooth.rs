@@ -76,6 +76,9 @@ pub struct BtDevice {
     pub right: Option<u8>,
     pub case: Option<u8>,
     pub charging: Option<bool>,
+    /// Left, case and right charging, each by its own flag (None = not said). With `levels_at`
+    /// these are as last read, not now.
+    pub parts: [Option<bool>; 3],
     /// Has a Bluetooth LE / Classic endpoint.
     pub le: bool,
     pub classic: bool,
@@ -228,7 +231,8 @@ pub fn demo() -> Vec<BtDevice> {
         ..Default::default()
     };
     let mut buds = d("AirPods Pro", Kind::Earbuds, true, Some(80), 0);
-    (buds.left, buds.right, buds.case, buds.charging) = (Some(90), Some(80), Some(60), Some(false));
+    (buds.left, buds.right, buds.case, buds.charging) = (Some(90), Some(80), Some(60), Some(true));
+    buds.parts = [Some(true), Some(true), Some(false)];
     let mut pad = d("DualSense", Kind::Gamepad, true, Some(75), 0);
     pad.charging = Some(true);
     vec![
@@ -675,6 +679,7 @@ fn apply_sony(list: &mut [BtDevice], levels: &HashMap<u64, super::sony::Level>) 
         if d.charging.is_none() {
             d.charging = l.charging;
         }
+        d.parts = l.parts;
     }
 }
 
@@ -1136,8 +1141,8 @@ pub fn write_watch() -> Option<std::path::PathBuf> {
 
 fn watch_line(d: &BtDevice) -> String {
     format!(
-        "{} | connected {} | battery {:?} | left {:?} | right {:?} | case {:?} | charging {:?} | receiver {} | nearby {} | levels_at {:?} | case_at {:?}",
-        d.name, d.connected, d.battery, d.left, d.right, d.case, d.charging, d.receiver, d.nearby, d.levels_at, d.case_at
+        "{} | connected {} | battery {:?} | left {:?} | right {:?} | case {:?} | charging {:?} | left/case/right charging {:?} | receiver {} | nearby {} | levels_at {:?} | case_at {:?}",
+        d.name, d.connected, d.battery, d.left, d.right, d.case, d.charging, d.parts, d.receiver, d.nearby, d.levels_at, d.case_at
     )
 }
 
@@ -1196,7 +1201,7 @@ pub fn debug_report() -> String {
         apply_sony(&mut page, &sony.levels());
         let _ = writeln!(o, "With Sony's channel (after {} ms):", t.elapsed().as_millis());
         for d in page.iter().filter(|d| d.sony.is_some()) {
-            let _ = writeln!(o, "{} | battery {:?} | left {:?} | right {:?} | case {:?} | charging {:?}", d.name, d.battery, d.left, d.right, d.case, d.charging);
+            let _ = writeln!(o, "{} | battery {:?} | left {:?} | right {:?} | case {:?} | charging {:?} | left/case/right charging {:?}", d.name, d.battery, d.left, d.right, d.case, d.charging, d.parts);
         }
         // Workers close their channels before section 8 opens its own.
         drop(sony);
@@ -1601,7 +1606,9 @@ const KINDS: [Kind; 12] = [
 ];
 
 /// Cache file format version (first line).
-const CACHE_HEAD: &str = "resmon-bt-cache 1";
+const CACHE_HEAD: &str = "resmon-bt-cache 2";
+/// Version 1 could hold random AirPods levels (scrambled messages read as levels).
+const CACHE_HEAD_1: &str = "resmon-bt-cache 1";
 
 fn cache_path() -> std::path::PathBuf {
     crate::util::data_dir().join("bluetooth-devices.txt")
@@ -1634,6 +1641,7 @@ fn to_line(d: &BtDevice) -> String {
         d.sony.map_or(String::new(), |v| format!("{v:032x}")),
         d.levels_at.map_or(String::new(), |v| v.to_string()),
         d.case_at.map_or(String::new(), |v| v.to_string()),
+        d.parts.iter().map(|p| p.map_or('-', |c| if c { '1' } else { '0' })).collect(),
     ]
     .join("\t")
 }
@@ -1667,6 +1675,17 @@ fn from_line(l: &str) -> Option<BtDevice> {
         nearby: false,
         levels_at: f.get(18).and_then(|v| v.parse().ok()),
         case_at: f.get(19).and_then(|v| v.parse().ok()),
+        parts: {
+            let mut p = [None; 3];
+            for (p, c) in p.iter_mut().zip(f.get(20).copied().unwrap_or("").chars()) {
+                *p = match c {
+                    '1' => Some(true),
+                    '0' => Some(false),
+                    _ => None,
+                };
+            }
+            p
+        },
     })
 }
 
@@ -1681,10 +1700,19 @@ fn cache_text(list: &[BtDevice]) -> String {
 
 fn parse_cache(t: &str) -> Vec<BtDevice> {
     let mut lines = t.lines();
-    if lines.next() != Some(CACHE_HEAD) {
-        return Vec::new();
+    let old = match lines.next() {
+        Some(CACHE_HEAD) => false,
+        Some(CACHE_HEAD_1) => true,
+        _ => return Vec::new(),
+    };
+    let mut v: Vec<BtDevice> = lines.filter_map(from_line).collect();
+    if old {
+        for d in v.iter_mut().filter(|d| super::btmod::is_apple(d)) {
+            (d.left, d.right, d.case, d.battery, d.charging) = (None, None, None, None, None);
+            (d.levels_at, d.case_at) = (None, None);
+        }
     }
-    lines.filter_map(from_line).collect()
+    v
 }
 
 /// The list the last run saw (empty when there is none).
@@ -1871,6 +1899,8 @@ struct Kept {
     at: u64,
     case: Option<u8>,
     case_at: u64,
+    /// Left, case and right charging at `at`.
+    parts: [Option<bool>; 3],
 }
 
 fn unix_now() -> u64 {
@@ -1898,6 +1928,7 @@ fn seed_kept(list: &[BtDevice], written: u64) -> HashMap<String, Kept> {
             k.left = d.left;
             k.right = d.right;
             k.at = d.levels_at.unwrap_or(written);
+            k.parts = d.parts;
         }
         if let Some(c) = d.case {
             k.case = Some(c);
@@ -1920,6 +1951,7 @@ fn remember(list: &mut [BtDevice], kept: &mut HashMap<String, Kept>, now: u64) {
         let live = lr || (d.connected && d.battery.is_some());
         if live {
             (k.battery, k.left, k.right, k.at) = (d.battery, d.left, d.right, now);
+            k.parts = d.parts;
         } else if k.at > 0 && (k.left.is_some() || k.right.is_some() || k.battery.is_some()) {
             // Per-bud levels beat Windows' stale single level; a single level only fills a gap.
             if k.left.is_some() || k.right.is_some() || d.battery.is_none() {
@@ -1927,6 +1959,7 @@ fn remember(list: &mut [BtDevice], kept: &mut HashMap<String, Kept>, now: u64) {
                 d.right = k.right;
                 d.battery = k.battery.or(d.battery);
                 d.levels_at = Some(k.at);
+                d.parts = k.parts;
             } else if d.battery == k.battery {
                 // Windows' kept level is the one read then: say when.
                 d.levels_at = Some(k.at);
@@ -2066,6 +2099,42 @@ mod tests {
         assert_eq!((back[1].left, back[1].right, back[1].case, back[1].charging), (Some(85), Some(95), Some(100), Some(false)));
         assert_eq!(back[2], m);
         assert!(parse_cache("something else\nx").is_empty());
+        // Charging flags of each part survive; a list from before them reads as "not said".
+        let c = BtDevice { name: "WF-C710N".into(), kind: Kind::Earbuds, left: Some(10), right: Some(10), case: Some(100), levels_at: Some(9), parts: [Some(true), None, Some(false)], ..Default::default() };
+        assert_eq!(parse_cache(&cache_text(&[c.clone()]))[0].parts, c.parts);
+        let old = cache_text(&[c.clone(), b.clone()]).replace(CACHE_HEAD, CACHE_HEAD_1);
+        let old: String = old.lines().map(|l| l.rsplit_once('\t').map_or(l.to_string(), |x| x.0.to_string())).collect::<Vec<_>>().join("\n");
+        let back = parse_cache(&old);
+        assert_eq!((back[0].left, back[0].parts), (Some(10), [None; 3]));
+        assert_eq!((back[1].left, back[1].case), (None, None), "AirPods levels from before could be random: dropped");
+    }
+
+    /// Earbuds that went quiet keep the charging flags of their last message, marked as old.
+    #[test]
+    fn charging_flags_are_kept_with_their_time() {
+        let mut kept = HashMap::new();
+        let on = BtDevice { id: "{b}".into(), connected: true, left: Some(10), right: Some(10), case: Some(100), parts: [Some(true), Some(false), Some(true)], ..Default::default() };
+        let mut l = vec![on.clone()];
+        remember(&mut l, &mut kept, 1000);
+        assert_eq!((l[0].parts, l[0].levels_at), (on.parts, None), "live");
+        // The lid closes: the earbuds drop off.
+        let mut l = vec![BtDevice { id: "{b}".into(), ..Default::default() }];
+        remember(&mut l, &mut kept, 1300);
+        assert_eq!((l[0].parts, l[0].levels_at, l[0].left), (on.parts, Some(1000), Some(10)));
+        // Back on, out of the case: the new flags win.
+        let mut l = vec![BtDevice { parts: [Some(false), None, Some(false)], ..on.clone() }];
+        remember(&mut l, &mut kept, 1400);
+        assert_eq!(l[0].parts, [Some(false), None, Some(false)]);
+    }
+
+    /// Sony's flags land on their own part.
+    #[test]
+    fn sony_flags_per_part() {
+        let mut l = vec![BtDevice { addr: Some(7), connected: true, ..Default::default() }];
+        let lv = super::super::sony::Level { left: Some(50), right: Some(60), case: Some(70), charging: Some(true), parts: [Some(true), Some(true), Some(false)], single: None };
+        apply_sony(&mut l, &HashMap::from([(7, lv)]));
+        assert_eq!(l[0].parts, [Some(true), Some(true), Some(false)]);
+        assert_eq!((l[0].left, l[0].case, l[0].right), (Some(50), Some(70), Some(60)));
     }
 
     /// Startup guard: the Bluetooth query is narrowed to the two Bluetooth protocols, so it
