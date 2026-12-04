@@ -2,10 +2,19 @@
 
 By **Emulsion Labs**.
 
+[![Release](https://img.shields.io/github/v/release/rajhansgithub/Resource-Monitor?style=flat-square)](https://github.com/rajhansgithub/Resource-Monitor/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/rajhansgithub/Resource-Monitor/total?style=flat-square)](https://github.com/rajhansgithub/Resource-Monitor/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-blue?style=flat-square)](#install)
+[![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
+
 Tiny, native taskbar monitor for Windows 10 and 11. Written in Rust on raw Win32.
 No .NET, no driver, no admin rights, no background service.
 
-- **~0.5 MB** single exe, no runtime, no installer required
+```powershell
+winget install EmulsionLabs.ResourceMonitor
+```
+
+- **Single exe** (~6 MB), no runtime, no installer required
 - **A few MB of RAM**, near-zero CPU (one sample per second, coalesced timers, below-normal priority, EcoQoS)
 - Works on current Windows 11 (24H2/25H2) — no WinRing0 / kernel driver that Defender blocks
 
@@ -60,6 +69,7 @@ SSD link, USB 2 vs 3 ports, Ethernet link, power mode. Each part gets a two-word
 "does it matter?" (gaming, AI, files). No driver of its own; a missing GPU driver is found on
 Windows Update and installed after one admin prompt (maker's app as fallback).
 
+## Data usage
 
 - Counted from interface byte counters, so totals are exact regardless of the update interval.
 - Physical adapters only — no double counting through VPN/filter/virtual adapters. Or choose one adapter.
@@ -74,8 +84,25 @@ The app updates itself: once at startup it asks GitHub for the latest release, d
 
 ## Install
 
+**winget** (built into Windows 10/11):
+
+```powershell
+winget install EmulsionLabs.ResourceMonitor
+```
+
+**Scoop** (portable exe):
+
+```powershell
+scoop bucket add emulsion https://github.com/rajhansgithub/scoop-bucket
+scoop install emulsion/resource-monitor
+```
+
+**Manual download**:
+
 1. Download `ResourceMonitor.exe` (portable) or `Setup_ResourceMonitor.exe` (per-user install, no admin, into `%LOCALAPPDATA%\Programs\Emulsion Labs\Resource Monitor`, Start Menu folder *Emulsion Labs*) from [Releases](../../releases).
 2. Run it. Right-click the widget or tray icon → **Settings…** → turn on **Start with Windows**.
+
+The exe is not code-signed yet, so Windows SmartScreen may warn on first run: **More info → Run anyway**.
 
 Upgrading from a pre-2.13 install: Setup moves it from `...\Programs\Resource Monitor` into the Emulsion Labs folder, replaces the old shortcuts and removes the old folder. Settings and history stay where they are.
 
@@ -113,7 +140,7 @@ Right-click → **Settings…** opens the Resource Monitor window: one window wi
 cargo build --release
 ```
 
-Output: `target\release\ResourceMonitor.exe`. `publish.bat` also builds the installer when Inno Setup (`ISCC`) is on PATH. CI builds both on every push and attaches them to `v*` tags.
+Output: `target\release\ResourceMonitor.exe`. `publish.bat` also builds the installer when Inno Setup (`ISCC`) is on PATH. CI builds both on every push.
 
 ## What changed from 1.x
 
@@ -126,7 +153,7 @@ The .NET/WPF app was rewritten from scratch. Fixed along the way:
 - Tray icon vanished after Explorer restarts → re-created.
 - Prompted to "install" itself on every launch from a different folder → gone; plain portable exe.
 - Overlay position broke with DPI scaling, top/side taskbars, auto-hide → handled.
-- 70 MB self-contained .NET bundle → ~0.5 MB.
+- 70 MB self-contained .NET bundle → one ~6 MB native exe.
 
 ## License
 
