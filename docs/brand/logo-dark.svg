@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<title>Resource Monitor by Emulsion Labs</title>
+<defs>
+<linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2C2C2E"/><stop offset="1" stop-color="#151516"/></linearGradient>
+<linearGradient id="p" gradientUnits="userSpaceOnUse" x1="35.84" y1="0" x2="220.16" y2="0"><stop offset="0" stop-color="#4FC3F7"/><stop offset=".5" stop-color="#B39DDB"/><stop offset="1" stop-color="#FF8A65"/></linearGradient>
+</defs>
+<rect width="256" height="256" rx="56.32" fill="url(#t)"/>
+<rect x="1.33" y="1.33" width="253.33" height="253.33" rx="54.99" fill="none" stroke="rgba(255,255,255,.09)" stroke-width="2.67"/>
+<g stroke="rgba(255,255,255,.05)" stroke-width="2"><line x1="30.72" y1="97.28" x2="225.28" y2="97.28"/><line x1="30.72" y1="143.36" x2="225.28" y2="143.36"/><line x1="30.72" y1="189.44" x2="225.28" y2="189.44"/></g>
+<polyline points="35.84,143.36 92.16,143.36 110.08,97.28 133.12,194.56 156.16,61.44 176.64,143.36 220.16,143.36" fill="none" stroke="url(#p)" stroke-width="10.24" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
