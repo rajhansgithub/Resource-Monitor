@@ -119,15 +119,15 @@ foreach ($f in $files) { $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
 if ($Publish) {
   Step "publish $Tag" {
     $ErrorActionPreference = 'Continue'
-    $null = gh release view $Tag --repo rajhansgithub/Windows_Resource_Monitoring_Tool 2>&1
+    $null = gh release view $Tag --repo rajhansgithub/Resource-Monitor 2>&1
     $exists = $LASTEXITCODE -eq 0
     $ErrorActionPreference = 'Stop'
     if ($exists) {
-      Native { gh release upload $Tag @files --clobber --repo rajhansgithub/Windows_Resource_Monitoring_Tool } 'gh release upload'
+      Native { gh release upload $Tag @files --clobber --repo rajhansgithub/Resource-Monitor } 'gh release upload'
     } else {
       if (-not $NotesFile) { $auto = Join-Path $repo ".local\notes\$Tag-notes.md"; if (Test-Path $auto) { $NotesFile = $auto } }
       $notes = if ($NotesFile) { @('--notes-file', (Resolve-Path $NotesFile).Path) } else { @('--generate-notes') }
-      Native { gh release create $Tag @files --target $sha --title "Resource Monitor $Tag" @notes --repo rajhansgithub/Windows_Resource_Monitoring_Tool } 'gh release create'
+      Native { gh release create $Tag @files --target $sha --title "Resource Monitor $Tag" @notes --repo rajhansgithub/Resource-Monitor } 'gh release create'
     }
   }
 }
@@ -136,7 +136,7 @@ if ($Publish -or $Verify) {
   Step "verify $Tag on GitHub" {
     # Same bytes on GitHub as built here. Parse the JSON in PowerShell (no --jq): Windows PowerShell 5.1
     # mangles quotes inside arguments to native programs.
-    $json = gh api "repos/rajhansgithub/Windows_Resource_Monitoring_Tool/releases/tags/$Tag" | Out-String
+    $json = gh api "repos/rajhansgithub/Resource-Monitor/releases/tags/$Tag" | Out-String
     if ($LASTEXITCODE -ne 0) { throw "no GitHub release $Tag" }
     $assets = ($json | ConvertFrom-Json).assets
     foreach ($f in $files) {

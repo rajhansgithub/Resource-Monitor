@@ -2,7 +2,7 @@
 #define MyAppName "Resource Monitor"
 #define MyAppVersion "2.36.0"
 #define MyAppPublisher "Emulsion Labs"
-#define MyAppURL "https://github.com/rajhansgithub/Windows_Resource_Monitoring_Tool"
+#define MyAppURL "https://github.com/rajhansgithub/Resource-Monitor"
 #define MyAppExeName "ResourceMonitor.exe"
 ; Keep this GUID: upgrades find the existing install by it.
 #define MyAppId "6C1F7B52-3E4D-4A8B-9F21-7D5E0A3C9B14"
