@@ -1,0 +1,104 @@
+name: showcase
+
+# Website media for emulsionlabs.in: real-app stills (every surface, dark + light) and short video loops
+# (mp4 + webp poster, GIFs for the small ones) of all 8 looks, plus an "8 looks" reel.
+# Runs by hand and on the showcase branches. Uses the RESMON_SHOTS hooks (src/shots.rs): CI-only demo data,
+# nothing written to settings.ini.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/project-thread-ywku81", "claude/showcase*"]
+    paths: [".github/workflows/showcase.yml", ".github/scripts/showcase-loops.ps1", ".github/scripts/look-shots.ps1"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        shell: pwsh
+        run: |
+          cargo build --release --bin mod_bluetooth
+          $env:RESMON_MOD_BT_SHA256 = (Get-FileHash target/release/mod_bluetooth.exe -Algorithm SHA256).Hash.ToLower()
+          cargo build --release --bin ResourceMonitor
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bin
+          path: |
+            target/release/ResourceMonitor.exe
+            target/release/mod_bluetooth.exe
+          if-no-files-found: error
+
+  media:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        look: [lime, tactile, bento, lime_up, tactile_up, bento_up, hud, flash]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bin
+          path: target/release
+      - name: Stills, every surface, dark and light
+        shell: pwsh
+        run: ./.github/scripts/look-shots.ps1 -Look ${{ matrix.look }} -Out out
+      - name: Video loops, dark and light
+        shell: pwsh
+        run: ./.github/scripts/showcase-loops.ps1 -Look ${{ matrix.look }} -Out out
+      - name: Stills to webp
+        shell: pwsh
+        run: |
+          Get-ChildItem out -Recurse -Filter *.png | ForEach-Object {
+            ffmpeg -hide_banner -loglevel error -y -i $_.FullName -c:v libwebp -lossless 0 -quality 90 ($_.FullName -replace '\.png$', '.webp')
+          }
+          Get-ChildItem out -Recurse -File | Measure-Object Length -Sum | ForEach-Object { "files: $($_.Count), MB: $([math]::Round($_.Sum / 1MB, 1))" }
+          Get-Content out/${{ matrix.look }}/report.txt, out/${{ matrix.look }}/loops-report.txt -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: showcase-${{ matrix.look }}
+          path: out/${{ matrix.look }}
+          if-no-files-found: warn
+
+  reel:
+    needs: media
+    if: always()
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: showcase-*
+          path: in
+      - name: 8 looks reel (dark Monitor page, 2.5 s each, crossfades)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress | Out-Null; $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + $env:Path }
+          New-Item -ItemType Directory -Force reel | Out-Null
+          foreach ($clip in "monitor", "pages") {
+            $looks = "lime", "tactile", "bento", "lime_up", "tactile_up", "bento_up", "hud", "flash"
+            $ins = @(); $n = 0
+            foreach ($l in $looks) { $f = "in/showcase-$l/dark/$clip.mp4"; if (Test-Path $f) { $ins += "-t", "3", "-i", $f; $n++ } }
+            if ($n -lt 2) { Write-Host "not enough $clip clips"; continue }
+            $parts = @(); for ($i = 0; $i -lt $n; $i++) { $parts += "[${i}:v]scale=1600:1000:force_original_aspect_ratio=decrease,pad=1600:1000:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v$i]" }
+            $prev = "v0"; $off = 2.5
+            for ($i = 1; $i -lt $n; $i++) { $o = if ($i -eq $n - 1) { "out" } else { "x$i" }; $parts += "[$prev][v$i]xfade=transition=fade:duration=0.5:offset=$off[$o]"; $prev = $o; $off += 2.5 }
+            $fc = $parts -join ";"
+            ffmpeg -hide_banner -loglevel error -y @ins -filter_complex $fc -map "[out]" -c:v libx264 -crf 20 -preset medium -pix_fmt yuv420p -movflags +faststart "reel/looks-$clip.mp4"
+            ffmpeg -hide_banner -loglevel error -y -ss 1 -i "reel/looks-$clip.mp4" -frames:v 1 -c:v libwebp -quality 88 "reel/looks-$clip.webp"
+          }
+          Get-ChildItem reel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: showcase-reel
+          path: reel
+          if-no-files-found: warn
