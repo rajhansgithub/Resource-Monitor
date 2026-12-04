@@ -13,7 +13,7 @@ use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
-pub(crate) const REPO: &str = "rajhansgithub/Windows_Resource_Monitoring_Tool";
+pub(crate) const REPO: &str = "rajhansgithub/Resource-Monitor";
 const ASSET: &str = "ResourceMonitor.exe";
 const AGENT: &str = concat!("ResourceMonitor-Updater/", env!("CARGO_PKG_VERSION"));
 

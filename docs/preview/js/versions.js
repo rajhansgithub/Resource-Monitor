@@ -319,8 +319,8 @@
     { icon: 'down', badge: 'Downloader', cov: 73, sd: 29.8, rgb: [141, 20, 35] },
     { icon: 'up', badge: 'Uploader', cov: 79, sd: 35.3, rgb: [27, 26, 28] }
   ];
-  const RUN = 'https://github.com/rajhansgithub/Windows_Resource_Monitoring_Tool/actions/runs/44986531579';
-  const PR = 'https://github.com/rajhansgithub/Windows_Resource_Monitoring_Tool/pull/26';
+  const RUN = 'https://github.com/rajhansgithub/Resource-Monitor/actions/runs/44986531579';
+  const PR = 'https://github.com/rajhansgithub/Resource-Monitor/pull/26';
   function verifyHtml() {
     const tiles = VERIFY.map((v, i) => `<button class="vf" type="button" data-tile="${i}" aria-label="${TIER[i]} medal, verified on Windows, open full view">
       ${cv({ tier: i + 1, icon: v.icon, size: 112, wid: 'tier' + i })}<b style="color:${THEX[i]}">${TIER[i]}</b><small>${esc(v.badge)}</small><span class="ok">✓ rendered</span>
