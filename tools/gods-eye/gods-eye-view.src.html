@@ -1,0 +1,2036 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>God's Eye View</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#050505;--ink:#F2F2F2;--dim:#8f8f8f;--mute:#5a5a5a;--line:rgba(242,242,242,.16);
+  --acid:#8CFF2A;--acid2:#6EE600;--acidd:#102000;--red:#E61E3C;--paper:#d9d8d2;
+  --mono:'JetBrains Mono',ui-monospace,Consolas,monospace;--cond:'Barlow Condensed','Arial Narrow',sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--ink);overflow:hidden;font-family:var(--mono);-webkit-font-smoothing:antialiased}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+#hud{position:fixed;inset:0;pointer-events:none;font-size:11px;letter-spacing:.04em}
+#hud .pe{pointer-events:auto}
+.brand{position:absolute;left:16px;top:16px;display:flex;gap:10px;align-items:stretch}
+.brand .bar{width:26px;background:var(--acid);color:#050505;font-family:var(--cond);font-weight:800;font-size:15px;writing-mode:vertical-rl;transform:rotate(180deg);text-align:right;padding:6px 0;letter-spacing:.08em;line-height:26px}
+.brand h1{font-family:var(--cond);font-weight:800;font-size:34px;line-height:.9;letter-spacing:.01em;text-transform:uppercase}
+.brand .sub{color:var(--dim);margin-top:6px;font-size:10px;line-height:1.5;text-transform:uppercase}
+.brand .sub b{color:var(--ink);font-weight:600}
+.clock{position:absolute;right:16px;top:16px;text-align:right;text-transform:uppercase;line-height:1.55;color:var(--dim)}
+.clock .rec{color:var(--red);font-weight:700}
+.clock .big{font-family:var(--cond);font-size:26px;font-weight:700;color:var(--ink);letter-spacing:.02em}
+.tele{position:absolute;right:16px;top:104px;width:238px;border-top:1px solid var(--line);background:rgba(5,5,5,.62);backdrop-filter:blur(5px);padding:0 8px}
+.tele .row{display:grid;grid-template-columns:1fr auto;gap:6px;padding:6px 0;border-bottom:1px solid var(--line);align-items:baseline}
+.tele .k{color:var(--dim);text-transform:uppercase;font-size:10px}
+.tele .v{font-family:var(--cond);font-size:19px;font-weight:700;text-align:right;letter-spacing:.02em}
+.tele .v small{font-family:var(--mono);font-size:9px;color:var(--dim);font-weight:400;margin-left:4px}
+.tag{display:inline-block;font-size:8px;font-weight:700;padding:1px 3px;margin-left:5px;vertical-align:2px;letter-spacing:.06em}
+.t-live{background:var(--acid);color:#050505}.t-pc{background:var(--ink);color:#050505}.t-app{border:1px solid var(--ink);color:var(--ink);padding:0 2px}.t-sim{border:1px solid var(--mute);color:var(--dim);padding:0 2px}
+.apps{padding:6px 0;border-bottom:1px solid var(--line);color:var(--dim);font-size:10px;line-height:1.7;text-transform:uppercase}
+.apps i{font-style:normal;color:var(--ink)}
+.dock{position:absolute;left:16px;right:16px;bottom:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.grp{display:flex;flex-direction:column;gap:4px}
+.grp>.lab{color:var(--mute);font-size:9px;text-transform:uppercase;letter-spacing:.12em}
+.grp>.btns{display:flex;flex-wrap:wrap;gap:3px}
+button{font:inherit;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink);background:rgba(5,5,5,.72);border:1px solid var(--line);padding:7px 9px;cursor:pointer;backdrop-filter:blur(4px)}
+button:hover{border-color:var(--ink)}
+button.on{background:var(--ink);color:#050505;border-color:var(--ink)}
+button.xr{font-family:var(--cond);font-size:22px;font-weight:800;letter-spacing:.06em;padding:8px 18px 7px;border:1px solid var(--acid);color:var(--acid)}
+button.xr.on{background:var(--acid);color:#050505}
+button.th.on{background:#ff7a1a;border-color:#ff7a1a;color:#050505}
+button.off{text-decoration:line-through;color:var(--mute);border-style:dashed}
+button.lay.on{background:transparent;color:var(--acid);border-color:var(--acid)}
+.scale{position:absolute;left:16px;top:200px;color:var(--dim);text-transform:uppercase;font-size:10px;background:rgba(5,5,5,.55);backdrop-filter:blur(5px);padding:6px 8px 6px 0}
+.scale .num{font-family:var(--cond);font-weight:800;font-size:64px;line-height:.85;color:var(--ink);letter-spacing:-.01em}
+.scale .num small{font-size:20px;margin-left:4px;color:var(--dim);font-weight:600}
+.scale .rule{margin-top:8px;height:8px;border-left:1px solid var(--ink);border-right:1px solid var(--ink);border-bottom:1px solid var(--ink);width:120px;position:relative}
+.scale .lvl{margin-top:6px;color:var(--acid)}
+#tags{position:absolute;inset:0}
+#ret{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;display:none;pointer-events:none}
+#ret::before,#ret::after{content:"";position:absolute;background:var(--acid)}
+#ret::before{left:16px;top:0;width:1px;height:34px}#ret::after{top:16px;left:0;height:1px;width:34px}
+#ret b{position:absolute;left:26px;top:24px;white-space:nowrap;font-size:10px;line-height:14px;color:#050505;background:var(--acid);padding:1px 5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+#ret b em{font-style:normal;font-weight:400;margin-left:6px}
+.legend{display:flex;gap:10px;font-size:10px;text-transform:uppercase;letter-spacing:.08em;padding:7px 0}
+.legend .d{color:var(--acid)}.legend .u{color:var(--red)}
+.cut{position:absolute;pointer-events:none;transform:translate(-50%,-140%);white-space:nowrap;font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink);border:1px solid var(--ink);padding:1px 5px;background:rgba(5,5,5,.7)}
+.cut b{color:var(--acid);font-weight:700}.cut i{color:var(--red);font-style:normal;font-weight:700}
+.det{position:absolute;pointer-events:none}
+.det::before,.det::after,.det i::before,.det i::after{content:"";position:absolute;width:9px;height:9px;border-color:var(--acid);border-style:solid}
+.det::before{left:0;top:0;border-width:1px 0 0 1px}.det::after{right:0;top:0;border-width:1px 1px 0 0}
+.det i::before{left:0;bottom:0;border-width:0 0 1px 1px}.det i::after{right:0;bottom:0;border-width:0 1px 1px 0}
+.det span{position:absolute;left:0;top:-15px;white-space:nowrap;font-size:9px;line-height:13px;color:#050505;background:var(--acid);padding:0 4px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+.det span em{font-style:normal;font-weight:400;margin-left:6px}
+.det.hot::before,.det.hot::after,.det.hot i::before,.det.hot i::after{border-color:var(--ink)}
+.det.hot span{background:var(--ink)}
+.pile{position:absolute;pointer-events:none;transform:translate(-50%,-100%);text-align:center;white-space:nowrap}
+.pile .n{font-family:var(--cond);font-weight:800;font-size:30px;line-height:.9;color:var(--acid);text-shadow:0 0 12px rgba(140,255,42,.45)}
+.pile .n small{font-size:14px;margin-left:2px}
+.pile .k{font-size:9px;color:var(--ink);text-transform:uppercase;letter-spacing:.12em;margin-top:2px}
+#card{position:absolute;left:16px;top:300px;width:280px;border:1px solid var(--acid);background:rgba(5,5,5,.86);display:none;backdrop-filter:blur(6px)}
+#card .hd{background:var(--acid);color:#050505;font-family:var(--cond);font-weight:800;font-size:20px;padding:4px 8px;display:flex;justify-content:space-between;align-items:center}
+#card .hd button{background:#050505;color:var(--acid);border:0;padding:3px 7px;font-size:9px}
+#card .bd{padding:8px;line-height:1.65;font-size:10px;text-transform:uppercase}
+#card .bd .r{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line)}
+#card .bd .r b{font-weight:600;color:var(--ink);text-align:right}
+#card .bd .r span{color:var(--dim)}
+#card .hops{margin-top:8px;display:flex;flex-direction:column;gap:2px}
+#card .hop{color:var(--mute)}#card .hop.done{color:var(--dim)}#card .hop.now{color:var(--acid)}
+.hint{position:absolute;left:300px;right:330px;top:16px;text-align:center;color:var(--mute);font-size:9px;line-height:1.7;text-transform:uppercase;letter-spacing:.14em;pointer-events:none}@media(max-width:1100px){.hint{display:none}}
+#fps{position:absolute;right:16px;bottom:16px;color:var(--mute);font-size:9px}
+#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--cond);font-size:28px;font-weight:800;color:var(--acid);letter-spacing:.1em;background:#050505;z-index:5;text-transform:uppercase}
+@media (max-width:760px){
+  .brand h1{font-size:24px}.tele{display:none}.scale{top:118px}.scale .num{font-size:40px}
+  .hint{display:none}.clock .big{font-size:18px}#card{top:auto;bottom:190px;left:16px;right:16px;width:auto}
+  button{padding:6px 7px}button.xr{font-size:18px;padding:7px 12px}
+}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="boot">BOOTING BOARD // 0%</div>
+<div id="hud">
+  <div id="tags"></div>
+  <div class="brand">
+    <div class="bar">FLASH PROTOCOL</div>
+    <div>
+      <h1>God's Eye<br>View</h1>
+      <div class="sub">Strix Halo Mini-ITX <b>// bare board</b><br><span id="gpuName">Radeon 8060S</span><span class="tag t-pc">PC</span></div>
+    </div>
+  </div>
+  <div class="hint">F focus · dbl-click focus · scroll zoom to cursor · drag orbit around focus · right-drag pan · WASD move · arrows orbit · Q/E zoom · H home · click packet info · card FOLLOW · Esc close · X x-ray</div>
+  <div class="clock"><span class="rec">● REC</span> <span id="utc"></span><div class="big" id="coord">X 0 Y 0 Z 0</div><span id="camInfo"></span></div>
+  <div class="scale"><div class="num" id="vw">420<small>MM</small></div><div class="k">view width</div><div class="rule" id="rule"></div><div id="ruleLab">10 mm</div><div class="lvl" id="lvl">BOARD</div></div>
+  <div class="tele" id="tele">
+    <div class="row"><span class="k">Net ↓ now<span class="tag t-sim" id="gDown">SIM</span></span><span class="v" id="tDown">0<small>MB/s</small></span></div>
+    <div class="row"><span class="k">Today ↓<span class="tag t-pc" id="gToday">PC</span></span><span class="v" id="tToday">0<small>GB</small></span></div>
+    <div class="row"><span class="k">Today ↑<span class="tag t-pc" id="gUp">PC</span></span><span class="v" id="tUp">0<small>GB</small></span></div>
+    <div class="row"><span class="k">Peak day<span class="tag t-pc">PC</span></span><span class="v" id="tPeak">162.30<small>GB · 11-24</small></span></div>
+    <div class="row"><span class="k">Logical cores<span class="tag t-live">LIVE</span></span><span class="v" id="tCores">–</span></div>
+    <div class="row"><span class="k">Link rtt<span class="tag t-live">LIVE</span></span><span class="v" id="tRtt">–</span></div>
+    <div class="row"><span class="k">RAM in use<span class="tag t-pc" id="gRam">PC</span></span><span class="v" id="tRam">52<small>%</small></span></div>
+    <div class="row"><span class="k">APU temp<span class="tag t-sim">SIM</span></span><span class="v" id="tTemp">66<small>°C</small></span></div>
+    <div class="row"><span class="k">APU power<span class="tag t-sim">SIM</span></span><span class="v" id="tPow">0<small>W</small></span></div>
+    <div class="row"><span class="k">VRM phases<span class="tag t-sim">SIM</span></span><span class="v" id="tPh">14<small>/ 14</small></span></div>
+    <div class="row"><span class="k">Packets in view</span><span class="v" id="tPk">0</span></div>
+    <div class="apps" id="tApps">Top talkers <span class="tag t-pc">PC</span><br><i>claude</i> · <i>msedge</i> · <i>destiny2</i> · <i>parsecd</i> · <i>chrome</i> · <i>discord</i></div>
+  </div>
+  <div id="card"><div class="hd"><span id="cTitle">PKT</span><span><button class="pe" id="cFollow">FOLLOW</button> <button class="pe" id="cClose">CLOSE · ESC</button></span></div><div class="bd" id="cBody"></div></div>
+  <div class="dock">
+    <div class="grp"><div class="lab">Sensor</div><div class="btns">
+      <button class="pe xr" id="bX">X-RAY</button>
+      <button class="pe th" id="bT">Thermal</button>
+      <button class="pe" id="bG">Tags</button>
+    </div></div>
+    <div class="grp"><div class="lab">Data layers</div><div class="btns" id="layers"></div></div>
+    <div class="grp"><div class="lab">Direction</div><div class="legend"><span class="d">↓ in / read</span><span class="u">↑ out / write</span></div></div>
+    <div class="grp"><div class="lab">Fly to</div><div class="btns" id="jumps"></div></div>
+    <div class="grp"><div class="lab">Hide</div><div class="btns" id="hides"></div></div>
+    <div class="grp"><div class="lab">Time</div><div class="btns" id="speeds"></div></div>
+    <div class="grp"><div class="lab">GPU load</div><div class="btns" id="gpuq"></div></div>
+  </div>
+  <div id="ret"><b id="retT"></b></div>
+  <div id="fps"></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const V3 = THREE.Vector3;
+const $ = s => document.querySelector(s);
+try { await Promise.race([Promise.all(['800 40px "Barlow Condensed"', '700 40px "Barlow Condensed"', '600 20px "JetBrains Mono"', '700 20px "JetBrains Mono"', '500 20px "JetBrains Mono"'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 2500))]); } catch (e) {}
+const boot = (p) => { const b = $('#boot'); if (b) b.textContent = 'BOOTING BOARD // ' + p; };
+let SEED = 90210;
+const rnd = () => { SEED = (SEED * 16807) % 2147483647; return (SEED - 1) / 2147483646; };
+const rr = (a, b) => a + rnd() * (b - a);
+const ri = (a, b) => Math.floor(rr(a, b + 1));
+const pick = a => a[Math.floor(rnd() * a.length)];
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+/* ───────────── REAL DATA (snapshot from Rajhans's PC, read-only) ───────────── */
+const PC = {
+  gpu: 'AMD Radeon(TM) 8060S', driver: '32.0.32029.2010', build: '26300.9974',
+  todayDown: 59086854334, todayUp: 2950890115, peak: 162.30,
+  apps: [['claude', 5], ['msedge', 4], ['destiny2', 3], ['parsecd', 3], ['chrome', 2], ['discord', 2], ['system', 1]],
+  ram: [44, 61]
+};
+
+/* ───────────── renderer / scene ───────────── */
+const canvas = $('#gl');
+const renderer = new THREE.WebGLRenderer({canvas, antialias: false, powerPreference: 'high-performance'});
+const DPR = Math.min(window.devicePixelRatio || 1, 1.75);
+renderer.setPixelRatio(DPR);
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.shadowMap.enabled = false; /* no shadows, no reflections, no glints: flat product lighting + glow only */
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true; /* static scene: shadow pass only when something changes */
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const ANISO = renderer.capabilities.getMaxAnisotropy();
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x06080a);
+scene.fog = new THREE.FogExp2(0x06080a, 0.00085);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = null;
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.5, 6000);
+
+const hemi = new THREE.HemisphereLight(0xe4e9ee, 0x5a6068, 1.7); scene.add(hemi);
+scene.add(new THREE.AmbientLight(0xffffff, 1.0)); /* soft fill everywhere, no shadows */
+const key = new THREE.DirectionalLight(0xfff3e6, 1.9);
+key.position.set(-140, 300, 190); key.target.position.set(-30, 0, 0);
+key.castShadow = false; key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, {left: -210, right: 120, top: 130, bottom: -130, near: 50, far: 800});
+key.shadow.bias = -0.0004; key.shadow.normalBias = 0.12;
+scene.add(key, key.target);
+const rim = new THREE.DirectionalLight(0xc4d2de, .4); rim.position.set(160, 120, -260); scene.add(rim);
+const low = new THREE.DirectionalLight(0xffffff, 0.25); low.position.set(200, 40, 220); scene.add(low);
+
+/* ───────────── global sensor uniforms + material patch ───────────── */
+const G = {uXr: {value: 0}, uTh: {value: 0}, uTime: {value: 0}};
+const IRON = `vec3 ironbow(float t){t=clamp(t,0.,1.);
+ vec3 a=vec3(0.02,0.0,0.10),b=vec3(0.32,0.0,0.52),c=vec3(0.86,0.08,0.30),d=vec3(1.0,0.52,0.0),e=vec3(1.0,0.96,0.62);
+ if(t<.15)return mix(a,b,t/.15); if(t<.38)return mix(b,c,(t-.15)/.23); if(t<.62)return mix(c,d,(t-.38)/.24); return mix(d,e,min(1.,(t-.62)/.3));}`;
+const MATS = [];
+function patch(mat, o = {}) {
+  const U = {uMet: {value: o.pcb ? 2 : (mat.metalness > .5 ? 1 : 0)}, uShell: {value: o.shell ? 1 : 0}, uFade: o.fade || {value: 1}, uTempU: {value: o.temp ?? 32}, uXT: {value: o.xtex ? 1 : 0}, uDecal: {value: o.decal ? 1 : 0}};
+  mat.userData.U = U; mat.userData.o = o;
+  if (mat.metalness > .5 && mat.color) mat.color.multiplyScalar(.8);
+  if (mat.color && !mat.map) { const hl = {}; mat.color.getHSL(hl); if (hl.l < .24) mat.color.setHSL(hl.h, hl.s * .7, .2 + hl.l * .5); } mat.metalness = 0; mat.roughness = 1; if ('envMapIntensity' in mat) mat.envMapIntensity = 0;
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, G, U);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aTemp;\nvarying float vTemp;\nvarying vec3 vWP;\nuniform float uTempU;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vTemp = aTemp > 0.5 ? aTemp : uTempU;
+        vec4 wq = vec4(transformed,1.0);
+        #ifdef USE_INSTANCING
+          wq = instanceMatrix * wq;
+        #endif
+        vWP = (modelMatrix * wq).xyz;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uXr,uTh,uTime,uShell,uXT,uDecal,uMet; uniform float uFade; varying float vTemp; varying vec3 vWP;
+        ${IRON}`)
+      .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+        vec3 nn = normalize(normal); vec3 vv = normalize(vViewPosition);
+        float ndv = abs(dot(nn, vv)); float rimv = pow(1.0-ndv, 2.6);
+        float n1 = fract(sin(dot(floor(vWP.xz*1.5), vec2(12.9898,78.233)))*43758.5453);
+        float hf = (uShell > .5 || vWP.y > 14.0) ? 0.0 : 26.0*exp(-dot(vWP.xz,vWP.xz)/900.0) + 18.0*exp(-((vWP.x+55.0)*(vWP.x+55.0)*0.6 + vWP.z*vWP.z*0.12)/420.0) + 10.0*exp(-((vWP.x+30.0)*(vWP.x+30.0)*.15+(vWP.z-58.0)*(vWP.z-58.0))/260.0);
+        vec3 th = ironbow((max(vTemp, 28.0 + hf*.9) + hf*.35 - 30.0)/46.0 + (n1-.5)*0.015 + 0.01*sin(uTime*1.7+vWP.x*0.05)) * (0.62 + 0.38*ndv);
+        vec3 col = gl_FragColor.rgb;
+        { float pxw = max(length(dFdx(vWP)), length(dFdy(vWP)));
+          float mA = smoothstep(.03, .006, pxw), mB = smoothstep(.003, .0005, pxw);
+          if (mA > 0.) {
+            vec3 q1 = floor(vWP*55.), q2 = floor(vWP*520.);
+            float h1 = fract(sin(dot(q1, vec3(12.9898,78.233,37.719)))*43758.5453), h2 = fract(sin(dot(q2, vec3(12.9898,78.233,37.719)))*43758.5453);
+            float mic = 1. + (h1-.5)*.16*mA + (h2-.5)*.24*mB;
+            if (uMet > 1.5) { float wv = sin(vWP.x*31.4)*sin(vWP.z*31.4); mic += wv*.07*mA + step(.93, h1)*.25*mA; }
+            else if (uMet > .5) { float br = fract(sin(floor(vWP.x*260.)*91.7 + floor(vWP.y*7.))*43758.5453); mic += (br-.5)*.2*mA + step(.985, h2)*.5*mB; }
+            else { mic += step(.97, h2)*.35*mB - step(h1, .03)*.2*mA; }
+            col *= mic; } }
+        col = mix(col, th, uTh*(1.0-uDecal));
+        vec3 xr = vec3(0.50,0.60,0.66) * (0.02 + rimv*0.42);
+        xr += diffuseColor.rgb * uXT * 2.2;
+        col = mix(col, xr, uXr * (uShell > .5 ? 1.0 : .5));
+        gl_FragColor.rgb = col;
+        float al = gl_FragColor.a * uFade;
+        al = mix(al, al * (uShell > .5 ? (0.05 + rimv*0.5) : 1.0), uXr);
+        al *= mix(1.0, 1.0 - uXr, uDecal);
+        gl_FragColor.a = al;`);
+  };
+  mat.customProgramCacheKey = () => 'pt' + (o.shell ? 1 : 0) + (o.xtex ? 1 : 0) + (o.decal ? 1 : 0);
+  if (o.shell || o.fade || o.decal) { mat.transparent = true; }
+  MATS.push(mat);
+  return mat;
+}
+const std = (c, r = .5, m = 0, o = {}) => patch(new THREE.MeshStandardMaterial({color: c, roughness: r, metalness: m, ...(o.p || {})}), o);
+
+/* ───────────── instancing helper ───────────── */
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new V3(), _s = new V3(), _c = new THREE.Color();
+class Inst {
+  constructor(geom, mat, cap, o = {}) {
+    this.g = geom.clone();
+    this.t = new Float32Array(cap);
+    this.g.setAttribute('aTemp', new THREE.InstancedBufferAttribute(this.t, 1));
+    this.m = new THREE.InstancedMesh(this.g, mat, cap);
+    this.m.count = 0; this.cap = cap;
+    this.m.castShadow = o.cast ?? true; this.m.receiveShadow = o.recv ?? true;
+    this.m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
+    this.comp = new Int16Array(cap).fill(-1);
+    (o.parent || scene).add(this.m);
+    if (o.pick) PICK.push(this);
+  }
+  add(x, y, z, sx, sy, sz, col = 0xffffff, temp = 30, ry = 0, rx = 0, rz = 0, comp = -1) {
+    const i = this.m.count; if (i >= this.cap) { console.warn('Inst full', this.cap); return -1; }
+    _e.set(rx, ry, rz); _q.setFromEuler(_e);
+    _m.compose(_p.set(x, y, z), _q, _s.set(sx, sy, sz));
+    this.m.setMatrixAt(i, _m); _c.set(col); this.m.setColorAt(i, _c); this.t[i] = temp; this.comp[i] = comp;
+    this.m.count++; return i;
+  }
+  /* box with bottom at y0 */
+  box(x, z, w, d, h, y0, col, temp, ry = 0, comp = -1) { return this.add(x, y0 + h / 2, z, w, h, d, col, temp, ry, 0, 0, comp); }
+  done() { this.m.instanceMatrix.needsUpdate = true; this.m.instanceColor.needsUpdate = true; this.g.attributes.aTemp.needsUpdate = true; this.m.computeBoundingSphere(); }
+}
+const PICK = [];
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+const CYL = new THREE.CylinderGeometry(.5, .5, 1, 20);
+const CYL8 = new THREE.CylinderGeometry(.5, .5, 1, 8);
+const RBOX = new RoundedBoxGeometry(1, 1, 1, 2, .12);
+
+/* ───────────── canvas helpers ───────────── */
+function cv(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
+function tex(c, srgb = true) { const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return t; }
+const COND = "'Barlow Condensed','Arial Narrow',sans-serif", MONO = "'JetBrains Mono',Consolas,monospace";
+
+/* ───────────── LAYOUT (mm, board centre = origin, rear I/O at z=-85) ───────────── */
+const COMPS = [];
+function C(o) { o.idx = COMPS.length; o.y0 = o.y0 || 0; COMPS.push(o); return o; }
+const APU = C({id: 'apu', ref: 'U1', name: 'APU · Ryzen AI Max+ 395', x: 0, z: 0, w: 46, d: 38, h: 1.25, temp: 66, tag: 1, jump: 'APU'});
+const IOD = C({id: 'iod', ref: 'U1·IOD', name: 'IOD · Radeon 8060S · 40 CU', x: -8, z: 0, w: 20.5, d: 15, h: .75, y0: 1.25, temp: 71, tag: 1});
+const CCD0 = C({id: 'ccd0', ref: 'U1·CCD0', name: 'CCD0 · 8× Zen 5', x: 12.6, z: -5.5, w: 10.2, d: 6.6, h: .75, y0: 1.25, temp: 74, tag: 1});
+const CCD1 = C({id: 'ccd1', ref: 'U1·CCD1', name: 'CCD1 · 8× Zen 5', x: 12.6, z: 5.5, w: 10.2, d: 6.6, h: .75, y0: 1.25, temp: 70, tag: 1});
+const MEM = [];
+[-21.75, -7.25, 7.25, 21.75].forEach((x, i) => [-34, 34].forEach((z, j) => MEM.push(C({id: 'm' + (i * 2 + j), ref: 'U' + (2 + i * 2 + j), name: (i == 0 && j == 0) ? 'LPDDR5X-8000 · 8 × 16 GB = 128 GB' : 'LPDDR5X-8000 · 16 GB', x, z, w: 12.4, d: 15, h: 1.0, temp: 54 + rnd() * 3, tag: (i == 0 && j == 0) ? 1 : 0, jump: (i == 0 && j == 0) ? 'MEMORY' : null}))));
+const CHOKES = [], STAGES = [];
+for (let i = 0; i < 7; i++) {
+  const z = -30 + i * 10;
+  CHOKES.push(C({id: 'l' + i, ref: 'L' + (1 + i), name: 'Choke 0.15 µH', x: -45.5, z, w: 8, d: 8, h: 5, temp: 61, kind: 'choke'}));
+  CHOKES.push(C({id: 'l' + (i + 7), ref: 'L' + (8 + i), name: 'Choke 0.15 µH', x: -62, z, w: 8, d: 8, h: 5, temp: 60, kind: 'choke'}));
+  STAGES.push(C({id: 'q' + i, ref: 'Q' + (1 + i), name: 'Smart power stage 70 A', x: -54.5, z, w: 5, d: 6, h: .9, temp: 79, kind: 'stage'}));
+  STAGES.push(C({id: 'q' + (i + 7), ref: 'Q' + (8 + i), name: 'Smart power stage 70 A', x: -70.5, z, w: 5, d: 6, h: .9, temp: 77, kind: 'stage'}));
+}
+CHOKES[0].tag = 1; CHOKES[0].name = 'VRM · 14 phases'; CHOKES[0].jump = 'VRM';
+const PWM = C({id: 'pwm', ref: 'U40', name: 'PWM controller', x: -40, z: -48, w: 5, d: 5, h: .8, temp: 52, tag: 1});
+const LAN = C({id: 'lan', ref: 'U20', name: 'LAN · RTL8126 5GbE', x: 10, z: -55, w: 8, d: 8, h: .85, temp: 58, tag: 1, jump: 'LAN'});
+const XTAL = C({id: 'xtal', ref: 'Y2', name: 'Crystal 25 MHz', x: 20, z: -55, w: 3.2, d: 2.5, h: .8, temp: 40});
+const WIFI = C({id: 'wifi', ref: 'M2_W', name: 'Wi-Fi 7 · M.2 2230', x: 51, z: -55, w: 22, d: 30, h: 3.0, temp: 52, tag: 1, jump: 'WI-FI'});
+const EC = C({id: 'ec', ref: 'U30', name: 'EC · IT5571E', x: 37.5, z: 12, w: 9, d: 9, h: 1.1, temp: 46, tag: 1});
+const BIOS = C({id: 'bios', ref: 'U31', name: 'BIOS · 32 MB SPI flash', x: 38, z: -14, w: 5, d: 6, h: 1.5, temp: 40, tag: 1});
+const CODEC = C({id: 'codec', ref: 'U50', name: 'Audio · ALC897', x: -74, z: -42, w: 6, d: 6, h: .9, temp: 44, tag: 1});
+const SSD1 = C({id: 'ssd1', ref: 'M2_1', name: 'NVMe SSD · 2 TB · PCIe 4.0 ×4', x: -30, z: 58, w: 80, d: 22, h: 2.4, y0: 3.2, temp: 58, tag: 1, jump: 'SSD'});
+const SSD2 = C({id: 'ssd2', ref: 'M2_2', name: 'NVMe SSD 2 · 1 TB', x: 57, z: 40, w: 22, d: 80, h: 2.4, y0: 3.2, temp: 49, tag: 1});
+const ATX = C({id: 'atx', ref: 'J1', name: 'ATX 24-pin', x: -79, z: 16, w: 10, d: 52, h: 9.6, temp: 38, tag: 1});
+const EPS = C({id: 'eps', ref: 'J2', name: 'EPS 8-pin 12 V', x: -66, z: -58, w: 8.6, d: 18.6, h: 9.6, temp: 40, tag: 1});
+const BAT = C({id: 'bat', ref: 'BT1', name: 'CMOS · CR2032', x: 28, z: 62, w: 20, d: 20, h: 3.2, temp: 30, tag: 1});
+const FANH = C({id: 'fanh', ref: 'J10', name: 'CPU_FAN 4-pin', x: -35, z: -62, w: 10, d: 5.6, h: 6.5, temp: 34});
+const SYSF = C({id: 'sysf', ref: 'J11', name: 'SYS_FAN', x: 78, z: -30, w: 5.6, d: 10, h: 6.5, temp: 32});
+const USBH = C({id: 'usbh', ref: 'J12', name: 'USB 2.0 header', x: 78, z: 4, w: 5.6, d: 12.5, h: 8.8, temp: 31});
+const FPH = C({id: 'fph', ref: 'J13', name: 'Front panel', x: 78, z: 30, w: 5.6, d: 12.5, h: 8.8, temp: 31});
+const FUSBC = C({id: 'fusbc', ref: 'J14', name: 'Front USB-C header', x: 78, z: 58, w: 7, d: 13, h: 7, temp: 33});
+/* rear I/O */
+const IOZ = -85;
+const PORTS = [
+  C({id: 'aud', ref: 'J30', name: 'Audio 3.5 mm', x: -76, z: IOZ + 6, w: 8, d: 14, h: 7, kind: 'audio', temp: 30}),
+  C({id: 'usba1', ref: 'J31', name: 'USB-A 10 Gbps ×2', x: -63, z: IOZ + 8.5, w: 14, d: 17, h: 15, kind: 'usba', temp: 32}),
+  C({id: 'usb4', ref: 'J32', name: 'USB4 40 Gbps ×2', x: -48.5, z: IOZ + 4, w: 9.2, d: 8, h: 9, kind: 'usbc', temp: 36, tag: 1, jump: 'USB4'}),
+  C({id: 'hdmi', ref: 'J33', name: 'HDMI 2.1', x: -33.5, z: IOZ + 6, w: 15.2, d: 12, h: 6, kind: 'hdmi', temp: 31}),
+  C({id: 'dp', ref: 'J34', name: 'DisplayPort 2.1 ×2', x: -13.5, z: IOZ + 7.5, w: 17, d: 15, h: 13.5, kind: 'dp', temp: 33, tag: 1}),
+  C({id: 'rj45', ref: 'J35', name: 'RJ45 · 5GbE', x: 8, z: IOZ + 10.5, w: 16, d: 21, h: 13.5, kind: 'rj45', temp: 36, tag: 1, jump: 'ETHERNET'}),
+  C({id: 'usba2', ref: 'J36', name: 'USB-A 10 Gbps ×2', x: 26, z: IOZ + 8.5, w: 14, d: 17, h: 15, kind: 'usba', temp: 32})
+];
+const RJ45 = PORTS[5], USB4 = PORTS[2], DP = PORTS[4];
+const SMA = [C({id: 'sma1', ref: 'ANT1', name: 'Wi-Fi antenna', x: 40, z: IOZ - 2, w: 6.5, d: 8, h: 6.5, y0: 4, kind: 'sma', temp: 28}), C({id: 'sma2', ref: 'ANT2', name: 'Wi-Fi antenna', x: 52, z: IOZ - 2, w: 6.5, d: 8, h: 6.5, y0: 4, kind: 'sma', temp: 28})];
+const HOLES = [[-79, -62], [79, -62], [-79, 79], [79, 79]];
+const PSU = C({id: 'psu', ref: 'PS1', name: 'PSU · Flex-ATX 400 W', x: -138, z: 0, w: 82, d: 150, h: 40.5, y0: -7, temp: 44, tag: 1, jump: 'PSU', off: 1});
+const COOLER = C({id: 'cooler', ref: 'HS1', name: 'Cooler · 120 mm · 4 heatpipes', x: 0, z: 0, w: 120, d: 120, h: 68, y0: 2, temp: 45, tag: 1, off: 1});
+/* keep-out list for passives */
+const KEEP = COMPS.filter(c => !c.off && !['iod', 'ccd0', 'ccd1', 'sma1', 'sma2'].includes(c.id)).map(c => [c.x - c.w / 2 - 1, c.z - c.d / 2 - 1, c.x + c.w / 2 + 1, c.z + c.d / 2 + 1]);
+HOLES.forEach(([x, z]) => KEEP.push([x - 5, z - 5, x + 5, z + 5]));
+KEEP.push([-72, 46, -64, 70], [46, -3, 68, 4]); /* m.2 connectors */
+KEEP.push([-41.5, -36, -22.5, 36]); for (let i = 0; i < 7; i++) KEEP.push([-63, -30 + i * 10 + 3.6, -41, -30 + i * 10 + 6.4]); /* Vcore plane + phase lanes stay clear */
+KEEP.push([29.5, 11.5, 32.5, 48.5], [33.5, 45.5, 38, 53], [33, 49.5, 44.5, 52.5], [19, 11.5, 31, 14.5]); /* RTC / VBAT route */
+const free = (x, z, m = 0) => !KEEP.some(k => x > k[0] - m && x < k[2] + m && z > k[1] - m && z < k[3] + m);
+
+/* ───────────── PCB texture ───────────── */
+const PX = 4096, S = PX / 170;
+const P = v => (v + 85) * S;
+const [cuC, cuG] = cv(PX, PX); cuG.fillStyle = "#000"; cuG.fillRect(0, 0, PX, PX); cuG.lineCap = "round";
+function drawPCB() {
+  const [c, g] = cv(PX, PX);
+  g.fillStyle = '#1d2629'; g.fillRect(0, 0, PX, PX);
+  /* copper planes under mask */
+  g.fillStyle = '#212b2e';
+  for (let i = 0; i < 26; i++) { const x = rr(-85, 60), z = rr(-85, 60); g.fillRect(P(x), P(z), rr(15, 50) * S, rr(10, 40) * S); }
+  /* plane hatch around VRM */
+  g.fillStyle = '#24302f'; g.fillRect(P(-76), P(-36), 40 * S, 72 * S);
+  g.lineCap = 'round';
+  const trace = (pts, w = .12, col = '#33433f') => { [[g, col], [cuG, '#fff']].forEach(([G2, cc]) => { G2.strokeStyle = cc; G2.lineWidth = w * S; G2.beginPath(); pts.forEach(([x, z], i) => i ? G2.lineTo(P(x), P(z)) : G2.moveTo(P(x), P(z))); G2.stroke(); }); };
+  const via = (x, z, r = .3) => { cuG.fillStyle = '#fff'; cuG.beginPath(); cuG.arc(P(x), P(z), r * S, 0, 7); cuG.fill(); g.fillStyle = '#45534f'; g.beginPath(); g.arc(P(x), P(z), r * S, 0, 7); g.fill(); g.fillStyle = '#141a1c'; g.beginPath(); g.arc(P(x), P(z), r * .45 * S, 0, 7); g.fill(); };
+  /* random routed traces with 45° bends */
+  const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1], [.707, .707], [-.707, .707], [.707, -.707], [-.707, -.707]];
+  for (let i = 0; i < 1500; i++) {
+    let x = rr(-84, 84), z = rr(-84, 84); const pts = [[x, z]]; let d = ri(0, 7);
+    for (let k = 0; k < ri(2, 5); k++) { const L = rr(1.5, 9); x += dirs[d][0] * L; z += dirs[d][1] * L; pts.push([x, z]); d = (d + pick([1, 7, 0, 2, 6])) % 8; }
+    trace(pts, pick([.1, .12, .15, .2, .35]));
+    if (rnd() < .6) via(pts[pts.length - 1][0], pts[pts.length - 1][1], .25);
+    if (rnd() < .3) via(pts[0][0], pts[0][1], .25);
+  }
+  /* memory buses with length-matching serpentines: APU edge → each LPDDR5X */
+  MEM.forEach(m => {
+    const s = Math.sign(m.z), zA = s * 19.5, zB = m.z - s * 7.6;
+    for (let k = 0; k < 34; k++) {
+      const x = m.x - 5.6 + k * .34, xa = x * .82 + m.x * .18 * 0 + (x - m.x) * .0;
+      const pts = [[x, zA]], mid = (zA + zB) / 2, meander = (k % 3 === 0);
+      if (meander) {
+        const amp = .12 + (k % 5) * .03; let z = zA + s * 1.2; pts.push([x, z]);
+        while (s * (mid + s * 1.5 - z) > 0) { pts.push([x + amp, z]); z += s * .18; pts.push([x + amp, z]); pts.push([x - amp * 0, z]); z += s * .18; pts.push([x, z]); }
+      }
+      pts.push([x, zB]); trace(pts, .09, '#1f2a2d');
+    }
+  });
+  /* BGA via fields peeking out of the APU + memory */
+  for (let x = -22; x <= 22; x += 1) for (const z of [-19.6, 19.6]) via(x, z, .18);
+  MEM.forEach(m => { for (let x = -6; x <= 6; x += .8) for (const dz of [-7.9, 7.9]) via(m.x + x, m.z + dz, .15); });
+  /* stitching vias along edges */
+  for (let t = -82; t <= 82; t += 2.4) { via(t, -83.2, .3); via(t, 83.2, .3); via(-83.2, t, .3); via(83.2, t, .3); }
+  /* VRM wide copper to APU */
+  /* pads under parts */
+  const pad = (x, z, w, d) => { g.fillStyle = '#6b6e69'; g.fillRect(P(x - w / 2), P(z - d / 2), w * S, d * S); };
+  COMPS.forEach(cpt => { if (cpt.off || cpt.y0 > 0.5) return; if (cpt.kind === 'choke') { pad(cpt.x - 3.2, cpt.z, 2, 6); pad(cpt.x + 3.2, cpt.z, 2, 6); } });
+  /* silkscreen */
+  const silk = '#e8e7e0';
+  g.strokeStyle = silk; g.fillStyle = silk; g.lineWidth = .14 * S;
+  COMPS.forEach(cpt => {
+    if (cpt.off || ['iod', 'ccd0', 'ccd1'].includes(cpt.id) || cpt.kind === 'sma') return;
+    const m = .7; g.strokeRect(P(cpt.x - cpt.w / 2 - m), P(cpt.z - cpt.d / 2 - m), (cpt.w + 2 * m) * S, (cpt.d + 2 * m) * S);
+    g.beginPath(); g.arc(P(cpt.x - cpt.w / 2 - m - .8), P(cpt.z - cpt.d / 2 - m - .8), .35 * S, 0, 7); g.fill();
+    g.font = `600 ${1.3 * S}px ${MONO}`; g.textBaseline = 'bottom';
+    g.fillText(cpt.ref, P(cpt.x - cpt.w / 2 - m), P(cpt.z - cpt.d / 2 - m - .3));
+  });
+  const lab = (t, x, z, sz = 2, rot = 0, font = MONO, wt = 600) => { g.save(); g.translate(P(x), P(z)); g.rotate(rot); g.font = `${wt} ${sz * S}px ${font}`; g.textBaseline = 'middle'; g.fillText(t, 0, 0); g.restore(); };
+  lab('CPU_FAN', -40, -57.6, 1.5); lab('SYS_FAN', 74, -36.5, 1.4); lab('USB2_1', 72, 4, 1.4, -Math.PI / 2); lab('F_PANEL', 72, 32, 1.4, -Math.PI / 2);
+  lab('M2_1  PCIe 4.0 x4  2280', -62, 71.8, 1.6); lab('M2_2  PCIe 4.0 x4', 70.5, 12, 1.4, -Math.PI / 2);
+  lab('WIFI  M.2 E-KEY', 41, -38.2, 1.4); lab('ATX_PWR', -84, -12.5, 1.4); lab('EPS_12V', -71, -69.5, 1.4); lab('BAT1  CR2032  +', 18.5, 74.2, 1.5);
+  lab('STRIX HALO ITX', 22, 79, 3.6, 0, COND, 800); lab('REV 1.02  //  2025-48  //  MADE FOR THE BOARD CITY', 22, 82.3, 1.15);
+  lab('⚠ HOT SURFACE', -46, 41.5, 1.4); lab('CLR_CMOS', 62, -78, 1.3); lab('LAN 5G', 2, -60, 1.2);
+  /* tiny passive refs drawn later with passive placement */
+  /* mounting holes */
+  HOLES.forEach(([x, z]) => { g.fillStyle = '#c9a24a'; g.beginPath(); g.arc(P(x), P(z), 3.5 * S, 0, 7); g.fill(); g.fillStyle = '#0a0a0a'; g.beginPath(); g.arc(P(x), P(z), 1.6 * S, 0, 7); g.fill(); for (let a = 0; a < 8; a++) via(x + Math.cos(a * .785) * 2.6, z + Math.sin(a * .785) * 2.6, .2); });
+  /* board outline */
+  g.strokeStyle = '#1b2224'; g.lineWidth = 1.2 * S; g.strokeRect(0, 0, PX, PX);
+  return [c, g, pad, lab, trace, via];
+}
+
+/* ───────────── chip marking textures ───────────── */
+function chipTex(lines, o = {}) {
+  const W = o.w || 512, H = o.h || 512; const [c, g] = cv(W, H);
+  g.fillStyle = o.bg || '#34383d'; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(255,255,255,${rnd() * .025})`; g.fillRect(rnd() * W, rnd() * H, 2, 2); }
+  g.fillStyle = o.ink || '#d2d6da'; g.textBaseline = 'top';
+  let y = H * .16;
+  lines.forEach((l, i) => { let sz = (i === 0 ? (o.s0 || .14) : (o.s || .085)) * H; const fnt = s2 => `${i === 0 ? 700 : 500} ${s2}px ${i === 0 && o.cond ? COND : MONO}`; g.font = fnt(sz); const mw = g.measureText(l).width; if (mw > W * .82) { sz *= W * .82 / mw; g.font = fnt(sz); } g.fillText(l, W * .1, y); y += sz * 1.3; });
+  g.beginPath(); g.arc(W * .08, H * .9, H * .035, 0, 7); g.fill();
+  if (o.dm) { const s = H * .2, x0 = W * .74, y0 = H * .68; for (let a = 0; a < 10; a++) for (let b = 0; b < 10; b++) if (rnd() < .5 || a == 0 || b == 9) g.fillRect(x0 + a * s / 10, y0 + b * s / 10, s / 10, s / 10); }
+  return tex(c);
+}
+const CHIPS = {
+  lpddr: chipTex(['SAMSUNG', 'K3KL9L90DM-MGCU', '2440 · LPDDR5X', 'JWB7Q2Y4  128Gb'], {w: 420, h: 512, dm: 1}),
+  rtl: chipTex(['REALTEK', 'RTL8126-CG', 'P8L62G1', 'GG24 TAIWAN'], {dm: 0}),
+  ec: chipTex(['ITE', 'IT5571E-128', '2421-CXA', 'L45H1B'], {}),
+  bios: chipTex(['W25Q256', 'JVEQ 2412', 'WINBOND'], {s0: .16}),
+  alc: chipTex(['REALTEK', 'ALC897', '9F21K3G', 'GG21'], {}),
+  pwm: chipTex(['XDPE', '1A2G5C', '4213'], {}),
+  stage: chipTex(['TDA', '21535', '70A'], {s0: .2, s: .16}),
+  ctrl: chipTex(['PHISON', 'PS5027-E27T', 'GEN4 NVMe', '2438-A1'], {dm: 1}),
+  nand: chipTex(['KIOXIA', 'BiCS8 218L', 'TLC 1 TB', 'TH58LKT1V24'], {w: 512, h: 380}),
+  dram: chipTex(['NANYA', 'NT6AN512T32', 'LPDDR4'], {}),
+  choke: chipTex(['R15', '0.15µH', '·'], {bg: '#3a3c3e', ink: '#c9c9c4', s0: .26, s: .14}),
+  shield: chipTex(['Wi-Fi 7 · BT 5.4', 'MT7925B22M', '2×2 · 320 MHz', 'IC: 4100A-MT7925', 'CMIIT ID: 2024AJ1337'], {bg: '#b6b8ba', ink: '#2b2e31', s0: .11, s: .075})
+};
+
+/* die floorplans (visible in X-RAY through the silicon) */
+function dieTex(kind) {
+  const W = 2048, H = kind === 'iod' ? 1499 : 1325; const [c, g] = cv(W, H);
+  const TW = 1024, TH = Math.round(1024 * H / W), ts = TW / W; const [tc, tg] = cv(TW, TH); tg.fillStyle = '#000'; tg.fillRect(0, 0, TW, TH);
+  const blocks = [];
+  const T = (x, y, w, h, v) => { tg.fillStyle = `rgb(${v},${v},${v})`; tg.fillRect(x * ts, y * ts, w * ts, h * ts); };
+  g.fillStyle = '#0b0f14'; g.fillRect(0, 0, W, H);
+  const sram = (x, y, w, h, col, name, tv = 128) => { g.fillStyle = col; g.fillRect(x, y, w, h); g.fillStyle = 'rgba(0,0,0,.35)'; for (let i = 0; i < w; i += 6) g.fillRect(x + i, y, 2, h); for (let j = 0; j < h; j += 22) g.fillRect(x, y + j, w, 3); T(x, y, w, h, tv); if (name) blocks.push({name, x, y, w, h, t: tv === 128 ? 'SRAM' : 'PHY'}); };
+  const logic = (x, y, w, h, col, name) => { g.fillStyle = col; g.fillRect(x, y, w, h); for (let i = 0; i < w * h / 900; i++) { g.fillStyle = `rgba(${150 + rnd() * 100},${150 + rnd() * 100},255,${rnd() * .12})`; g.fillRect(x + rnd() * w, y + rnd() * h, rnd() * 26, rnd() * 26); } T(x, y, w, h, 255); if (name) blocks.push({name, x, y, w, h, t: 'LOGIC'}); };
+  const lbl = (t, x, y, s = 26) => { g.fillStyle = 'rgba(140,255,42,.85)'; g.font = `700 ${s}px ${MONO}`; g.fillText(t, x, y); };
+  if (kind === 'iod') {
+    for (let i = 0; i < 16; i++) sram(60 + i * 122, 18, 110, 70, '#3e3424', 'LPDDR5X PHY ch' + i, 64);
+    for (let se = 0; se < 2; se++) for (let i = 0; i < 20; i++) {
+      const n = se * 20 + i, cx = 120 + (i % 10) * 118, cy = 110 + se * 420 + Math.floor(i / 10) * 190;
+      logic(cx, cy, 108, 176, '#1d2a52', 'CU' + n + ' · 2× SIMD32'); sram(cx + 8, cy + 120, 92, 48, '#2a3d6e', 'CU' + n + ' · VGPR + LDS');
+      lbl('CU' + n, cx + 6, cy + 8, 18);
+    }
+    sram(1340, 110, 560, 380, '#243a45', 'Infinity Cache 32 MB'); lbl('INFINITY CACHE 32 MB', 1350, 140);
+    logic(1340, 520, 260, 320, '#3a2448', 'XDNA 2 NPU'); for (let a = 0; a < 4; a++) for (let b = 0; b < 8; b++) { g.fillStyle = '#5b3a72'; g.fillRect(1352 + a * 62, 534 + b * 38, 54, 30); } lbl('XDNA 2 · 32 TILES', 1350, 860, 22);
+    logic(1620, 520, 280, 150, '#2c3b2a', 'Media engine'); lbl('MEDIA', 1630, 540, 22);
+    logic(1620, 690, 280, 150, '#3b352a', 'Display engine'); lbl('DISPLAY', 1630, 710, 22);
+    logic(120, 960, 1180, 160, '#2f2f38', 'Data fabric · memory ctrl ×16'); lbl('DATA FABRIC · MEMORY CTRL ×16', 140, 990);
+    for (let i = 0; i < 16; i++) sram(60 + i * 122, H - 120, 110, 90, '#3e3424', 'LPDDR5X PHY ch' + (16 + i), 64);
+    lbl('LPDDR5X PHY · 256-BIT', 70, H - 160, 22);
+    logic(1340, 880, 560, 240, '#24343a', 'PCIe 4.0 · USB4 · SoC IO'); lbl('PCIe 4.0 · USB4 · SOC IO', 1350, 900, 22);
+    for (let i = 0; i < 18; i++) sram(W - 50, 80 + i * 70, 36, 60, '#3e3424', 'IO PHY', 64);
+  } else {
+    for (let k = 0; k < 8; k++) {
+      const col = k % 4, row = Math.floor(k / 4); const x = 60 + col * 250 + (col > 1 ? 440 : 0), y = 60 + row * 600;
+      logic(x, y, 230, 360, '#203457', 'Zen 5 core ' + k); sram(x, y + 370, 230, 160, '#304a7a', 'Core ' + k + ' · L2 1 MB'); lbl('ZEN5 C' + k, x + 10, y + 12, 22); lbl('L2 1M', x + 10, y + 380, 18);
+      logic(x + 20, y + 60, 90, 120, '#2a4870', 'Core ' + k + ' · FPU / AVX-512'); logic(x + 120, y + 60, 90, 180, '#334f3e', 'Core ' + k + ' · int + load/store');
+    }
+    sram(570, 60, 420, H - 120, '#25404a', 'L3 cache 32 MB'); lbl('L3 32 MB', 600, H / 2 - 20, 30);
+    for (let i = 0; i < 6; i++) sram(W - 60, 100 + i * 180, 40, 150, '#3e3424', 'GMI link PHY', 64);
+  }
+  g.strokeStyle = 'rgba(140,255,42,.25)'; g.lineWidth = 3; g.strokeRect(4, 4, W - 8, H - 8);
+  const t2 = new THREE.CanvasTexture(tc); t2.minFilter = THREE.NearestFilter; t2.magFilter = THREE.NearestFilter; t2.generateMipmaps = false;
+  return {tex: tex(c), type: t2, blocks, W, H};
+}
+
+/* Marathon-style decals */
+function decal(W, H, fn) { const [c, g] = cv(W, H); fn(g, W, H); return tex(c); }
+function ticks(g, x, y, w, n, h1, h2, col) { g.fillStyle = col; for (let i = 0; i <= n; i++) g.fillRect(x + i * w / n, y, 2, i % 5 ? h1 : h2); }
+function barcode(g, x, y, w, h, col) { g.fillStyle = col; let t = 0; while (t < w) { const bw = pick([2, 3, 5, 7]); if (rnd() < .6) g.fillRect(x + t, y, bw, h); t += bw + pick([2, 3]); } }
+
+/* ───────────── build world ───────────── */
+const mBlack = std(0x121315, .55, 0, {temp: 34});
+const mPaper = std(0xc4c3bc, .52, 0, {});
+const mMetal = std(0xb7babd, .32, 1, {});
+const mGold = std(0xd2a548, .28, 1, {});
+const mCopper = std(0xc77a46, .26, 1, {});
+const mAlu = std(0xb3b7bb, .36, 1, {});
+const mTin = std(0x5a5e63, .35, .9, {}); mTin.color.setRGB(.085, .09, .1); /* matte tin, set after the albedo lift: mid-dark grey, still separates from body + board */
+const mCer = std(0xb79466, .62, 0, {});
+const mRes = std(0x151515, .5, 0, {}); mRes.color.setRGB(.04, .042, .046); /* thick-film resistor body: near black, a step above the board */
+const mRed = std(0xe61e3c, .45, 0, {});
+const mBlue = std(0x2346c8, .45, 0, {});
+const mEm = new THREE.MeshBasicMaterial({color: 0xffffff, toneMapped: false});
+
+/* chassis (shell in x-ray) */
+const mChas = std(0x1b1e21, .48, .6, {shell: 1, temp: 30});
+const mChasIn = std(0x15171a, .7, .2, {shell: 1, temp: 30});
+const chas = new Inst(BOX, mChas, 40);
+chas.box(-47, 0, 290, 210, 2, -11, 0xffffff, 30);           /* floor */
+chas.box(-47, -103, 290, 2, 52, -11, 0xffffff, 30);         /* rear wall lower part drawn as frame */
+chas.done();
+/* rear wall: cut a window for I/O */
+const rearWall = new Inst(BOX, mChas, 8);
+rearWall.box(-136, -103, 112, 2.2, 52, -11, 0xffffff, 30);
+rearWall.box(73, -103, 50, 2.2, 52, -11, 0xffffff, 30);
+rearWall.box(-31, -103, 120, 2.2, 22, 19, 0xffffff, 30);
+rearWall.done();
+chas.m.count = 1; /* keep floor, rear handled by rearWall */
+const sideW = new Inst(BOX, mChasIn, 6);
+sideW.box(-192, 0, 2, 210, 30, -11, 0xffffff, 30);
+sideW.box(98, 0, 2, 210, 30, -11, 0xffffff, 30);
+sideW.box(-47, 104, 290, 2, 14, -11, 0xffffff, 30);
+sideW.done();
+[chas, rearWall, sideW].forEach(i => { i.m.visible = false; }); /* no chassis: just the PC parts */
+/* I/O shield plate */
+{ /* stamped plate with a real cut-out for every port, so you can look straight into them */
+  const sh = new THREE.Shape(); sh.moveTo(-91, -11); sh.lineTo(29, -11); sh.lineTo(29, 19); sh.lineTo(-91, 19); sh.closePath();
+  const hole = (x0, y0, x1, y1) => { const h = new THREE.Path(); h.moveTo(x0, y0); h.lineTo(x1, y0); h.lineTo(x1, y1); h.lineTo(x0, y1); h.closePath(); sh.holes.push(h); };
+  PORTS.forEach(p => { if (p.kind === 'audio') { const h = new THREE.Path(); h.absarc(p.x, 3.5, 3.6, 0, Math.PI * 2, true); sh.holes.push(h); } else hole(p.x - p.w / 2 - .35, -.2, p.x + p.w / 2 + .35, p.h + .9); });
+  for (let i = 0; i < 9; i++) for (let j = 0; j < 3; j++) hole(-88 + i * 2.2, -9 + j * 2.4, -86.6 + i * 2.2, -7.4 + j * 2.4);   /* vent slots */
+  const g = new THREE.ExtrudeGeometry(sh, {depth: .6, bevelEnabled: false}); g.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(30), 1));
+  const m = new THREE.Mesh(g, std(0x9ea3a8, .4, 1, {shell: 1})); m.material.side = THREE.DoubleSide; m.position.z = -85.5; /* not added: he said the I/O plate is not needed, ports stay open */
+}
+/* floor decals */
+const floorDecal = decal(2048, 1480, (g, W, H) => {
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = 'rgba(242,242,242,.75)'; ticks(g, 40, 30, W - 80, 145, 14, 34, 'rgba(242,242,242,.6)');
+  g.font = `800 260px ${COND}`; g.fillStyle = 'rgba(242,242,242,.09)'; g.fillText('01', 60, H - 60);
+  g.font = `700 34px ${MONO}`; g.fillStyle = 'rgba(140,255,42,.9)'; g.fillText('BAY 01 // MAINBOARD // STRIX HALO', 60, 120);
+  g.fillStyle = 'rgba(242,242,242,.5)'; g.font = `600 26px ${MONO}`; g.fillText('↑ REAR I/O · EXHAUST', W - 520, 120);
+  g.fillStyle = '#8CFF2A'; g.fillRect(W - 300, H - 120, 240, 60); g.fillStyle = '#050505'; g.font = `800 44px ${COND}`; g.fillText('INTAKE →', W - 290, H - 74);
+  barcode(g, 60, H - 340, 360, 50, 'rgba(242,242,242,.4)');
+});
+const fd = new THREE.Mesh(new THREE.PlaneGeometry(280, 202), patch(new THREE.MeshStandardMaterial({map: floorDecal, transparent: true, roughness: .6, depthWrite: false}), {decal: 1}));
+fd.rotation.x = -Math.PI / 2; fd.position.set(-47, -8.95, 1); fd.visible = false; scene.add(fd);
+
+/* standoffs */
+const stand = new Inst(CYL8, mGold, 8); HOLES.forEach(([x, z]) => stand.add(x, -5, z, 6, 6, 6, 0xffffff, 32)); stand.done();
+const screws = new Inst(CYL, mMetal, 8); HOLES.forEach(([x, z]) => screws.add(x, .7, z, 5.2, 1.4, 5.2, 0xffffff, 32)); screws.done();
+
+/* PCB */
+boot('30%');
+const [pcbC, pcbG, pad, lab, trace, via] = drawPCB();
+const pcbEdge = new Inst(BOX, std(0x2f3024, .7, 0, {temp: 40}), 1); pcbEdge.box(0, 0, 170, 170, 1.6, -1.62, 0xffffff, 40); pcbEdge.done();
+
+/* ───────────── passives (drawn on PCB + 3D) ───────────── */
+const pBody = new Inst(BOX, mCer, 2400, {cast: false});
+const pRes = new Inst(BOX, mRes, 900, {cast: false});
+const pTerm = new Inst(BOX, mTin, 6600, {cast: false});
+const pBig = new Inst(RBOX, std(0x1a1b1d, .5, 0, {}), 160);
+const pSmall = new Inst(BOX, mBlack, 260, {cast: false});
+const pLeg = new Inst(BOX, mTin, 900, {cast: false});
+function passive(x, z, L, W, H, ry, res, temp) {
+  const inst = res ? pRes : pBody;
+  inst.add(x, H / 2, z, L * .7, H, W, 0xffffff, temp, ry);
+  const cx = Math.cos(ry), sx = -Math.sin(ry), t = L * .17;
+  [-1, 1].forEach(sg => pTerm.add(x + cx * sg * (L / 2 - t / 2), H / 2, z + sx * sg * (L / 2 - t / 2), t, H * 1.02, W * 1.02, 0xffffff, temp, ry));
+  pcbG.fillStyle = '#6b6e69'; [-1, 1].forEach(sg => { const px = x + cx * sg * L * .5, pz = z + sx * sg * L * .5; pcbG.fillRect(P(px) - W * .55 * S, P(pz) - W * .55 * S, W * 1.1 * S, W * 1.1 * S); });
+}
+function passiveField(n, area, near) {
+  let placed = 0, tries = 0;
+  while (placed < n && tries < n * 30) {
+    tries++;
+    let x, z;
+    if (near) { const a = rnd() * Math.PI * 2, r = rr(near.r0, near.r1); x = near.x + Math.cos(a) * r * (near.sx || 1); z = near.z + Math.sin(a) * r * (near.sz || 1); }
+    else { x = rr(area[0], area[2]); z = rr(area[1], area[3]); }
+    if (Math.abs(x) > 83 || Math.abs(z) > 83 || !free(x, z, .4)) continue;
+    const sz = rnd(); const [L, W, H] = sz < .55 ? [1, .5, .5] : sz < .85 ? [1.6, .8, .8] : [2, 1.25, .9];
+    const ry = rnd() < .5 ? 0 : Math.PI / 2;
+    KEEP.push([x - L / 2 - .25, z - L / 2 - .25, x + L / 2 + .25, z + L / 2 + .25]);
+    passive(x, z, L, W, H, ry, rnd() < .3, 36 + rnd() * 10);
+    if (rnd() < .22) { pcbG.fillStyle = '#e8e7e0'; pcbG.font = `600 ${.7 * S}px ${MONO}`; pcbG.fillText((rnd() < .7 ? 'C' : 'R') + ri(100, 980), P(x + .8), P(z - .5)); }
+    placed++;
+  }
+}
+passiveField(380, null, {x: 0, z: 0, r0: 25, r1: 31, sx: 1, sz: .85});
+passiveField(320, [-76, -38, -36, 40]);
+MEM.forEach(m => passiveField(26, null, {x: m.x, z: m.z, r0: 8.5, r1: 11.5}));
+passiveField(120, null, {x: LAN.x, z: LAN.z, r0: 5, r1: 12});
+passiveField(60, null, {x: WIFI.x, z: WIFI.z, r0: 17, r1: 23});
+passiveField(70, null, {x: EC.x, z: EC.z, r0: 6, r1: 11});
+passiveField(60, null, {x: CODEC.x, z: CODEC.z, r0: 4.5, r1: 9});
+passiveField(520, [-84, -84, 84, 84]);
+/* polymer caps near VRM + APU */
+for (let i = 0; i < 7; i++) { const z = -30 + i * 10; [-77].forEach((x, k) => { if (free(x, z, .2)) { pBig.add(x, 1.0, z, 3.5, 2.0, 2.8, 0xffffff, 55); KEEP.push([x - 2, z - 2, x + 2, z + 2]); } }); }
+for (let i = 0; i < 12; i++) { const x = -14 + (i % 6) * 6, z = i < 6 ? -23.5 : 23.5; if (free(x, z, .2)) pBig.add(x, .9, z, 3.5, 1.8, 2.8, 0xffffff, 60); }
+/* small SOT/QFN ics scattered */
+for (let i = 0; i < 90; i++) { const x = rr(-82, 82), z = rr(-82, 82); if (!free(x, z, .8)) continue; const w = pick([2.9, 2, 3, 4]), d = pick([1.6, 2, 3, 4]); KEEP.push([x - w, z - d, x + w, z + d]); pSmall.add(x, .45, z, w, .9, d, 0xffffff, 44); if (w === 2.9) { [-1, 0, 1].forEach(k => pLeg.add(x + k * .95, .2, z - d / 2 - .3, .4, .25, .6, 0xffffff, 44)); [-1, 1].forEach(k => pLeg.add(x + k * .95, .2, z + d / 2 + .3, .4, .25, .6, 0xffffff, 44)); } }
+[pBody, pRes, pTerm, pBig, pSmall, pLeg].forEach(i => i.done());
+/* LEDs */
+const ledI = new Inst(BOX, new THREE.MeshBasicMaterial({color: 0xffffff, toneMapped: false}), 12, {cast: false});
+const LEDS = [{x: 64, z: -72, c: 0x8cff2a}, {x: 66.5, z: -72, c: 0xe61e3c}, {x: 69, z: -72, c: 0xffb000}, {x: 71.5, z: -72, c: 0xffffff}];
+LEDS.forEach(l => { l.i = ledI.add(l.x, .35, l.z, 1.6, .7, .8, l.c, 40); }); ledI.done();
+
+boot('55%');
+const pcbTex = tex(pcbC);
+const copperTex = tex(cuC);
+const cuOver = new THREE.Mesh(new THREE.PlaneGeometry(170, 170), new THREE.MeshBasicMaterial({map: copperTex, color: 0x3f9a2c, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false}));
+cuOver.rotation.x = -Math.PI / 2; cuOver.position.y = .03; cuOver.renderOrder = 7; scene.add(cuOver);
+const pcbMat = patch(new THREE.MeshStandardMaterial({map: pcbTex, roughness: .48, metalness: .15, bumpMap: pcbTex, bumpScale: .9}), {temp: 42, xtex: 0, pcb: 1});
+const pcbTop = new THREE.Mesh(new THREE.PlaneGeometry(170, 170), pcbMat);
+pcbTop.rotation.x = -Math.PI / 2; pcbTop.position.y = .001; pcbTop.receiveShadow = true; scene.add(pcbTop);
+{ const g = pcbTop.geometry; g.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(0), 1)); }
+
+/* PCB thermal: dedicated hotspot via vertex-free approach — handled by uTempU + board heat in shader using world position */
+pcbMat.userData.U.uTempU.value = 40;
+
+/* ───────────── APU package ───────────── */
+const subTex = decal(1024, 846, (g, W, H) => {
+  g.fillStyle = '#27382a'; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 4000; i++) { g.fillStyle = `rgba(255,255,220,${rnd() * .05})`; g.fillRect(rnd() * W, rnd() * H, 3, 3); }
+  g.strokeStyle = 'rgba(210,200,150,.35)'; g.lineWidth = 2; g.strokeRect(14, 14, W - 28, H - 28);
+  g.fillStyle = 'rgba(230,220,170,.55)'; g.font = `700 34px ${MONO}`; g.fillText('AMD', 30, H - 40); g.font = `500 18px ${MONO}`; g.fillText('100-000001243  ·  9MY4682L50022', 120, H - 46);
+  g.fillStyle = '#c9a24a'; g.beginPath(); g.moveTo(16, 16); g.lineTo(60, 16); g.lineTo(16, 60); g.fill();
+});
+const subMat = [std(0x2e3a2b, .6, 0, {temp: 60}), std(0x2e3a2b, .6, 0, {temp: 60}), patch(new THREE.MeshStandardMaterial({map: subTex, roughness: .55}), {temp: 62}), std(0x2e3a2b, .6, 0, {}), std(0x2e3a2b, .6, 0, {temp: 60}), std(0x2e3a2b, .6, 0, {temp: 60})];
+const apuI = new Inst(BOX, subMat, 1, {pick: 1}); apuI.box(APU.x, APU.z, APU.w, APU.d, APU.h, 0, 0xffffff, APU.temp, 0, APU.idx); apuI.done();
+const balls = new Inst(BOX, mTin, 1, {cast: false}); balls.box(0, 0, 45, 37, .25, -.05, 0x999999, 60); balls.done();
+const dieSide = std(0x2a3036, .2, .8, {temp: 70});
+function dieMat(t, temp) { return [dieSide, dieSide, patch(new THREE.MeshStandardMaterial({map: t, color: 0xaab4c0, roughness: .26, metalness: .75, envMapIntensity: 1.6}), {temp, xtex: 1}), dieSide, dieSide, dieSide]; }
+const iodDT = dieTex('iod'), ccdDT = dieTex('ccd');
+const iodI = new Inst(BOX, dieMat(iodDT.tex, 71), 1, {pick: 1}); iodI.box(IOD.x, IOD.z, IOD.w, IOD.d, IOD.h, IOD.y0, 0xffffff, IOD.temp, 0, IOD.idx); iodI.done();
+const ccdT = ccdDT.tex;
+const ccdI = new Inst(BOX, dieMat(ccdT, 74), 2, {pick: 1}); [CCD0, CCD1].forEach(d => ccdI.box(d.x, d.z, d.w, d.d, d.h, d.y0, 0xffffff, d.temp, 0, d.idx)); ccdI.done();
+/* ───────────── SILICON: procedural standard cells → logic gates (continuous zoom) ───────────── */
+const RH = .006, UC = .0015; /* illustrative row height 6 µm, cell unit 1.5 µm */
+const GATES = ['INV_X1', 'NAND2_X1', 'NOR2_X1', 'DFF_X1', 'XOR2_X1', 'AOI21_X1', 'BUF_X2', 'TAPCELL'];
+const fr = x => x - Math.floor(x);
+function h21(x, y) { let a = fr(x * .1031), b = fr(y * .1031), c = fr(x * .1031); const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33); a += d; b += d; c += d; return fr((a + b) * c); }
+function cellAt(mx, my, seed) {
+  const row = Math.floor(my / RH), segw = 8 * UC, seg = Math.floor(mx / segw), loc = fr(mx / segw) * 8;
+  const hA = h21(seg + seed, row + seed), hB = h21(row + 17 + seed, seg + 17 + seed);
+  const s1 = 2 + Math.floor(hA * 3), s2 = Math.min(8, s1 + 2 + Math.floor(hB * 2));
+  let idx = loc < s1 ? 0 : (loc < s2 ? 1 : 2);
+  const typ = Math.floor(h21(seg * 3 + idx + seed, row * 1.7 + 5 + seed) * 8);
+  return {row, seg, idx, gate: GATES[typ]};
+}
+const DIE_VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
+const DIE_FS = `precision highp float;
+uniform sampler2D uFloor, uType; uniform vec2 uSize; uniform float uTime, uVis, uSeed;
+varying vec2 vUv;
+const float RH = ${RH.toFixed(4)}, U = ${UC.toFixed(5)};
+float h21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float sdBox(vec2 p, vec2 b){ vec2 d = abs(p)-b; return length(max(d,0.)) + min(max(d.x,d.y),0.); }
+float sdTri(vec2 p, vec2 p0, vec2 p1, vec2 p2){ vec2 e0=p1-p0,e1=p2-p1,e2=p0-p2; vec2 v0=p-p0,v1=p-p1,v2=p-p2;
+  vec2 q0=v0-e0*clamp(dot(v0,e0)/dot(e0,e0),0.,1.); vec2 q1=v1-e1*clamp(dot(v1,e1)/dot(e1,e1),0.,1.); vec2 q2=v2-e2*clamp(dot(v2,e2)/dot(e2,e2),0.,1.);
+  float s=sign(e0.x*e2.y-e0.y*e2.x); vec2 d=min(min(vec2(dot(q0,q0),s*(v0.x*e0.y-v0.y*e0.x)),vec2(dot(q1,q1),s*(v1.x*e1.y-v1.y*e1.x))),vec2(dot(q2,q2),s*(v2.x*e2.y-v2.y*e2.x)));
+  return -sqrt(d.x)*sign(d.y); }
+float norBody(vec2 q, float k){ float b = max(max(length(q-vec2(-.6,.55)*k)-1.05*k, length(q-vec2(-.6,-.55)*k)-1.05*k), -(length(q-vec2(-1.25,0.)*k)-.62*k)); return max(b, -.62*k-q.x); }
+float gate(vec2 q, float t){
+  if(t<.5) return min(sdTri(q,vec2(-.55,.5),vec2(-.55,-.5),vec2(.35,0.)), length(q-vec2(.47,0.))-.11);
+  if(t<1.5) return min(min(sdBox(q-vec2(-.25,0.),vec2(.3,.5)), max(length(q-vec2(.05,0.))-.5, .05-q.x)), length(q-vec2(.67,0.))-.11);
+  if(t<2.5) return min(norBody(q,1.), length(q-vec2(.42,0.))-.11);
+  if(t<3.5) return min(sdBox(q,vec2(.45,.6)), sdTri(q,vec2(-.45,-.16),vec2(-.45,-.44),vec2(-.27,-.3)));
+  if(t<4.5) return min(norBody(q-vec2(.1,0.),1.), abs(length(q-vec2(-1.33,0.))-.62) + step(.48,abs(q.y)));
+  if(t<5.5) { vec2 a = q-vec2(-.5,.28); float an = min(sdBox(a-vec2(-.1,0.),vec2(.12,.2)), max(length(a-vec2(.02,0.))-.2,.02-a.x)); return min(min(an, norBody(q-vec2(.2,0.),.8)), length(q-vec2(.55,0.))-.1); }
+  if(t<6.5) return sdTri(q,vec2(-.5,.5),vec2(-.5,-.5),vec2(.45,0.));
+  return 1e3;
+}
+void main(){
+  vec2 mm = vec2(vUv.x, 1.0 - vUv.y) * uSize;
+  float px = max(fwidth(mm.x), fwidth(mm.y));
+  vec3 base = texture2D(uFloor, vUv).rgb; float ty = texture2D(uType, vUv).r;
+  float l1 = smoothstep(.0042, .0016, px), l2 = smoothstep(.0009, .00032, px);
+  vec3 col = base * 1.1; float glow = 0.;
+  float row = floor(mm.y / RH), ry = fract(mm.y / RH);
+  float flip = mod(row, 2.); float rys = mix(ry, 1.0 - ry, flip);
+  if (ty > .75) {
+    float segw = 8.*U; float seg = floor(mm.x / segw); float loc = fract(mm.x / segw) * 8.;
+    float hA = h21(vec2(seg + uSeed, row + uSeed)), hB = h21(vec2(row + 17. + uSeed, seg + 17. + uSeed));
+    float s1 = 2. + floor(hA * 3.), s2 = min(8., s1 + 2. + floor(hB * 2.));
+    float idx = loc < s1 ? 0. : (loc < s2 ? 1. : 2.); float a = idx < .5 ? 0. : (idx < 1.5 ? s1 : s2); float b = idx < .5 ? s1 : (idx < 1.5 ? s2 : 8.);
+    float typ = floor(h21(vec2(seg*3. + idx + uSeed, row*1.7 + 5. + uSeed)) * 8.);
+    float cw = (b - a) * U; float cx = (seg*8. + (a + b)*.5) * U; float cy = (row + .5) * RH;
+    float lx = (loc - a) / max(b - a, .001); float edge = min(lx, 1. - lx) * cw;
+    vec3 c1 = mix(base*.9, vec3(.13,.17,.26), .35);
+    float rail = step(rys, .075) + step(.925, rys);
+    c1 = mix(c1, vec3(.34,.40,.48), rail);
+    c1 *= mix(1., .3, smoothstep(px*1.6 + .00008, 0., edge));
+    float trk = 0., puls = 0.;
+    for (int k = 0; k < 3; k++) {
+      float fk = float(k); float y0 = .3 + fk*.2; float on = step(.42, h21(vec2(row*1.3 + fk, seg*.0 + 7. + floor(mm.x/.12))));
+      float tl = smoothstep(.05, .0, abs(ry - y0)); trk += tl*on;
+      float dir = h21(vec2(row, fk + 9.)) > .5 ? 1. : -1.;
+      float ph = fract(mm.x*dir/.05 - uTime*(1.2 + h21(vec2(row, fk + 3.))*2.5) + h21(vec2(row, fk)));
+      puls += tl*on*smoothstep(.0, .03, ph)*(1. - smoothstep(.03, .35, ph));
+    }
+    float vx = abs(fract(mm.x/segw + .5) - .5)*segw; float vt = smoothstep(.00025 + px, 0., vx) * step(.55, h21(vec2(seg, 3.)));
+    float vph = fract(mm.y/.07*(h21(vec2(seg,1.))>.5?1.:-1.) - uTime*(1. + h21(vec2(seg,2.))*2.));
+    c1 += vec3(.18,.32,.62)*(trk*.35 + vt*.5);
+    glow += puls + vt*smoothstep(.0,.03,vph)*(1.-smoothstep(.03,.3,vph));
+    vec3 c2 = c1;
+    float inx = step(.1, lx)*step(lx, .9);
+    float nd = step(.14, rys)*step(rys, .38)*inx, pd = step(.62, rys)*step(rys, .86)*inx;
+    c2 = mix(c2, vec3(.12,.30,.16), nd); c2 = mix(c2, vec3(.26,.18,.34), pd);
+    float nF = (b - a)*2.; float fx = abs(fract(lx*nF) - .5);
+    float poly = smoothstep(.13, .08, fx)*step(.1, rys)*step(rys, .9)*inx;
+    c2 = mix(c2, vec3(.62,.2,.16), poly*.85);
+    float ctc = step(.4, fx)*step(fx,.5)*(nd + pd)*step(.5, fract(rys*6.));
+    c2 = mix(c2, vec3(.02), ctc*.8);
+    float m1 = smoothstep(.03, .0, abs(rys - .5))*step(.2, lx)*step(lx, .8);
+    c2 = mix(c2, vec3(.25,.42,.8), m1);
+    col = mix(col, c1, l1);
+    col = mix(col, c2, l2*.8);
+    if (typ < 6.5) {
+      float sc = min(cw, RH)*.5*.8; vec2 q = vec2(mm.x - cx, (mm.y - cy)*(flip > .5 ? -1. : 1.)) / sc;
+      float d = gate(q, typ); float lw = px/sc*1.4 + .03;
+      float ol = smoothstep(lw, 0., abs(d));
+      float act = step(.93, fract(sin(uTime*(1.5 + h21(vec2(cx*997., cy*991.))*5.) + h21(vec2(cy*131., cx*71.))*40.)*.5 + .5));
+      col = mix(col, vec3(.05,.07,.08), smoothstep(lw, 0., d)*.55*l2);
+      col += mix(vec3(.42,.5,.52), vec3(.5,1.4,.2), act) * ol * l2;
+      glow += act*ol*l2*.6;
+    }
+  } else if (ty > .4) {
+    float BX = .0009, BY = .0006; float bx = fract(mm.x/BX), by = fract(mm.y/BY); float wl = floor(mm.y/BY), bl = floor(mm.x/BX);
+    vec3 c1 = base*.6; float grid = max(smoothstep(.06 + px/BX, 0., min(bx, 1.-bx)), smoothstep(.06 + px/BY, 0., min(by, 1.-by)));
+    c1 = mix(c1, vec3(.03), grid*.7);
+    float act = step(.992, h21(vec2(wl, floor(uTime*7.) + floor(mm.x/.08))));
+    float blp = fract(mm.y/.03 - uTime*3. + h21(vec2(bl, 4.)))*step(.8, h21(vec2(bl, floor(uTime*2.))));
+    vec3 c2 = c1; float pl = smoothstep(.06, .02, abs(by - .3)) + smoothstep(.06, .02, abs(by - .7));
+    float df = smoothstep(.08, .03, abs(bx - .25)) + smoothstep(.08, .03, abs(bx - .75));
+    c2 = mix(c2, vec3(.6,.2,.16), pl*.8); c2 = mix(c2, vec3(.14,.34,.2), df*.7); c2 = mix(c2, vec3(.25,.42,.8), smoothstep(.05,.02,abs(bx-.5))*.8);
+    col = mix(col, c1, l1); col = mix(col, c2, l2*.85);
+    glow += act*(.5 + pl) + smoothstep(.05,.0,abs(bx-.5))*smoothstep(0.,.04,blp)*(1.-smoothstep(.04,.3,blp));
+  } else if (ty > .15) {
+    vec2 g = fract(mm/.04) - .5; float bump = smoothstep(.32, .28, length(g));
+    float fl = step(.9, h21(floor(mm/.04) + floor(uTime*5.)));
+    col = mix(col, mix(vec3(.55,.56,.55), vec3(.5,1.3,.2), fl), bump*l1);
+    glow += fl*bump*l1*.4;
+  } else {
+    vec2 g = fract(mm/.003); col = mix(col, vec3(.08,.1,.12), step(.6, g.x)*step(.6, g.y)*l1*.7);
+  }
+  col *= mix(1., .62, l2);
+  col += vec3(.33, 1., .05) * glow * mix(1.6, 1.0, l2);
+  gl_FragColor = vec4(col, uVis);
+}`;
+const DIEVIS = {value: 0};
+function dieDetail(d, dt, seed) {
+  const m = new THREE.ShaderMaterial({uniforms: {uFloor: {value: dt.tex}, uType: {value: dt.type}, uSize: {value: new THREE.Vector2(d.w, d.d)}, uTime: G.uTime, uVis: DIEVIS, uSeed: {value: seed}},
+    vertexShader: DIE_VS, fragmentShader: DIE_FS, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, extensions: {derivatives: true}});
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.d), m); mesh.rotation.x = -Math.PI / 2; mesh.position.set(d.x, d.y0 + d.h + .0006, d.z); mesh.renderOrder = 5; scene.add(mesh);
+  d.dt = dt; d.seed = seed; return mesh;
+}
+const DIEMESH = [dieDetail(IOD, iodDT, 0), dieDetail(CCD0, ccdDT, 11), dieDetail(CCD1, ccdDT, 23)];
+function dieBlockAt(d, lx, lz) { const px = lx / d.w * d.dt.W, py = lz / d.d * d.dt.H; for (let i = d.dt.blocks.length - 1; i >= 0; i--) { const b = d.dt.blocks[i]; if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) return b; } return null; }
+/* die-local mm → world */
+const DTOP = IOD.y0 + IOD.h;
+function dw(d, px, py) { return [d.x - d.w / 2 + px / d.dt.W * d.w, d.z - d.d / 2 + py / d.dt.H * d.d]; }
+
+/* package caps (land side + die side) */
+const pkgCap = new Inst(BOX, mCer, 400, {cast: false}); const pkgT = new Inst(BOX, mTin, 800, {cast: false});
+for (let i = 0; i < 240; i++) {
+  const side = i % 4; let x, z;
+  if (side < 2) { x = rr(-21.5, 21.5); z = (side ? 1 : -1) * rr(16.2, 18.2); } else { z = rr(-17, 17); x = (side === 2 ? -1 : 1) * rr(20.2, 22); }
+  if (Math.abs(x - 3) < 1 && Math.abs(z) < 9) continue;
+  pkgCap.add(x, 1.25 + .2, z, .42, .3, .3, 0xffffff, 64);
+  [-1, 1].forEach(s => pkgT.add(x + s * .25, 1.25 + .2, z, .1, .31, .31, 0xffffff, 64));
+}
+/* caps between CCDs and IOD */
+for (let i = 0; i < 24; i++) { const z = -9 + i * .78; pkgCap.add(4.4, 1.45, z, .42, .3, .3, 0xffffff, 64); }
+pkgCap.done(); pkgT.done();
+
+/* ───────────── generic ICs with marking ───────────── */
+function chipMat(t, temp, bg = 0x151719) { const side = std(bg, .55, 0, {temp}); return [side, side, patch(new THREE.MeshStandardMaterial({map: t, roughness: .55}), {temp}), side, side, side]; }
+function chip(cmp, t, o = {}) {
+  const I = new Inst(o.geom || BOX, chipMat(t, cmp.temp, o.bg), 1, {pick: 1}); I.box(cmp.x, cmp.z, cmp.w, cmp.d, cmp.h, cmp.y0 || 0, 0xffffff, cmp.temp, o.ry || 0, cmp.idx); I.done(); return I;
+}
+const memI = new Inst(BOX, chipMat(CHIPS.lpddr, 55), 8, {pick: 1}); MEM.forEach(m => memI.box(m.x, m.z, m.w, m.d, m.h, 0, 0xffffff, m.temp, 0, m.idx)); memI.done();
+chip(LAN, CHIPS.rtl); chip(EC, CHIPS.ec); chip(CODEC, CHIPS.alc); chip(PWM, CHIPS.pwm);
+chip(BIOS, CHIPS.bios);
+const legsQ = new Inst(BOX, mTin, 200, {cast: false});
+for (let i = 0; i < 8; i++) { [-1, 1].forEach(s => legsQ.add(BIOS.x + s * 3.1, .35, BIOS.z - 1.9 + i * 1.27 * (i < 4 ? 1 : 0) + (i >= 4 ? (i - 4) * 1.27 : 0), 1.4, .25, .42, 0xffffff, 40)); }
+for (let k = 0; k < 4; k++) for (let i = 0; i < 16; i++) { const t = -3.9 + i * .52; const [x, z] = k === 0 ? [EC.x + t, EC.z - 5.1] : k === 1 ? [EC.x + t, EC.z + 5.1] : k === 2 ? [EC.x - 5.1, EC.z + t] : [EC.x + 5.1, EC.z + t]; legsQ.add(x, .2, z, k < 2 ? .22 : 1.2, .2, k < 2 ? 1.2 : .22, 0xffffff, 46); }
+legsQ.done();
+const xt = new Inst(RBOX, mMetal, 2, {pick: 1}); xt.box(XTAL.x, XTAL.z, XTAL.w, XTAL.d, XTAL.h, 0, 0xffffff, 40, 0, XTAL.idx); xt.done();
+/* VRM */
+const chokeI = new Inst(RBOX, chipMat(CHIPS.choke, 61, 0x3a3c3e), 14, {pick: 1}); CHOKES.forEach(c => chokeI.box(c.x, c.z, c.w, c.d, c.h, 0, 0xffffff, c.temp, 0, c.idx)); chokeI.done();
+const stageI = new Inst(BOX, chipMat(CHIPS.stage, 78), 14, {pick: 1}); STAGES.forEach(c => stageI.box(c.x, c.z, c.w, c.d, c.h, 0, 0xffffff, c.temp, Math.PI / 2, c.idx)); stageI.done();
+
+/* ───────────── connectors ───────────── */
+const hdr = new Inst(BOX, std(0xe9e6dc, .5, 0, {}), 20, {pick: 1});
+const hdrDark = new Inst(BOX, std(0x101112, .6, 0, {}), 40, {pick: 1});
+const pins = new Inst(BOX, mGold, 400, {cast: false});
+function pinHeader(c, cols, rows, pitch, housing = 'dark', ry = 0) {
+  (housing === 'dark' ? hdrDark : hdr).box(c.x, c.z, c.w, c.d, c.h * .45, 0, 0xffffff, c.temp, 0, c.idx);
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    const ox = (i - (cols - 1) / 2) * pitch, oz = (j - (rows - 1) / 2) * pitch;
+    const [x, z] = ry ? [c.x + oz, c.z + ox] : [c.x + ox, c.z + oz];
+    pins.add(x, c.h * .55, z, .64, c.h * .9, .64, 0xffffff, c.temp);
+  }
+}
+pinHeader(USBH, 5, 2, 2.54, 'dark', 1); pinHeader(FPH, 5, 2, 2.54, 'dark', 1);
+/* fan headers (white housing w/ ramp) */
+[FANH, SYSF].forEach((c, k) => { hdr.box(c.x, c.z, c.w, c.d, c.h, 0, 0xffffff, c.temp, 0, c.idx); for (let i = 0; i < 4; i++) { const o = (i - 1.5) * 2.54; pins.add(c.x + (k ? 0 : o), c.h * .6, c.z + (k ? o : 0), .64, c.h * .8, .64, 0xffffff, 32); } });
+/* front USB-C header */
+hdrDark.box(FUSBC.x, FUSBC.z, FUSBC.w, FUSBC.d, FUSBC.h, 0, 0xffffff, 33, 0, FUSBC.idx);
+/* ATX 24 + EPS: socket on board + plug with wires */
+const atxHouse = new Inst(BOX, std(0xe6e3d8, .52, 0, {}), 4, {pick: 1});
+atxHouse.box(ATX.x, ATX.z, ATX.w, ATX.d, 5.5, 0, 0xffffff, 38, 0, ATX.idx); atxHouse.box(ATX.x, ATX.z, ATX.w, ATX.d, 5.2, 5.5, 0xffffff, 38, 0, ATX.idx);
+atxHouse.box(EPS.x, EPS.z, EPS.w, EPS.d, 5.5, 0, 0xffffff, 40, 0, EPS.idx); atxHouse.box(EPS.x, EPS.z, EPS.w, EPS.d, 5.2, 5.5, 0xffffff, 40, 0, EPS.idx);
+atxHouse.done();
+const latch = new Inst(BOX, std(0xe6e3d8, .52, 0, {}), 2); latch.box(ATX.x - 6, ATX.z, 2, 6, 8, 2, 0xffffff, 38); latch.box(EPS.x - 5, EPS.z, 1.8, 5, 8, 2, 0xffffff, 40); latch.done();
+/* CMOS battery */
+const batI = new Inst(CYL, mMetal, 2, {pick: 1}); batI.add(BAT.x, 1.6, BAT.z, 20, 3.2, 20, 0xffffff, 30, 0, 0, 0, BAT.idx); batI.done();
+const batH = new Inst(BOX, mBlack, 3); batH.box(BAT.x, BAT.z - 10.5, 12, 2, 3.6, 0, 0xffffff, 30); batH.box(BAT.x - 10.5, BAT.z, 2, 6, 3.6, 0, 0xffffff, 30); batH.box(BAT.x + 10.5, BAT.z, 2, 6, 3.6, 0, 0xffffff, 30); batH.done();
+const batT = decal(512, 512, (g, W, H) => { g.fillStyle = '#c4c7ca'; g.fillRect(0, 0, W, H); g.fillStyle = '#4a4e52'; g.font = `800 120px ${COND}`; g.textAlign = 'center'; g.fillText('CR2032', W / 2, H / 2 + 10); g.font = `600 40px ${MONO}`; g.fillText('3V  +  LITHIUM', W / 2, H / 2 + 80); });
+const batTop = new THREE.Mesh(new THREE.CircleGeometry(9.6, 48), patch(new THREE.MeshStandardMaterial({map: batT, roughness: .35, metalness: .9}), {temp: 30}));
+batTop.rotation.x = -Math.PI / 2; batTop.position.set(BAT.x, 3.21, BAT.z); scene.add(batTop);
+
+/* ───────────── M.2 slots + SSDs ───────────── */
+const m2Conn = new Inst(BOX, mBlack, 3, {pick: 1});
+m2Conn.box(-69, 58, 6, 22, 4.2, 0, 0xffffff, 40); m2Conn.box(57, 1, 22, 6, 4.2, 0, 0xffffff, 38); m2Conn.box(WIFI.x, WIFI.z - 16, 22, 5, 3.6, 0, 0xffffff, 36);
+m2Conn.done();
+const ssdPCB = new Inst(BOX, std(0x0f1410, .5, .1, {}), 3, {pick: 1}); ssdPCB.m.material.color.setRGB(.016, .021, .02); /* real dark solder mask, set after the albedo lift */
+ssdPCB.box(SSD1.x, SSD1.z, SSD1.w, SSD1.d, .8, 3.2, 0xffffff, SSD1.temp, 0, SSD1.idx);
+ssdPCB.box(SSD2.x, SSD2.z, SSD2.w, SSD2.d, .8, 3.2, 0xffffff, SSD2.temp, 0, SSD2.idx);
+ssdPCB.done();
+const goldF = new Inst(BOX, mGold, 4, {cast: false}); goldF.box(-66.6, 58, 2.6, 19, .82, 3.2, 0xffffff, 40); goldF.box(57, 3.4, 19, 2.6, .82, 3.2, 0xffffff, 40); goldF.done();
+const standM2 = new Inst(CYL, mGold, 4); standM2.add(10.5, 1.6, 58, 5, 3.2, 5, 0xffffff, 40); standM2.add(57, 1.6, 80.5, 5, 3.2, 5, 0xffffff, 40); standM2.done();
+const screwM2 = new Inst(CYL, mMetal, 4); screwM2.add(10.5, 4.6, 58, 5.2, 1, 5.2, 0xffffff, 40); screwM2.add(57, 4.6, 80.5, 5.2, 1, 5.2, 0xffffff, 40); screwM2.done();
+/* SSD chips (hidden under the label in normal mode) */
+const NAND1 = [{x: -33, z: 58}, {x: -15, z: 58}]; /* re-laid so controller, DRAM and NAND no longer overlap */
+const NAND2 = [{x: 57, z: 40, r: 1}, {x: 57, z: 62, r: 1}]; /* M2_2 packages run along the card (12 × 16) */
+const NANDS = NAND1.concat(NAND2);
+const ssdCtrl = new Inst(BOX, chipMat(CHIPS.ctrl, 66), 2, {pick: 1}); ssdCtrl.box(-58, 58, 12, 12, 1.2, 4.0, 0xffffff, 66, 0, SSD1.idx); ssdCtrl.box(57, 16, 12, 12, 1.2, 4.0, 0xffffff, 55, 0, SSD2.idx); ssdCtrl.done();
+const ssdNand = new Inst(BOX, chipMat(CHIPS.nand, 46), 4, {pick: 1}); ssdNand.box(57, 40, 12, 16, 1.3, 4.0, 0xffffff, 44, 0, SSD2.idx); ssdNand.box(57, 62, 12, 16, 1.3, 4.0, 0xffffff, 44, 0, SSD2.idx); ssdNand.done();
+const ssdDram = new Inst(BOX, chipMat(CHIPS.dram, 50), 1); ssdDram.box(-47.5, 58, 8, 10, 1, 4.0, 0xffffff, 50); ssdDram.done();
+const nandBase = new Inst(BOX, std(0x1f2a24, .6, 0, {}), 4, {pick: 1}); nandBase.m.material.color.setRGB(.03, .045, .035); NANDS.forEach(n => nandBase.box(n.x, n.z, n.r ? 12 : 16, n.r ? 16 : 12, .25, 4.0, 0xffffff, 47, 0, n.r ? SSD2.idx : SSD1.idx)); nandBase.done();
+/* SSD labels — Marathon graphic sticker */
+const ssdLabT = decal(2048, 560, (g, W, H) => {
+  g.fillStyle = '#cfcec7'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#050505'; g.font = `800 250px ${COND}`; g.fillText('2TB', 70, 270);
+  g.fillStyle = '#8CFF2A'; g.fillRect(560, 40, 360, 130); g.fillStyle = '#050505'; g.font = `800 92px ${COND}`; g.fillText('NVMe', 590, 142);
+  g.fillStyle = '#050505'; g.font = `700 40px ${MONO}`; g.fillText('PCIe 4.0 ×4  //  M.2 2280  //  TLC', 560, 240);
+  g.font = `500 30px ${MONO}`; g.fillText('S/N 7E1-0429-BC  ·  FW 2.1.0  ·  3.3V ⎓ 2.5A', 70, 360);
+  ticks(g, 70, 400, 1100, 55, 18, 40, '#050505'); barcode(g, 1300, 300, 640, 150, '#050505');
+  g.fillStyle = '#E61E3C'; g.fillRect(W - 210, 40, 140, 140); g.fillStyle = '#d9d8d2'; g.font = `800 110px ${COND}`; g.fillText('01', W - 196, 152);
+  g.fillStyle = '#050505'; g.font = `700 34px ${MONO}`; g.fillText('DATA LANDS HERE ↓', 70, 520);
+});
+const labMat = patch(new THREE.MeshStandardMaterial({map: ssdLabT, roughness: .6, transparent: true}), {shell: 1, temp: 50});
+const ssdLab1T = decal(1024, 1016, (g, W, H) => {
+  g.fillStyle = '#cfcec7'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#050505'; g.font = `800 250px ${COND}`; g.fillText('2TB', 50, 250);
+  g.fillStyle = '#8CFF2A'; g.fillRect(560, 70, 400, 140); g.fillStyle = '#050505'; g.font = `800 100px ${COND}`; g.fillText('NVMe', 590, 178);
+  g.fillStyle = '#050505'; g.font = `700 40px ${MONO}`; g.fillText('PCIe 4.0 ×4 // M.2 2280', 50, 340); g.fillText('TLC · 236L', 50, 395);
+  g.font = `500 28px ${MONO}`; g.fillText('S/N 7E1-0429-BC · FW 2.1.0', 50, 460);
+  ticks(g, 50, 500, 920, 55, 18, 40, '#050505'); barcode(g, 50, 600, 640, 170, '#050505');
+  g.fillStyle = '#E61E3C'; g.fillRect(W - 230, 610, 170, 160); g.fillStyle = '#d9d8d2'; g.font = `800 120px ${COND}`; g.fillText('01', W - 214, 735);
+  g.fillStyle = '#050505'; g.font = `700 36px ${MONO}`; g.fillText('DATA LANDS IN THE CELLS →', 50, 900);
+});
+const ssdLab1 = new Inst(BOX, patch(new THREE.MeshStandardMaterial({map: ssdLab1T, roughness: .6, transparent: true}), {shell: 1, temp: 50}), 1, {pick: 1}); ssdLab1.box(-53.5, 58, 21, 20.5, .12, 5.35, 0xffffff, 52, 0, SSD1.idx); ssdLab1.done();
+const ssdLab2T = decal(1024, 1016, (g, W, H) => {
+  g.fillStyle = '#cfcec7'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#050505'; g.font = `800 250px ${COND}`; g.fillText('1TB', 50, 250);
+  g.fillStyle = '#8CFF2A'; g.fillRect(560, 70, 400, 140); g.fillStyle = '#050505'; g.font = `800 100px ${COND}`; g.fillText('NVMe', 590, 178);
+  g.fillStyle = '#050505'; g.font = `700 40px ${MONO}`; g.fillText('PCIe 4.0 ×4 // M.2 2280', 50, 340); g.fillText('TLC', 50, 395);
+  g.font = `500 28px ${MONO}`; g.fillText('S/N 7E2-1180-AF · FW 1.4.2', 50, 460);
+  ticks(g, 50, 500, 920, 55, 18, 40, '#050505'); barcode(g, 50, 600, 640, 170, '#050505');
+  g.fillStyle = '#E61E3C'; g.fillRect(W - 230, 610, 170, 160); g.fillStyle = '#d9d8d2'; g.font = `800 120px ${COND}`; g.fillText('02', W - 214, 735);
+  g.fillStyle = '#050505'; g.font = `700 36px ${MONO}`; g.fillText('DATA LANDS IN THE CELLS ↓', 50, 900);
+});
+const ssdLab = new Inst(BOX, patch(new THREE.MeshStandardMaterial({map: ssdLab2T, roughness: .6, transparent: true}), {shell: 1, temp: 50}), 1, {pick: 1}); ssdLab.box(57, 16.5, 21, 20.5, .12, 5.35, 0xffffff, 47, -Math.PI / 2, SSD2.idx); ssdLab.done();
+/* Wi-Fi card */
+const wifiPCB = new Inst(BOX, std(0x0e1310, .5, .1, {}), 1, {pick: 1}); wifiPCB.m.material.color.setRGB(.016, .021, .02); wifiPCB.box(WIFI.x, WIFI.z + 1, 22, 28, .8, 2.6, 0xffffff, 52, 0, WIFI.idx); wifiPCB.done();
+const shieldI = new Inst(BOX, chipMat(CHIPS.shield, 54, 0xb6b8ba), 1, {pick: 1}); shieldI.box(WIFI.x, WIFI.z + 3, 18, 20, 1.6, 3.4, 0xffffff, 54, Math.PI, WIFI.idx); shieldI.done();
+const ufl = new Inst(CYL, mGold, 2); ufl.add(WIFI.x - 5, 4.0, WIFI.z - 9, 2, .8, 2, 0xffffff, 40); ufl.add(WIFI.x + 5, 4.0, WIFI.z - 9, 2, .8, 2, 0xffffff, 40); ufl.done();
+
+/* ───────────── rear I/O ports ───────────── */
+const shell = new Inst(BOX, mMetal, 160, {pick: 1});
+/* hollow port shell: walls around the opening + back plate, so you can look inside at the contacts */
+function hollow(I, x, yc, z, w, h, d, cw, ch, cy, temp, idx, t = .3) {
+  const top = yc + h / 2, bot = yc - h / 2, ct = cy + ch / 2, cb = cy - ch / 2;
+  if (top - ct > .01) I.add(x, (top + ct) / 2, z, w, top - ct, d, 0xffffff, temp, 0, 0, 0, idx);
+  if (cb - bot > .01) I.add(x, (cb + bot) / 2, z, w, cb - bot, d, 0xffffff, temp, 0, 0, 0, idx);
+  const sw = (w - cw) / 2; [-1, 1].forEach(sg => I.add(x + sg * (cw / 2 + sw / 2), cy, z, sw, ch, d, 0xffffff, temp, 0, 0, 0, idx));
+  I.add(x, cy, z + d / 2 - t / 2, cw, ch, t, 0xffffff, temp, 0, 0, 0, idx);
+}
+const dark = new Inst(BOX, std(0x050506, .9, 0, {}), 40, {cast: false});
+const tongue = new Inst(BOX, mBlack, 20, {cast: false});
+const tongueC = new Inst(BOX, mRed, 8, {cast: false});
+const contacts = new Inst(BOX, mGold, 200, {cast: false});
+const cShell = new Inst(BOX, mMetal, 40, {pick: 1});
+const jacks = new Inst(CYL, std(0x0f0f10, .5, 0, {}), 6, {pick: 1});
+const jackRing = new Inst(CYL, std(0x8cff2a, .45, 0, {}), 6, {cast: false});
+const RJLED = [];
+PORTS.forEach(p => {
+  const fz = p.z - p.d / 2; /* front face z */
+  if (p.kind === 'usba') {
+    for (let k = 0; k < 2; k++) {
+      const y0 = k * 7.4 + .4;
+      hollow(shell, p.x, y0 + 3.3, p.z, p.w, 6.6, p.d, p.w - .6, 6.0, y0 + 3.3, p.temp, p.idx);
+      dark.add(p.x, y0 + 3.3, p.z + p.d / 2 - .4, p.w - 1.2, 5.4, .2, 0xffffff, 30);
+      tongueC.add(p.x, y0 + 4.3, fz + 4, 11, 1.8, 8, 0xffffff, 30);
+      for (let i = 0; i < 9; i++) contacts.add(p.x - 4.4 + i * 1.1, y0 + 3.35, fz + 2.5, .5, .08, 3, 0xffffff, 30);
+    }
+  } else if (p.kind === 'usbc') {
+    for (let k = 0; k < 2; k++) {
+      const y = 2.2 + k * 4.6;
+      hollow(cShell, p.x, y, p.z, 9, 3.3, p.d, 8.4, 2.7, y, 36, p.idx, .25);
+      dark.add(p.x, y, p.z + p.d / 2 - .35, 8.2, 2.5, .2, 0xffffff, 30);
+      tongue.add(p.x, y, fz + 2.5, 6.6, .7, 5, 0xffffff, 30);
+      for (let i = 0; i < 12; i++) contacts.add(p.x - 2.75 + i * .5, y + .36, fz + 1.8, .25, .04, 3.4, 0xffffff, 30);
+    }
+  } else if (p.kind === 'hdmi') {
+    hollow(shell, p.x, 3.2, p.z, p.w, 6.2, p.d, 14, 4.6, 3.2, p.temp, p.idx); dark.add(p.x, 3.2, p.z + p.d / 2 - .4, 14, 4.6, .2, 0xffffff, 30); tongue.add(p.x, 3.4, fz + 3, 12, 1.5, 6, 0xffffff, 30);
+    for (let i = 0; i < 19; i++) contacts.add(p.x - 5.4 + i * .6, 3.4 + (i % 2 ? .78 : -.78), fz + 2.2, .3, .05, 3, 0xffffff, 30);
+  } else if (p.kind === 'dp') {
+    for (let k = 0; k < 2; k++) { const y = 3.1 + k * 6.8; hollow(shell, p.x, y, p.z, p.w, 5.6, p.d, 15.6, 4.4, y, p.temp, p.idx); dark.add(p.x, y, p.z + p.d / 2 - .4, 15.6, 4.4, .2, 0xffffff, 30); tongue.add(p.x, y, fz + 3, 13, 1.4, 6, 0xffffff, 30); }
+  } else if (p.kind === 'rj45') {
+    hollow(shell, p.x, p.h / 2, p.z, p.w, p.h, p.d, 11.8, 8.4, 6.2, p.temp, p.idx, .6);
+    dark.add(p.x, 6.2, p.z + p.d / 2 - .7, 11.8, 8.4, .2, 0xffffff, 30);
+    for (let i = 0; i < 8; i++) contacts.add(p.x - 3.6 + i * 1.02, 9.6, fz + 4, .4, .3, 6, 0xffffff, 30);
+    RJLED.push({x: p.x - 5.4, y: 12, z: fz - .1, c: 0x8cff2a}, {x: p.x + 5.4, y: 12, z: fz - .1, c: 0xffb000});
+  } else if (p.kind === 'audio') {
+    hdrDark.box(p.x, p.z, p.w, p.d, p.h, 0, 0xffffff, 30, 0, p.idx);
+    jacks.add(p.x, 3.5, fz - .6, 6.4, 1.2, 6.4, 0xffffff, 30, 0, Math.PI / 2, 0, p.idx); jackRing.add(p.x, 3.5, fz - 1.25, 4.2, .1, 4.2, 0xffffff, 30, 0, Math.PI / 2);
+    dark.add(p.x, 3.5, fz - 1.31, 3.4, 3.4, .1, 0xffffff, 30);
+  }
+});
+SMA.forEach(s => { jacks.add(s.x, s.y0 + 3.2, s.z + 4, 6.4, 7, 6.4, 0xd2a548, 28, 0, Math.PI / 2, 0, s.idx); });
+[shell, dark, tongue, tongueC, contacts, cShell, jacks, jackRing, hdr, hdrDark, pins].forEach(i => i.done());
+const rjLed = new Inst(BOX, new THREE.MeshBasicMaterial({color: 0xffffff, toneMapped: false}), 2, {cast: false});
+RJLED.forEach(l => l.i = rjLed.add(l.x, l.y, l.z, 2.2, 1.4, .2, l.c, 36)); rjLed.done();
+/* ───────────── MINUTE DETAIL PASS: every small part gets its pins, pads, slots and marks (all instanced: 4 draw calls) ───────────── */
+const dTin = new Inst(BOX, mTin, 9000, {cast: false}), dGold = new Inst(BOX, mGold, 2500, {cast: false}), dDark = new Inst(BOX, std(0x050506, .9, 0, {}), 2500, {cast: false}), dMet = new Inst(BOX, mMetal, 900, {cast: false});
+/* pads / balls around a package */
+function perim(c, y, pitch, pw, pl, out, inst = dTin, ry = 0, temp = 45) {
+  const W = ry ? c.d : c.w, D = ry ? c.w : c.d;
+  const nx = Math.floor((W - .5) / pitch), nz = Math.floor((D - .5) / pitch);
+  for (let i = 0; i <= nx; i++) { const x = c.x + (i - nx / 2) * pitch; [-1, 1].forEach(s => inst.add(x, y, c.z + s * (D / 2 + out), pw, .14, pl, 0xffffff, temp)); }
+  for (let i = 0; i <= nz; i++) { const z = c.z + (i - nz / 2) * pitch; [-1, 1].forEach(s => inst.add(c.x + s * (W / 2 + out), y, z, pl, .14, pw, 0xffffff, temp)); }
+}
+/* QFN / QFP */
+perim(LAN, .09, .5, .24, .55, .12); perim(CODEC, .09, .5, .24, .7, .2); perim(PWM, .09, .5, .22, .5, .1); perim(XTAL, .09, 2.2, .9, .5, .05, dGold);
+/* exposed thermal pad vias + pin-1 chamfer dots */
+[LAN, CODEC, PWM, EC, BIOS].forEach(c => dDark.add(c.x - c.w / 2 + .7, c.h + .005, c.z - c.d / 2 + .7, .5, .02, .5, 0xffffff, 40));
+/* BGA: the outer two ball rows you can see in the gap under the package */
+MEM.forEach(m => { perim(m, .14, .65, .34, .34, -.35, dTin, 0, 52); perim({x: m.x, z: m.z, w: m.w - 1.3, d: m.d - 1.3}, .14, .65, .34, .34, -.35, dTin, 0, 52); });
+[[-58, 58, 12, 12], [57, 16, 12, 12], [57, 40, 12, 16], [57, 62, 12, 16], [-47.5, 58, 8, 10]].forEach(([x, z, w, d]) => perim({x, z, w, d}, 4.06, .8, .4, .4, -.4, dTin, 0, 50));
+/* VRM: power-stage lands, choke solder terminals */
+STAGES.forEach(c => perim(c, .08, .65, .3, .45, .08, dTin, 1, 70));
+CHOKES.forEach(c => { [-1, 1].forEach(s => { dTin.add(c.x + s * (c.w / 2 + .15), c.h * .3, c.z, .5, c.h * .6, c.d * .55, 0xffffff, 60); dDark.add(c.x, c.h + .005, c.z + s * c.d * .36, c.w * .7, .02, .12, 0xffffff, 60); }); });
+/* screws: Phillips cross + washer ring marks */
+const cross = (x, y, z, r) => { dDark.add(x, y, z, r * 1.3, .06, r * .22, 0x0, 32); dDark.add(x, y, z, r * .22, .06, r * 1.3, 0x0, 32); for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + .78; dDark.add(x + Math.cos(a) * r * .22, y, z + Math.sin(a) * r * .22, r * .3, .05, r * .3, 0x0, 32, .78); } };
+HOLES.forEach(([x, z]) => cross(x, 1.41, z, 1.6)); cross(10.5, 5.11, 58, 1.6); cross(57, 5.11, 80.5, 1.6);
+/* M.2 edge connectors: 0.5 mm gold fingers with gaps + key notch, connector spring contacts */
+for (let i = 0; i < 37; i++) { dDark.add(-66.6, 4.03, 58 - 9.25 + i * .5 + .25, 2.5, .02, .14, 0x0, 40); dDark.add(57 - 9.25 + i * .5 + .25, 4.03, 3.4, .14, .02, 2.5, 0x0, 40); if (i % 2) { dGold.add(-70.4, 3.3, 58 - 9 + i * .5, 1.6, .1, .22, 0xffffff, 40); dGold.add(57 - 9 + i * .5, 3.3, -.4, .22, .1, 1.6, 0xffffff, 38); } }
+dDark.add(-66.6, 3.6, 58 + 6.1, 2.7, .9, 1.2, 0x0, 40); dDark.add(57 + 6.1, 3.6, 3.4, 1.2, .9, 2.7, 0x0, 40);
+/* header housings: polarising notch, pin shoulders, silk box */
+[USBH, FPH].forEach(c => { dDark.add(c.x - c.w / 2 - .01, c.h * .25, c.z, .1, c.h * .3, 4.5, 0x0, 31); for (let i = 0; i < 5; i++) for (let j = 0; j < 2; j++) dTin.add(c.x + (j - .5) * 2.54, c.h * .46, c.z + (i - 2) * 2.54, 1.1, .1, 1.1, 0xffffff, 31); });
+[FANH, SYSF].forEach((c, k) => { dMet.add(c.x + (k ? -c.w / 2 - .05 : 0), c.h * .75, c.z + (k ? 0 : -c.d / 2 - .05), k ? .5 : 7.4, c.h * .5, k ? 7.4 : .5, 0xe9e6dc, 32); });
+for (let i = 0; i < 10; i++) [-1, 1].forEach(s => dGold.add(FUSBC.x + s * .9, FUSBC.h + .02, FUSBC.z - 2.25 + i * .5, 1.1, .06, .24, 0xffffff, 33)); dDark.add(FUSBC.x, FUSBC.h + .01, FUSBC.z, 4.2, .04, 6.4, 0x0, 33);
+/* CMOS battery: + clip, - spring, holder rim */
+dMet.add(BAT.x, 3.35, BAT.z - 7, 5, .25, 7, 0xffffff, 30); dMet.add(BAT.x, 2.4, BAT.z - 10.6, 5, 2.2, .3, 0xffffff, 30); dDark.add(BAT.x - 1.2, 3.49, BAT.z - 7, 2.2, .02, .5, 0x0, 30); dDark.add(BAT.x - 1.2, 3.49, BAT.z - 7, .5, .02, 2.2, 0x0, 30);
+/* rear I/O internals */
+PORTS.forEach(p => {
+  const fz = p.z - p.d / 2;
+  if (p.kind === 'rj45') {
+    for (let i = 0; i < 9; i++) dDark.add(p.x - 4.11 + i * 1.02, 10.0, fz + 3.2, .14, 1.0, 5.6, 0x0, 30);                       /* contact comb */
+    for (let i = 0; i < 8; i++) { dGold.add(p.x - 3.6 + i * 1.02, 9.15, fz + 1.4, .38, .12, 2.2, 0xffffff, 30, 0, -.5); dGold.add(p.x - 3.6 + i * 1.02, -.9, p.z + 3 + (i % 2) * 2.54, .5, 2.2, .5, 0xffffff, 34); }  /* sprung tips + solder tails */
+    for (let i = 0; i < 6; i++) dMet.add(p.x - 5.5 + i * 2.2, p.h + .1, fz + 2.2, 1.3, .22, 3.2, 0xffffff, 34, 0, .12);          /* EMI fingers */
+    [-1, 1].forEach(s => { dMet.add(p.x + s * (p.w / 2 + .1), 6.5, fz + 6, .22, 3.4, 5, 0xffffff, 34, s * .05); dMet.add(p.x + s * 6.4, -.9, p.z - 2, 1.2, 2.4, .4, 0xffffff, 34); dDark.add(p.x + s * (p.w / 2 + .005), 9, p.z + 2, .02, 2, 6, 0x0, 34); });
+    dDark.add(p.x, 1.55, fz - .03, 4.2, 1.5, .2, 0x0, 30); dDark.add(p.x, 2.6, fz - .03, 6.2, .7, .2, 0x0, 30);                   /* latch keyway */
+    [-1, 1].forEach(s => dDark.add(p.x + s * 5.4, 12, fz - .04, 2.6, 1.8, .1, 0x0, 30));                                         /* LED light-pipe wells */
+    dDark.add(p.x, p.h + .005, p.z + 4, 9, .02, 7, 0x0, 34);                                                                      /* stamped part number plate */
+  } else if (p.kind === 'usbc') {
+    for (let k = 0; k < 2; k++) { const y = 2.2 + k * 4.6;
+      for (let i = 0; i < 12; i++) dGold.add(p.x - 2.75 + i * .5, y - .36, fz + 1.8, .25, .04, 3.4, 0xffffff, 30);
+      dDark.add(p.x, y + 1.66, p.z, .1, .03, p.d * .9, 0x0, 36); [-1, 1].forEach(s => { dMet.add(p.x + s * 3.9, y, fz + .9, .25, .9, 1.4, 0xffffff, 36); dMet.add(p.x + s * 4.7, .5 + k * .2, p.z + s * 1.5, .5, 1.2, 1.1, 0xffffff, 36); });
+      dMet.add(p.x, y, fz + .25, 6.9, .22, .5, 0x6a6c6e, 30); }
+  } else if (p.kind === 'usba') {
+    for (let k = 0; k < 2; k++) { const y0 = k * 7.4 + .4;
+      [-1, 1].forEach(s => { dDark.add(p.x + s * 3.2, y0 + 6.61, fz + 5, 2.2, .03, 4.2, 0x0, 32); dMet.add(p.x + s * 3.2, y0 + 6.42, fz + 5.6, 1.5, .2, 3, 0xffffff, 32, 0, .1); dDark.add(p.x + s * 3.2, y0 + .01, fz + 5, 2.2, .03, 4.2, 0x0, 32); dMet.add(p.x + s * (p.w / 2 - .25), y0 + 3.3, fz + 4, .2, 1.6, 3, 0xffffff, 32); });
+      for (let i = 0; i < 5; i++) dGold.add(p.x - 4 + i * 2, y0 + 3.36, fz + 6.2, .9, .1, 1.6, 0xffffff, 30); }
+    [-1, 1].forEach(s => dMet.add(p.x + s * (p.w / 2 + .1), -.8, p.z, .3, 2.2, 2, 0xffffff, 32));
+  } else if (p.kind === 'dp') {
+    for (let k = 0; k < 2; k++) { const y = 3.1 + k * 6.8;
+      for (let i = 0; i < 20; i++) dGold.add(p.x - 5.98 + i * .63, y + (i % 2 ? .72 : -.72), fz + 2.4, .3, .05, 3.4, 0xffffff, 30);
+      [-1, 1].forEach(s => { dDark.add(p.x + s * 5.2, y + 2.81, fz + 3.2, 1.8, .03, 1.3, 0x0, 33); dMet.add(p.x + s * 7.3, y - 1.2, fz + .4, 1.2, 1.6, .6, 0xffffff, 33); }); dDark.add(p.x + 6.9, y - 1.6, fz - .03, 1.6, 1.4, .2, 0x0, 30); }
+  } else if (p.kind === 'hdmi') {
+    [-1, 1].forEach(s => { dDark.add(p.x + s * 4.6, 6.31, fz + 3.6, 2, .03, 1.6, 0x0, 31); dMet.add(p.x + s * (p.w / 2 + .1), -.8, p.z, .3, 2.2, 2, 0xffffff, 31); dDark.add(p.x + s * 6.6, 1.5, fz - .03, 1.2, 1.6, .2, 0x0, 30); });
+  } else if (p.kind === 'audio') {
+    dGold.add(p.x, 3.5, fz + 1, .9, .9, 3, 0xffffff, 30); [-1, 0, 1].forEach(s => dTin.add(p.x + s * 2.5, .12, p.z + p.d / 2 + .5, .9, .2, 1.4, 0xffffff, 30));
+  }
+});
+/* SMA: hex nut flats + thread rings, U.FL centre pins */
+SMA.forEach(s => { for (let i = 0; i < 6; i++) dDark.add(s.x, s.y0 + 3.2, s.z - 1 - i * .7, 6.5, 6.5, .12, 0x7a5a1e, 28); dGold.add(s.x, s.y0 + 3.2, s.z + .6, 8, 8, 1.6, 0xffffff, 28, 0, 0, .52); });
+[-5, 5].forEach(o => dTin.add(WIFI.x + o, 4.45, WIFI.z - 9, .5, .12, .5, 0xffffff, 40));
+/* test points, fiducials, mounting-hole via rings (drawn into the board itself) */
+{ pcbG.fillStyle = '#c9a24a'; for (let i = 0; i < 90; i++) { const x = rr(-82, 82), z = rr(-82, 82); if (!free(x, z, .6)) continue; pcbG.beginPath(); pcbG.arc(P(x), P(z), .45 * S, 0, 7); pcbG.fill(); }
+  [[-80, -80], [80, 70], [-80, 70]].forEach(([x, z]) => { pcbG.fillStyle = '#05080a'; pcbG.beginPath(); pcbG.arc(P(x), P(z), 1.5 * S, 0, 7); pcbG.fill(); pcbG.fillStyle = '#d9c27a'; pcbG.beginPath(); pcbG.arc(P(x), P(z), .5 * S, 0, 7); pcbG.fill(); });
+  HOLES.forEach(([x, z]) => { for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283; pcbG.fillStyle = '#c9a24a'; pcbG.beginPath(); pcbG.arc(P(x + Math.cos(a) * 3.6), P(z + Math.sin(a) * 3.6), .3 * S, 0, 7); pcbG.fill(); } });
+  pcbTex.needsUpdate = true; }
+[dTin, dGold, dDark, dMet].forEach(i => i.done());
+
+/* antennas (PC parts: rubber-duck stubs) */
+const antM = std(0x111214, .7, 0, {temp: 26});
+const ant = new Inst(CYL, antM, 4); SMA.forEach((s, k) => { ant.add(s.x, 44, s.z - 9, 7, 62, 7, 0xffffff, 26, 0, k ? .12 : -.12, 0); ant.add(s.x, 10, s.z - 9, 9, 10, 9, 0xffffff, 26); }); ant.done();
+const antTip = SMA.map((s, k) => new V3(s.x + (k ? -1 : 1) * 3.6, 76, s.z - 9));
+
+const _iCab0 = scene.children.length;
+/* ───────────── tubes: cables ───────────── */
+function tubeAlong(pts, r, mat, seg = 120, temp = 28) {
+  const curve = new THREE.CatmullRomCurve3(pts.map(p => new V3(...p)), false, 'centripetal');
+  const g = new THREE.TubeGeometry(curve, seg, r, 14, false);
+  g.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(temp), 1));
+  const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true; scene.add(m); return [m, curve];
+}
+const mCable = std(0x16181a, .78, 0, {shell: 1, temp: 29});
+const mCableW = std(0xcac9c2, .7, 0, {shell: 1, temp: 29});
+function cableMat(bg, ink, text, circ) {
+  const [c, g] = cv(2048, Math.round(2048 * circ / 50)); g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
+  for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(255,255,255,${rnd() * .035})`; g.fillRect(rnd() * c.width, rnd() * c.height, 3, 1); }
+  g.fillStyle = ink; g.font = `600 52px ${MONO}`; g.textBaseline = 'middle'; g.fillText(text, 30, c.height * .5); g.fillRect(30, c.height * .5 + 44, 1900, 3);
+  for (let i = 0; i < 40; i++) g.fillRect(30 + i * 48, c.height * .5 + 54, 2, i % 5 ? 10 : 22);
+  const t = tex(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 1);
+  return patch(new THREE.MeshStandardMaterial({map: t, roughness: .78, bumpMap: t, bumpScale: .4}), {shell: 1, temp: 29});
+}
+/* real conductors inside each cable: twisted pairs with their own twist rates, poking out of the cut */
+const WIREM = {}; const wireMat = col => WIREM[col] || (WIREM[col] = std(col, .5, 0, {temp: 30}));
+function wiresIn(curve, wires, lay = .03) {
+  const N = 110, fr = curve.computeFrenetFrames(N, false), len = curve.getLength(), tEnd = curve.getTangentAt(1);
+  wires.forEach(wr => {
+    const pts = [];
+    for (let i = 0; i <= N + 5; i++) {
+      const j = Math.min(i, N), u = j / N, over = i - j, sA = u * len + over * 1.2;
+      const a = wr.a + sA * lay, b = (wr.ph || 0) + sA * (wr.tw || 0), sp = 1 + over * .1;
+      const ox = Math.cos(a) * wr.pr * sp + Math.cos(b) * (wr.wr || 0), oy = Math.sin(a) * wr.pr * sp + Math.sin(b) * (wr.wr || 0);
+      pts.push(curve.getPointAt(u).addScaledVector(fr.normals[j], ox).addScaledVector(fr.binormals[j], oy).addScaledVector(tEnd, over * 1.2));
+    }
+    const cc = new THREE.CatmullRomCurve3(pts);
+    const g = new THREE.TubeGeometry(cc, 150, wr.r, 6, false); g.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(30), 1));
+    scene.add(new THREE.Mesh(g, wireMat(wr.col)));
+    /* bare copper strands at the tip */
+    const e = cc.getPoint(1), te = cc.getTangent(1); const cg = new THREE.CylinderGeometry(wr.r * .55, wr.r * .55, 1.6, 8); cg.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(cg.attributes.position.count).fill(30), 1));
+    const cm = new THREE.Mesh(cg, mCopperW); cm.position.copy(e).addScaledVector(te, .7); cm.quaternion.setFromUnitVectors(new V3(0, 1, 0), te); scene.add(cm);
+  });
+}
+const mCopperW = std(0xd08a4a, .3, 1, {temp: 30});
+const pairSet = (cols, pr, wr, r, tws) => cols.flatMap(([c1, c2], k) => { const a = k / cols.length * 6.283 + .5; return [{col: c1, a, pr, wr, r, tw: tws[k], ph: 0}, {col: c2, a, pr, wr, r, tw: tws[k], ph: Math.PI}]; });
+const RJF = RJ45.z - RJ45.d / 2;
+const ETH_PTS = [[RJ45.x, 6.2, RJF - 14], [RJ45.x, 6.2, RJF - 40], [RJ45.x + 3, 2.5, RJF - 74], [RJ45.x + 8, -5, RJF - 106]];
+const [ethMesh, ethCurve] = tubeAlong(ETH_PTS, 3.1, cableMat('#16181a', '#8a8f94', 'CAT6 U/UTP 4PR 23AWG  250MHz  ETL VERIFIED  75°C  — 0.3 M —', 19.5), 60, 30);
+wiresIn(ethCurve, pairSet([[0xf08a1c, 0xf4dcc0], [0x2fa84a, 0xcfe9d2], [0x2b6fd6, 0xcdddf6], [0x6b4226, 0xdccbbd]], 1.3, .47, .43, [.5, .58, .68, .42]));
+/* RJ45 plug: clear housing + acid boot (Marathon accent) */
+const plugClear = patch(new THREE.MeshStandardMaterial({color: 0xdfe8ea, roughness: .1, metalness: .1, transparent: true, opacity: .38, depthWrite: false}), {shell: 1}); /* no transmission: it forced a second full-scene pass every frame */
+const plug = new Inst(BOX, plugClear, 1, {cast: false}); plug.add(RJ45.x, 6.3, RJF - 2, 11.6, 8.2, 16, 0xffffff, 30); plug.done();
+const boot2 = new Inst(RBOX, std(0x8cff2a, .55, 0, {shell: 1, temp: 30}), 1); boot2.add(RJ45.x, 6.3, RJF - 14, 13, 10, 12, 0xffffff, 30); boot2.done();
+for (let i = 0; i < 8; i++) contacts.add(RJ45.x - 3.6 + i * 1.02, 9.9, RJF - 3, .35, .5, 3, 0xffffff, 30);
+const USBF = USB4.z - USB4.d / 2;
+const USB_PTS = [[USB4.x, 2.2, USBF - 9], [USB4.x, 2.2, USBF - 34], [USB4.x - 4, -1.5, USBF - 70], [USB4.x - 9, -8, USBF - 104]];
+const [usbMesh, usbCurve] = tubeAlong(USB_PTS, 2.0, cableMat('#cac9c2', '#6d6f72', 'USB4 40Gbps 240W  E-MARKER  20V 5A  AWM 20276 80°C', 12.6), 60, 30);
+wiresIn(usbCurve, [0xd8222b, 0x111111, 0xf2f2f2, 0x2fa84a, 0x2b6fd6, 0xf2d21b, 0x8a8a8a].map((col, k) => ({col, a: k / 7 * 6.283, pr: k === 6 ? 0 : .95, r: .34})), .05);
+const usbPlug = new Inst(RBOX, std(0x2a2c2f, .4, .6, {shell: 1}), 1); usbPlug.add(USB4.x, 2.2, USBF - 6, 12, 6.5, 16, 0xffffff, 30); usbPlug.done();
+const DPF = DP.z - DP.d / 2;
+const DP_PTS = [[DP.x, 3.1, DPF - 10], [DP.x, 3.1, DPF - 36], [DP.x - 2, -.5, DPF - 72], [DP.x - 5, -7, DPF - 106]];
+const [dpMesh, dpCurve] = tubeAlong(DP_PTS, 2.8, cableMat('#16181a', '#8a8f94', 'DISPLAYPORT 2.1 DP80  UHBR20  VESA CERTIFIED  30AWG', 17.6), 60, 30);
+wiresIn(dpCurve, pairSet([[0xe6e6e6, 0xc8222b], [0xe6e6e6, 0x2fa84a], [0xe6e6e6, 0x2b6fd6], [0xe6e6e6, 0xf2d21b]], 1.2, .38, .34, [.3, .3, .3, .3]));
+const dpPlug = new Inst(RBOX, std(0x1a1b1d, .5, .2, {shell: 1}), 1); dpPlug.add(DP.x, 3.1, DPF - 8, 20, 8, 18, 0xffffff, 30); dpPlug.done();
+/* wifi coax */
+const mCoax = std(0x0c0c0d, .6, 0, {shell: 1});
+SMA.forEach((s, k) => tubeAlong([[s.x, s.y0 + 3.2, s.z + 7], [s.x, 9, s.z + 14], [WIFI.x + (k ? 5 : -5), 8, WIFI.z - 16], [WIFI.x + (k ? 5 : -5), 4.6, WIFI.z - 9]], .65, mCoax, 40, 34));
+/* power: ATX 24 + EPS wires from PSU */
+const ATXC = {3.3: 0xff8a1e, 5: 0xd8222b, 12: 0xf2d21b, g: 0x111111, on: 0x1fa64a, ok: 0x8c8c8c, sb: 0x7a3cc2, n12: 0x2558d8};
+const ATX_ORDER = [3.3, 3.3, 'g', 5, 'g', 5, 'g', 'ok', 'sb', 12, 12, 3.3, 3.3, 'n12', 'g', 'on', 'g', 'g', 'g', 5, 5, 5, 'g', 'g'];
+const PSUX = PSU.x + PSU.w / 2;
+const POWER_WIRES = [];
+ATX_ORDER.forEach((k, i) => {
+  const row = i % 2, col = Math.floor(i / 2); const z = ATX.z - 20.9 + col * 3.8, x = ATX.x + (row ? 2 : -2);
+  const m = std(ATXC[k], .55, 0, {shell: 1, temp: k === 12 ? 39 : 33});
+  const [mesh, cur] = tubeAlong([[x, 10.6, z], [x, 18, z], [x - 6, 22 + row * 2, z * .9], [PSUX + 8, 18 + row * 2.2, z * .75], [PSUX - 1, 14 + row * 2.2, z * .7]], .78, m, 36, k === 12 ? 39 : 33);
+  if (k === 12) POWER_WIRES.push(cur);
+});
+const EPSW = [];
+for (let i = 0; i < 8; i++) {
+  const row = i % 2, col = Math.floor(i / 2); const z = EPS.z - 6.3 + col * 4.2, x = EPS.x + (row ? 2 : -2);
+  const m = std(row ? 0xf2d21b : 0x111111, .55, 0, {shell: 1, temp: row ? 41 : 33});
+  const [, cur] = tubeAlong([[x, 10.6, z], [x, 22, z], [x - 10, 30, z + 4], [PSUX + 10, 26 + row * 2, -48 + col * 2.4], [PSUX - 1, 24 + row * 2, -46 + col * 2.4]], .82, m, 40, 40);
+  if (row) EPSW.push(cur);
+}
+/* plugs on headers */
+const plugAtx = new Inst(BOX, std(0xf0eee6, .5, 0, {shell: 1}), 2); plugAtx.box(ATX.x, ATX.z, ATX.w + 1.4, ATX.d + 1, 3, 9, 0xffffff, 36); plugAtx.box(EPS.x, EPS.z, EPS.w + 1.4, EPS.d + 1, 3, 9, 0xffffff, 38); plugAtx.done();
+/* power cord into PSU rear */
+const [cordMesh, cordCurve] = tubeAlong([[PSU.x + 20, 12, PSU.z - PSU.d / 2 - 12], [PSU.x + 20, 12, -112], [PSU.x + 22, 6, -146], [PSU.x + 26, -2, -180]], 3.4, cableMat('#16181a', '#8a8f94', 'H05VV-F 3G0.75mm²  <HAR>  IEC 60227  10A 250V~', 21.4), 50, 28);
+wiresIn(cordCurve, [0x7a4a22, 0x2a5bd0, 0x6aa83a].map((col, k) => ({col, a: k / 3 * 6.283, pr: 1.45, r: 1.0})), .06);
+/* cut faces: the cable stops ~10 cm out, sliced clean so you see the conductors */
+function cutFace(kind, jacket) {
+  const [c, g] = cv(256, 256); const R = 128;
+  g.fillStyle = jacket; g.beginPath(); g.arc(R, R, R, 0, 7); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.08)'; g.beginPath(); g.arc(R, R, R - 4, 0, 7); g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.6)'; g.stroke();
+  const inner = kind === 'cord' ? 92 : 100; g.fillStyle = kind === 'usb' ? '#9a9c9e' : '#1d1f21'; g.beginPath(); g.arc(R, R, inner, 0, 7); g.fill();
+  const wire = (x, y, r, col, stripe) => { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); if (stripe) { g.fillStyle = '#eee'; g.beginPath(); g.arc(x, y, r, -.6, .6); g.fill(); } g.fillStyle = '#c87533'; g.beginPath(); g.arc(x, y, r * .55, 0, 7); g.fill(); for (let k = 0; k < 7; k++) { g.fillStyle = 'rgba(255,210,150,.55)'; g.beginPath(); g.arc(x + Math.cos(k) * r * .3 * (k > 0), y + Math.sin(k) * r * .3 * (k > 0), r * .16, 0, 7); g.fill(); } };
+  if (kind === 'none') {} else if (kind === 'eth') { g.fillStyle = '#e8e6df'; g.fillRect(R - 6, R - 70, 12, 140); g.fillRect(R - 70, R - 6, 140, 12);
+    [['#f08a1c', -1, -1], ['#2fa84a', 1, -1], ['#2b6fd6', -1, 1], ['#6b4226', 1, 1]].forEach(([col, sx, sy]) => { wire(R + sx * 34, R + sy * 52, 20, col, 0); wire(R + sx * 56, R + sy * 30, 20, col, 1); }); }
+  else if (kind === 'usb') { for (let k = 0; k < 12; k++) { const a = k / 12 * 6.283; wire(R + Math.cos(a) * 66, R + Math.sin(a) * 66, 13, ['#d23', '#222', '#2a6', '#fff', '#26c', '#ec2'][k % 6], 0); } for (let k = 0; k < 5; k++) { const a = k / 5 * 6.283; wire(R + Math.cos(a) * 28, R + Math.sin(a) * 28, 12, '#c33', 0); } }
+  else if (kind === 'dp') { for (let k = 0; k < 4; k++) { const a = k / 4 * 6.283 + .78, x = R + Math.cos(a) * 52, y = R + Math.sin(a) * 52; g.fillStyle = '#b9bbbd'; g.beginPath(); g.arc(x, y, 34, 0, 7); g.fill(); wire(x - 13, y, 13, '#e6e6e6', 0); wire(x + 13, y, 13, ['#c22', '#2a6', '#26c', '#ec2'][k], 0); } wire(R, R, 14, '#222', 0); }
+  else { wire(R - 34, R + 18, 30, '#7a4a22', 0); wire(R + 34, R + 18, 30, '#2a5bd0', 0); wire(R, R - 38, 30, '#3a9a2a', 0); g.fillStyle = '#e6d21b'; g.fillRect(R - 30, R - 44, 60, 8); }
+  return tex(c);
+}
+const CUTS = [];
+function capCable(curve, r, kind, jacket, label) {
+  const p = curve.getPoint(1), t = curve.getTangent(1).normalize();
+  const geo = new THREE.CircleGeometry(r * 1.001, 40); geo.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(28), 1));
+  const m = new THREE.Mesh(geo, patch(new THREE.MeshStandardMaterial({map: cutFace('none', jacket), roughness: .5, metalness: .2}), {shell: 1, temp: 28}));
+  m.position.copy(p).addScaledVector(t, .02); m.quaternion.setFromUnitVectors(new V3(0, 0, 1), t); scene.add(m);
+  CUTS.push({p: p.clone().add(new V3(0, r + 1, 0)), label});
+}
+capCable(ethCurve, 3.1, 'eth', '#16181a', '<b>↓</b> <i>↑</i> to router · cut');
+capCable(usbCurve, 2.0, 'usb', '#cac9c2', '<b>↓</b> <i>↑</i> to ext. drive · cut');
+capCable(dpCurve, 2.8, 'dp', '#16181a', '<b>↓</b> to monitor · cut');
+capCable(cordCurve, 3.4, 'cord', '#16181a', 'to wall 230 V · cut');
+
+const _iPsu0 = scene.children.length;
+/* ───────────── PSU (Marathon product design) ───────────── */
+const psuTop = decal(1024, 1872, (g, W, H) => {
+  g.fillStyle = '#cfcec7'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#c9c8c1'; for (let y = 120; y < 820; y += 26) for (let x = 90 + ((y / 26) % 2) * 13; x < W - 90; x += 26) { g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill(); }
+  g.fillStyle = '#111'; for (let y = 120; y < 820; y += 26) for (let x = 90 + ((y / 26) % 2) * 13; x < W - 90; x += 26) { g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill(); }
+  g.fillStyle = '#050505'; g.font = `800 300px ${COND}`; g.fillText('400', 70, 1180); g.font = `800 120px ${COND}`; g.fillText('W', 560, 1180);
+  g.fillStyle = '#8CFF2A'; g.fillRect(70, 1240, W - 140, 120); g.fillStyle = '#050505'; g.font = `800 82px ${COND}`; g.fillText('FLEX-ATX // PS1', 100, 1328);
+  g.font = `600 30px ${MONO}`; g.fillText('100-240V~ 6A 50/60Hz', 70, 1440); g.fillText('+12V ⎓ 33A  +5VSB ⎓ 2.5A', 70, 1486); g.fillText('80 PLUS GOLD · ACTIVE PFC', 70, 1532);
+  ticks(g, 70, 1580, W - 140, 40, 20, 46, '#050505'); barcode(g, 70, 1680, 520, 120, '#050505');
+  g.fillStyle = '#E61E3C'; g.beginPath(); g.moveTo(W - 230, 1800); g.lineTo(W - 70, 1800); g.lineTo(W - 150, 1650); g.fill(); g.fillStyle = '#d9d8d2'; g.font = `800 100px ${COND}`; g.fillText('!', W - 162, 1790);
+});
+const psuMat = [std(0xcac9c2, .5, 0, {shell: 1, temp: 44}), std(0xcac9c2, .5, 0, {shell: 1, temp: 44}), patch(new THREE.MeshStandardMaterial({map: psuTop, roughness: .5, transparent: true}), {shell: 1, temp: 46}), std(0xcac9c2, .5, 0, {shell: 1}), std(0x1a1b1d, .5, .4, {shell: 1, temp: 44}), std(0x1a1b1d, .5, .4, {shell: 1, temp: 42})];
+const psuI = new Inst(BOX, psuMat, 1, {pick: 1}); psuI.box(PSU.x, PSU.z, PSU.w, PSU.d, PSU.h, PSU.y0, 0xffffff, 44, 0, PSU.idx); psuI.done();
+/* PSU internals (seen in X-RAY) */
+const psuIn = new Inst(BOX, std(0x30343a, .5, .5, {temp: 50}), 20);
+psuIn.box(PSU.x - 20, PSU.z - 30, 30, 24, 26, -6, 0x444a52, 70); /* transformer */
+psuIn.box(PSU.x + 18, PSU.z - 10, 4, 90, 30, -6, 0x9aa0a6, 58); psuIn.box(PSU.x - 2, PSU.z + 30, 4, 60, 30, -6, 0x9aa0a6, 60); /* heatsinks */
+psuIn.box(PSU.x, PSU.z, PSU.w - 6, PSU.d - 6, 1.4, -6.5, 0x1b3a22, 46); psuIn.done();
+const psuCap = new Inst(CYL, std(0x23262b, .4, .3, {}), 6); psuCap.add(PSU.x - 22, 12, PSU.z + 40, 18, 34, 18, 0xffffff, 55); psuCap.add(PSU.x + 2, 8, PSU.z - 50, 10, 24, 10, 0xffffff, 52); psuCap.done();
+
+const _iCool0 = scene.children.length;
+/* ───────────── COOLER (fades when you zoom past it) ───────────── */
+const coolFade = {value: 1};
+const cOpt = t => ({fade: coolFade, shell: 1, temp: t});
+const finMat = std(0xb3b7bb, .36, 1, cOpt(46));
+const fins = new Inst(BOX, finMat, 70, {pick: 1});
+for (let i = 0; i < 64; i++) fins.box(-46 + i * 1.46, 0, .28, 92, 33, 7, 0xffffff, 52 - Math.abs(i - 32) * .3, 0, COOLER.idx);
+fins.done();
+const baseCu = new Inst(BOX, std(0xc77a46, .26, 1, cOpt(64)), 2); baseCu.box(0, 0, 44, 40, 4.6, 2.05, 0xffffff, 64); baseCu.done();
+const pipesM = std(0xc77a46, .24, 1, cOpt(56));
+const PIPES = [];
+for (let k = 0; k < 4; k++) { const x = -12 + k * 8; const [m] = tubeAlong([[x, 4.5, -18], [x, 4.5, 18], [x, 10, 30], [x, 30, 40], [x, 36, 30], [x, 36, -30], [x, 30, -40], [x, 10, -30], [x, 4.5, -18]], 3, pipesM, 100, 56); PIPES.push(m); }
+const fanFrameShape = new THREE.Shape(); fanFrameShape.moveTo(-60, -60); fanFrameShape.lineTo(60, -60); fanFrameShape.lineTo(60, 60); fanFrameShape.lineTo(-60, 60); fanFrameShape.lineTo(-60, -60);
+const hole = new THREE.Path(); hole.absarc(0, 0, 57, 0, Math.PI * 2, true); fanFrameShape.holes.push(hole);
+const ffG = new THREE.ExtrudeGeometry(fanFrameShape, {depth: 25, bevelEnabled: true, bevelThickness: .8, bevelSize: .8, bevelSegments: 2, curveSegments: 64});
+ffG.rotateX(-Math.PI / 2); ffG.translate(0, 41, 0);
+ffG.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(ffG.attributes.position.count).fill(36), 1));
+const fanFrame = new THREE.Mesh(ffG, std(0xcac9c2, .5, 0, cOpt(36))); fanFrame.castShadow = true; fanFrame.receiveShadow = true; scene.add(fanFrame);
+const fanRot = new THREE.Group(); fanRot.position.set(0, 53.5, 0); scene.add(fanRot);
+const bladeShape = new THREE.Shape(); bladeShape.moveTo(10, -6); bladeShape.bezierCurveTo(30, -12, 50, -8, 56, 6); bladeShape.bezierCurveTo(46, 14, 28, 14, 10, 8); bladeShape.lineTo(10, -6);
+const bladeG = new THREE.ExtrudeGeometry(bladeShape, {depth: 1.2, bevelEnabled: false, curveSegments: 18}); bladeG.rotateX(-Math.PI / 2);
+bladeG.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(bladeG.attributes.position.count).fill(34), 1));
+const bladeM = std(0x2a2c2f, .45, 0, cOpt(34));
+for (let i = 0; i < 9; i++) { const b = new THREE.Mesh(bladeG, bladeM); b.rotation.y = i * Math.PI * 2 / 9; b.rotation.z = .0; const pivot = new THREE.Group(); pivot.rotation.y = i * Math.PI * 2 / 9; b.rotation.set(0, 0, .32); pivot.add(b); b.castShadow = true; fanRot.add(pivot); }
+const hubT = decal(512, 512, (g, W, H) => { g.fillStyle = '#8CFF2A'; g.beginPath(); g.arc(W / 2, H / 2, W / 2, 0, 7); g.fill(); g.fillStyle = '#050505'; g.textAlign = 'center'; g.font = `800 170px ${COND}`; g.fillText('395', W / 2, H / 2 + 40); g.font = `600 30px ${MONO}`; g.fillText('120 MM · 12 V · 0.18 A', W / 2, H / 2 + 110); g.font = `700 34px ${MONO}`; g.fillText('STRIX // HALO', W / 2, H / 2 - 110); });
+const hubG = new THREE.CylinderGeometry(19, 19, 10, 48); hubG.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(hubG.attributes.position.count).fill(34), 1));
+const hub = new THREE.Mesh(hubG, [std(0x2a2c2f, .45, 0, cOpt(34)), patch(new THREE.MeshStandardMaterial({map: hubT, roughness: .5}), cOpt(34)), std(0x2a2c2f, .45, 0, cOpt(34))]);
+hub.position.y = 1; fanRot.add(hub);
+/* side shrouds with Marathon decal */
+const shroudT = decal(2048, 700, (g, W, H) => {
+  g.fillStyle = '#cfcec7'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#050505'; g.font = `800 420px ${COND}`; g.fillText('STRIX', 60, 440);
+  g.fillStyle = '#8CFF2A'; g.fillRect(1120, 70, 860, 180); g.fillStyle = '#050505'; g.font = `800 150px ${COND}`; g.fillText('HALO 01', 1150, 220);
+  g.font = `600 40px ${MONO}`; g.fillText('120 W  //  4× Ø6 Cu  //  64 FINS', 1120, 320); g.fillText('TJMAX 100 °C', 1120, 380);
+  ticks(g, 60, 520, 1900, 95, 24, 60, '#050505'); g.fillStyle = '#E61E3C'; g.fillRect(1120, 420, 120, 60);
+});
+const shroudM = [std(0xcac9c2, .5, 0, cOpt(40)), std(0xcac9c2, .5, 0, cOpt(40)), std(0xcac9c2, .5, 0, cOpt(40)), std(0xcac9c2, .5, 0, cOpt(40)), patch(new THREE.MeshStandardMaterial({map: shroudT, roughness: .5}), cOpt(40)), patch(new THREE.MeshStandardMaterial({map: shroudT, roughness: .5}), cOpt(40))];
+const shroud = new Inst(BOX, shroudM, 2, {pick: 1}); shroud.add(-48, 24, 0, 2.2, 33, 120, 0xffffff, 40, Math.PI / 2, 0, 0, COOLER.idx); shroud.add(48, 24, 0, 2.2, 33, 120, 0xffffff, 40, -Math.PI / 2, 0, 0, COOLER.idx); shroud.done();
+const coolerMeshes = [fins.m, baseCu.m, fanFrame, hub, shroud.m, ...PIPES]; fanRot.traverse(o => o.isMesh && coolerMeshes.push(o));
+const FANSET = new Set([fanFrame, hub]); fanRot.traverse(o => o.isMesh && FANSET.add(o));
+const HIDE = {fan: 0, cooler: 0, psu: 0, cables: 0, pile: 0, ram: 0, radio: 0, bat: 0};
+const WIFI_LINK = false; /* true if this PC uses Wi-Fi; false = Ethernet carries traffic, radio only hears beacons */
+const HGRP = {cables: scene.children.slice(_iCab0, _iPsu0), psu: scene.children.slice(_iPsu0, _iCool0)};
+
+/* fan header cable (cooler → CPU_FAN) */
+tubeAlong([[-40, 52, -58], [-42, 30, -62], [-38, 10, -64], [FANH.x, 7, FANH.z - 1]], .9, mCable, 40, 32);
+
+boot('80%');
+
+/* ───────────── MATRIX DATA: glyph atlas + instanced billboards ───────────── */
+const GA = (() => {
+  const cols = 16, rows = 8, cs = 64; const [c, g] = cv(cols * cs, rows * cs);
+  const chars = [];
+  for (let i = 0xFF66; i <= 0xFF9D; i++) chars.push(String.fromCharCode(i));
+  '0123456789:.=*+-<>¦|"Z'.split('').forEach(ch => chars.push(ch));
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let i = 0; i < cols * rows; i++) {
+    const ch = chars[i % chars.length]; const x = (i % cols) * cs + cs / 2, y = Math.floor(i / cols) * cs + cs / 2;
+    g.save(); g.translate(x, y); if (i < 56) g.scale(-1, 1); g.font = `700 ${cs * .78}px ${i < 56 ? "'MS Gothic','Yu Gothic','Hiragino Sans','Noto Sans JP',monospace" : MONO}`; g.fillText(ch, 0, 2); g.restore();
+  }
+  const t = new THREE.CanvasTexture(c); t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t;
+})();
+const GMAX = 16000;
+const gGeo = new THREE.InstancedBufferGeometry();
+gGeo.index = new THREE.PlaneGeometry(1, 1).index;
+gGeo.setAttribute('position', new THREE.PlaneGeometry(1, 1).attributes.position);
+gGeo.setAttribute('uv', new THREE.PlaneGeometry(1, 1).attributes.uv);
+const gPos = new THREE.InstancedBufferAttribute(new Float32Array(GMAX * 3), 3).setUsage(THREE.DynamicDrawUsage);
+const gDat = new THREE.InstancedBufferAttribute(new Float32Array(GMAX * 4), 4).setUsage(THREE.DynamicDrawUsage);
+gGeo.setAttribute('iPos', gPos); gGeo.setAttribute('iDat', gDat); gGeo.instanceCount = 0;
+const gMat = new THREE.ShaderMaterial({
+  uniforms: {uAtlas: {value: GA}, uXr: G.uXr, uTh: G.uTh},
+  vertexShader: `attribute vec3 iPos; attribute vec4 iDat; varying vec2 vUv; varying float vB; varying float vK;
+    void main(){ vec4 mv = modelViewMatrix*vec4(iPos,1.0); mv.xy += position.xy*iDat.z; gl_Position = projectionMatrix*mv;
+      float g = iDat.x; vec2 cell = vec2(mod(g,16.0), 7.0-floor(g/16.0)); vUv = (cell + uv)/vec2(16.0,8.0); vB = iDat.y; vK = iDat.w; }`,
+  fragmentShader: `uniform sampler2D uAtlas; uniform float uXr,uTh; varying vec2 vUv; varying float vB; varying float vK;
+    void main(){ float a = texture2D(uAtlas, vUv).a; if(a < .04) discard;
+      vec3 green = vec3(.33,1.0,.05), deep = vec3(.03,.32,.02), head = vec3(.82,1.0,.72);
+      vec3 col = vK < .5 ? mix(deep, green, smoothstep(.15,.75,vB)) : (vK < 1.5 ? mix(vec3(.55,.28,.0), vec3(1.0,.66,.1), smoothstep(.15,.75,vB)) : mix(vec3(.32,.01,.04), vec3(1.0,.1,.2), smoothstep(.15,.75,vB)));
+      col = mix(col, vK > 1.5 ? vec3(1.0,.72,.76) : head, smoothstep(.9,1.0,vB));
+      float k = vB*(1.6 + uXr*1.4) * (1.0 - uTh*.6);
+      gl_FragColor = vec4(col*k*a, a*clamp(vB*1.4,0.,1.)); }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+});
+const glyphs = new THREE.Mesh(gGeo, gMat); glyphs.frustumCulled = false; glyphs.renderOrder = 10; scene.add(glyphs);
+let gN = 0;
+function emit(p, glyph, b, size, kind = 0) { if (gN >= GMAX) return; const i = gN++; gPos.array[i * 3] = p.x; gPos.array[i * 3 + 1] = p.y; gPos.array[i * 3 + 2] = p.z; gDat.array[i * 4] = glyph; gDat.array[i * 4 + 1] = b; gDat.array[i * 4 + 2] = size; gDat.array[i * 4 + 3] = kind; }
+
+/* ───────────── PATHS: where the data actually travels (lanes: ↓ in = green, ↑ out = red) ───────────── */
+const YUP = new V3(0, 1, 0);
+const L2 = [[[-.66, .42], [-.22, .42]], [[.22, -.42], [.66, -.42]]];          /* 2 lanes each way (cable pairs) */
+const L4 = [[[-.7, 0], [-.42, 0], [-.14, 0], [.14, 0]], [[.42, 0], [.7, 0]]];
+const L16 = (() => { const a = [], b = []; for (let i = 0; i < 16; i++) (i % 2 ? b : a).push([-.9 + i * .12, 0]); return [a, b]; })();
+const L1 = [[[-.4, 0]], [[.4, 0]]];
+class Path {
+  constructor(name, layer, lanes = L2, gk = .5) { Object.assign(this, {name, layer, p: [], L: [0], hid: [], w: [], k: [], side: [], upv: [], marks: [], lanes, gk}); }
+  pt(x, y, z, o = {}) { const v = new V3(x, y, z); if (this.p.length) { const l = this.L[this.L.length - 1] + v.distanceTo(this.p[this.p.length - 1]); if (l - this.L[this.L.length - 1] < 1e-6) return this; this.L.push(l); } this.p.push(v); this.hid.push(o.hid ? 1 : 0); this.w.push(o.w ?? .35); this.k.push(o.k ?? 1); if (o.mark) this.marks.push({s: this.L[this.L.length - 1], name: o.mark}); return this; }
+  /* flat route (board k=0, die k=2) with rounded corners */
+  flat(pts, y, w, r = 2.2, k = 0) {
+    if (k === 2) w *= .12; /* on-die buses are microns wide */
+    const P2 = pts.map(([x, z]) => new V3(x, y, z));
+    for (let i = 0; i < P2.length; i++) {
+      const mk = pts[i][2];
+      if (i === 0 || i === P2.length - 1) { this.pt(P2[i].x, y, P2[i].z, {w, k, mark: mk}); continue; }
+      const a = P2[i - 1], b = P2[i], c = P2[i + 1];
+      const d1 = b.clone().sub(a), d2 = c.clone().sub(b); const rr2 = Math.min(r, d1.length() / 2, d2.length() / 2);
+      const s = b.clone().sub(d1.normalize().multiplyScalar(rr2)), e = b.clone().add(d2.normalize().multiplyScalar(rr2));
+      for (let t = 0; t <= 1.0001; t += .2) { const q = s.clone().multiplyScalar((1 - t) * (1 - t)).add(b.clone().multiplyScalar(2 * (1 - t) * t)).add(e.clone().multiplyScalar(t * t)); this.pt(q.x, y, q.z, {w, k, mark: t === 0 ? mk : null}); }
+    }
+    return this;
+  }
+  board(pts, w = .35, r = 2.2) { return this.flat(pts, .04, w, r, 0); }
+  die(pts, w = .03) { return this.flat(pts, DTOP + .0008, w, .05, 2); }
+  curve(cur, from, to, o = {}) { const n = o.n || 60; for (let i = 0; i <= n; i++) { const t = from + (to - from) * i / n; const v = cur.getPoint(t); this.pt(v.x, v.y, v.z, {hid: o.hid, w: o.w || 3, k: 1, mark: i === 0 ? o.mark : null}); } return this; }
+  done() {
+    const n = this.p.length;
+    for (let i = 0; i < n; i++) {
+      const t = this.p[Math.min(i + 1, n - 1)].clone().sub(this.p[Math.max(i - 1, 0)]).normalize();
+      let s = new V3().crossVectors(t, YUP); if (s.length() < .2) s.set(1, 0, 0); s.normalize();
+      const u = new V3().crossVectors(s, t).normalize();
+      this.side.push(s); this.upv.push(u);
+    }
+    return this;
+  }
+  get len() { return this.L[this.L.length - 1]; }
+  at(s, out) {
+    const L = this.L; if (s <= 0) { out.copy(this.p[0]); return 0; } if (s >= this.len) { out.copy(this.p[this.p.length - 1]); return this.p.length - 1; }
+    let lo = 0, hi = L.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (L[m] <= s) lo = m; else hi = m; }
+    const t = (s - L[lo]) / (L[hi] - L[lo]); out.lerpVectors(this.p[lo], this.p[hi], t); return t < .5 ? lo : hi;
+  }
+  hop(s, dir = 1) { if (dir > 0) { let n = -1; this.marks.forEach((m, i) => { if (s >= m.s) n = i; }); return n; } let n = -1; this.marks.forEach((m, i) => { if (s <= m.s && n < 0) n = i; }); return n < 0 ? this.marks.length - 1 : n; }
+}
+/* on-die anchor points */
+const FAB = dw(IOD, 710, 1040), SOCIO = dw(IOD, 1620, 1000);
+const fabAt = (k, n) => dw(IOD, 160 + k / Math.max(1, n - 1) * 1100, 985 + (k % 5) * 26);
+const cuXY = i => { const se = Math.floor(i / 20), j = i % 20; return dw(IOD, 120 + (j % 10) * 118 + 54, 110 + se * 420 + Math.floor(j / 10) * 190 + 70); };
+const coreXY = (d, k) => { const col = k % 4, row = Math.floor(k / 4); return dw(d, 60 + col * 250 + (col > 1 ? 440 : 0) + 115, 60 + row * 600 + 180); };
+const PATHS = {};
+/* 1 · ethernet: cut cable → RJ45 → magnetics → RTL8126 → PCIe ×1 → APU substrate → IOD SoC IO → data fabric */
+PATHS.net = new Path('net', 'NET', L2, .4)
+  .curve(ethCurve, 1, 0, {hid: 1, w: 3.1, n: 60, mark: 'Cat6 · from the router'})
+  .pt(RJ45.x, 6.2, RJF - 2, {w: 2.6, hid: 1, mark: 'RJ45 plug · 8P8C'}).pt(RJ45.x, 6.2, RJ45.z + 4, {w: 2.2, hid: 1, mark: 'Magnetics · isolation'})
+  .board([[RJ45.x, -66], [LAN.x, LAN.z - 4, 'RTL8126 · MAC/PHY'], [LAN.x + 2, LAN.z + 4], [30, -50, 'PCIe 3.0 ×1 · TX/RX pairs'], [30, -12], [24, 2.5], [21.5, 2.5, 'APU substrate']], .35)
+  .pt(6, 1.29, 2.5, {w: .12, k: 1, hid: 1}).pt(2.4, 1.29, 2.5, {w: .08, k: 1, hid: 1})
+  .die([[2.2, 2.5], [SOCIO[0], 2.5, 'IOD · PCIe root complex'], [SOCIO[0], FAB[1]], [FAB[0] + 3, FAB[1], 'Data fabric · DMA']], .05).done();
+/* 2 · IOD fabric → SSD (write) */
+const ssdStart = (p, k = 0) => { const f = fabAt(30 + k * 6, 64); return p.die([[f[0], f[1], 'Data fabric'], [f[0], 7.3, 'PCIe 4.0 ×4 PHY']], .06).pt(f[0], 1.29, 9, {w: .15, k: 1, hid: 1}); };
+PATHS.ssd = ssdStart(new Path('ssd', 'DISK', L4, .25))
+  .board([[-14.5, 19], [-14.5, 44, 'PCIe 4.0 ×4'], [-62, 44], [-66, 58, 'M.2 slot · M-key']], .8)
+  .flat([[-66.6, 58], [-64.2, 58, 'NVMe controller']], 4.1, .6, 2, 0).done();
+PATHS.ssd2 = ssdStart(new Path('ssd2', 'DISK', L4, .25), 1)
+  .board([[0, 19], [0, 46], [44, 46], [44, 2], [57, -1, 'M.2 slot 2']], .8)
+  .flat([[57, 4], [57, 9.6, 'NVMe controller 2']], 4.1, .6, 2, 0).done();
+/* 3 · display stream: display engine → DP */
+const DISP = dw(IOD, 1760, 765);
+PATHS.dp = new Path('dp', 'DISPLAY', L4, .25)
+  .die([[DISP[0], DISP[1], 'IOD · display engine'], [DISP[0], -7.3, 'DP PHY']], .06).pt(DISP[0], 1.29, -9, {w: .2, k: 1, hid: 1})
+  .board([[DISP[0], -19.5], [-14.5, -19.5], [-14.5, -46, 'DP 2.1 · 4 lanes'], [DP.x, -60], [DP.x, DP.z + 4, 'DisplayPort']], .8)
+  .pt(DP.x, 3.1, DPF - 10, {w: 2.4, hid: 1}).curve(dpCurve, 0, 1, {hid: 1, w: 2.8, n: 40, mark: 'Cable · to the monitor'}).done();
+/* 4 · USB4 */
+PATHS.usb = new Path('usb', 'USB', L2, .4)
+  .die([[SOCIO[0], SOCIO[1], 'IOD · USB4 router'], [SOCIO[0] - 4, SOCIO[1]], [SOCIO[0] - 4, -7.3]], .05).pt(SOCIO[0] - 4, 1.29, -9, {w: .2, k: 1, hid: 1})
+  .board([[-6, -19.5], [-28, -19.5], [-28, -48, 'USB4 retimer'], [USB4.x, -60], [USB4.x, USB4.z + 3, 'USB-C 40 Gbps']], .4)
+  .pt(USB4.x, 2.2, USBF - 9, {w: 1.8, hid: 1}).curve(usbCurve, 0, 1, {hid: 1, w: 2.0, n: 40, mark: 'Cable · external drive'}).done();
+/* 5 · Wi-Fi */
+PATHS.wifi = SMA.map((s, k) => new Path('wifi' + k, 'WIFI', L1, .55)
+  .pt(antTip[k].x, antTip[k].y, antTip[k].z, {w: 1.6, mark: 'Antenna · 6 GHz'}).pt(s.x, 10, s.z - 9, {w: 1.6})
+  .pt(s.x, s.y0 + 3.2, s.z + 7, {w: .9, mark: 'Coax · U.FL'}).pt(WIFI.x + (k ? 5 : -5), 8, WIFI.z - 16, {w: .9}).pt(WIFI.x + (k ? 5 : -5), 5.2, WIFI.z - 6, {w: .9, mark: 'MT7925 radio'})
+  .board([[WIFI.x, WIFI.z - 16], [36, -40, 'PCIe ×1'], [36, -6], [24, 3.5], [21.5, 3.5]], .35)
+  .pt(2.4, 1.29, 3.5, {w: .08, k: 1, hid: 1}).die([[2.2, 3.5], [SOCIO[0] + 2, 3.5, 'IOD · PCIe root'], [FAB[0] + 5, FAB[1] + .4, 'Data fabric']], .05).done());
+/* 6 · memory: data fabric → PHY channel → LPDDR5X */
+PATHS.mem = MEM.map((m, i) => { const sg = Math.sign(m.z), ch = clamp(Math.round((m.x + 21.75) / 43.5 * 15), 0, 15); const px = 60 + ch * 122 + 55; const [xp, zp] = dw(IOD, px, sg > 0 ? 1499 - 75 : 53);
+  const fz = fabAt(i * 8 + 2, 64)[1]; return new Path('mem' + i, 'MEM', L16, .1).die([[xp, fz, 'Data fabric · UMC ' + (i * 2) + ' + ' + (i * 2 + 1)], [xp, zp, 'LPDDR5X PHY · 2 × 16-bit ch']], .08)
+    .pt(xp, 1.29, sg * 10, {w: .5, k: 1, hid: 1}).board([[xp, sg * 19.5], [m.x, sg * 22, 'LPDDR5X bus · 32 bit'], [m.x, m.z - sg * 7.6, 'LPDDR5X die']], 5, 1.5).pt(m.x, 1.3, m.z, {w: 5, k: 1, hid: 1}).done(); });
+/* 7 · on-die compute: fabric → GPU CUs, fabric → CPU cores */
+PATHS.cu = Array.from({length: 40}, (_, i) => { const [x, z] = cuXY(i); const row = Math.floor(i / 10), xo = x + (row - 1.5) * .16, fz = fabAt(i, 40)[1]; return new Path('cu' + i, 'MEM', L1, .5).die([[xo, fz, 'Data fabric'], [xo, z], [x, z, 'CU' + i + ' · SIMD32 wave64']], .04).done(); });
+PATHS.core = [];
+[CCD0, CCD1].forEach((d, di) => { for (let k = 0; k < 8; k++) { const [x, z] = coreXY(d, k); const f = fabAt(44 + di * 8 + k, 64), zo = d.z * .9 + (k - 3.5) * .14; PATHS.core.push(new Path('core' + di + k, 'MEM', L1, .5).die([[f[0], f[1], 'Data fabric'], [f[0], zo], [2.1, zo, 'GMI link']], .05).pt(4.4, 1.29, zo, {w: .12, k: 1, hid: 1}).flat([[7.7, zo], [x, zo], [x, z, 'CCD' + di + ' · Zen 5 core ' + k]], DTOP + .0008, .04, .05, 2).done()); } });
+/* 8 · power: wall → PSU → EPS 12 V → VRM → APU */
+PATHS.pwr = [0, 1, 2, 3].map(k => {
+  const p = new Path('pwr' + k, 'POWER', [[[0, 0]], [[0, 0]]], .6).curve(cordCurve, 1, 0, {hid: 1, w: 3.4, n: 30, mark: 'Wall · 230 V AC'}).pt(PSU.x + 20, 12, PSU.z - 60, {w: 3, hid: 1, mark: 'PSU · PFC + LLC'}).pt(PSU.x + 10, 20, -40, {hid: 1, w: 2.4});
+  const w = EPSW[k % EPSW.length]; for (let i = 0; i <= 30; i++) { const v = w.getPoint(1 - i / 30); p.pt(v.x, v.y, v.z, {hid: 1, w: .8, mark: i === 0 ? 'EPS · +12 V' : null}); }
+  return p.board([[EPS.x, EPS.z + 9], [-76, -39], [-76, -30 + k * 20, '+12 V input rail'], [-73, -30 + k * 20, 'Power stage Q' + (8 + k * 2)]], 1.1, .8).done();
+});
+/* 8b · Vcore: each phase = power stage → choke → Vcore plane, fanning into the APU at 45°; no two lanes cross */
+const VORD = [0, 2, 4, 6, 8, 10, 12, 1, 3, 5, 7, 9, 11, 13]; /* firing order: inner column, then outer */
+PATHS.vc = STAGES.map((st, j) => { const row = j >> 1, inner = !(j & 1), z = -30 + row * 10, ch = CHOKES[j], za = -15 + (inner ? 2 * row : 2 * row + 1) * 30 / 13;
+  const zr = inner ? z : z + 5, dz = Math.abs(za - zr), sx = Math.max(-40, -24 - dz), ex = sx + dz;
+  const pts = inner ? [[st.x + 3, z], [ch.x, z, 'Choke ' + ch.ref], [-40, z]] : [[st.x + 3, z], [ch.x, z, 'Choke'], [ch.x, z + 5], [-40, z + 5]];
+  pts.push([sx, zr, 'Vcore plane'], [ex, za]);
+  return new Path('vc' + j, 'POWER', [[[0, 0]], [[0, 0]]], 1.0).board(pts, .9, .5).pt(ex + .7, 1.3, za, {w: .9, k: 1, hid: 1}).pt(Math.max(ex + 1.4, -19.5), 1.3, za, {w: .9, k: 1, hid: 1, mark: 'APU · VDDCR'}).done(); });
+/* 8c · RTC well: +3V3 standby LDO → D3 diode-OR (VBAT on its other input) → APU RTC well. 1 tick per second. */
+PATHS.rtc = new Path('rtc', 'POWER', [[[0, 0]], [[0, 0]]], .9).board([[42, 51, 'U9 · +3V3 standby LDO'], [36, 51, 'D3 · BAT54C diode-OR'], [36, 47.5], [31, 42.5], [31, 18], [26, 13], [21.5, 13, 'APU · RTC well (VBAT pin)']], .3, .8)
+  .pt(18, 1.29, 13, {w: .12, k: 1, hid: 1}).done();
+const ALLP = [PATHS.rtc, PATHS.net, PATHS.ssd, PATHS.ssd2, PATHS.dp, PATHS.usb, ...PATHS.wifi, ...PATHS.mem, ...PATHS.cu, ...PATHS.core, ...PATHS.pwr, ...PATHS.vc];
+/* copper traces for the board routes (every lane = a real trace) */
+ALLP.forEach(p => { const lanes = [...new Set([...p.lanes[0], ...p.lanes[1]].map(l => l[0]))]; for (let i = 1; i < p.p.length; i++) { const a = p.p[i - 1], b = p.p[i]; if (p.k[i] !== 0 || p.k[i - 1] !== 0 || a.y > 1 || Math.abs(a.x) > 85 || Math.abs(a.z) > 85) continue; lanes.forEach(o => { const sa = p.side[i - 1], sb = p.side[i]; const oa = o * p.w[i - 1], ob = o * p.w[i]; trace([[a.x + sa.x * oa, a.z + sa.z * oa], [b.x + sb.x * ob, b.z + sb.z * ob]], .1, '#3e5149'); }); } });
+/* Vcore: wide copper under every phase lane */
+PATHS.vc.forEach(p => { const pts = []; p.p.forEach((v, i) => { if (p.k[i] === 0) pts.push([v.x, v.z]); }); trace(pts, 1.5, '#1f2d29'); });
+trace([[BAT.x, BAT.z - 10.6], [30, 51], [34.9, 51]], .3, '#3e5149'); /* VBAT: coin + → D3 (idle while plugged in) */
+pcbTex.needsUpdate = true; copperTex.needsUpdate = true;
+/* lane ribbons: the actual traces light up in X-RAY (and on the die when you are close) */
+const ribMat = (col, which) => new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: 0, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3});
+const RIB = {bd: ribMat(0x3fae14), bu: ribMat(0xb0152c), dd: ribMat(0x56e01a), du: ribMat(0xd01a36), bp: ribMat(0xc98600)};
+(() => {
+  const buf = {bd: [], bu: [], dd: [], du: [], bp: []};
+  ALLP.forEach(p => {
+    [0, 1].forEach(dirI => p.lanes[dirI].forEach(([o]) => {
+      for (let i = 1; i < p.p.length; i++) {
+        const ka = p.k[i - 1], kb = p.k[i]; if (ka === 1 || kb === 1 || ka !== kb) continue;
+        const key = p.layer === 'POWER' ? 'bp' : (ka === 2 ? 'd' : 'b') + (dirI ? 'u' : 'd');
+        if (p.layer === 'POWER' && dirI) continue;
+        const A = p.p[i - 1], B = p.p[i], sa = p.side[i - 1], sb = p.side[i];
+        const hwA = p.w[i - 1] * p.gk * .46, hwB = p.w[i] * p.gk * .46; /* the lit lane is exactly as wide as the glyphs riding it */
+        const ya = A.y + (ka === 2 ? .0004 : .02), yb = B.y + (kb === 2 ? .0004 : .02);
+        const ax = A.x + sa.x * o * p.w[i - 1], az = A.z + sa.z * o * p.w[i - 1], bx = B.x + sb.x * o * p.w[i], bz = B.z + sb.z * o * p.w[i];
+        const q = [ax - sa.x * hwA, ya, az - sa.z * hwA, ax + sa.x * hwA, ya, az + sa.z * hwA, bx + sb.x * hwB, yb, bz + sb.z * hwB, bx - sb.x * hwB, yb, bz - sb.z * hwB];
+        buf[key].push(q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[0], q[1], q[2], q[6], q[7], q[8], q[9], q[10], q[11]);
+      }
+    }));
+  });
+  Object.entries(buf).forEach(([k, arr]) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); const m = new THREE.Mesh(g, RIB[k]); m.renderOrder = 8; m.frustumCulled = false; scene.add(m); });
+})();
+
+/* ───────────── PACKETS ───────────── */
+const LAYERS = {NET: 1, MEM: 1, DISK: 1, DISPLAY: 1, USB: 1, WIFI: 1, POWER: 1};
+const PK = []; let pkId = 48120;
+/* LIVE FEED: opened by the Resource Monitor app, this page sits next to gods-eye-data.js, which the app rewrites
+   every second with real readings (network rate, today's bytes, RAM, top apps). Without it the page simulates. */
+const FEED = {on: 0, fresh: 0, d: null};
+window.gevFeed = d => { if (!d) return; FEED.d = d; FEED.fresh = 1;
+  if (!FEED.on) { FEED.on = 1; [['gDown', 'LIVE'], ['gToday', 'LIVE'], ['gUp', 'LIVE'], ['gRam', 'LIVE']].forEach(([i, t]) => { const e = document.getElementById(i); if (e) { e.textContent = t; e.className = 'tag t-live'; } }); }
+  if (d.apps && d.apps.length) { PC.apps = d.apps; const e = document.getElementById('tApps'); if (e) e.innerHTML = 'Top talkers <span class="tag t-live">LIVE</span><br>' + d.apps.slice(0, 6).map(a => '<i>' + String(a[0]).replace(/[<&]/g, '') + '</i>').join(' · '); }
+  if (d.peak) { const e = document.getElementById('tPeak'); if (e) e.innerHTML = (d.peak[0] / 1e9).toFixed(2) + '<small>GB · ' + String(d.peak[1]).replace(/[<&]/g, '') + '</small>'; }
+  if (d.gpu) { const e = document.getElementById('gpuName'); if (e) e.textContent = String(d.gpu); } };
+if (location.protocol === 'file:') { const poll = () => { const sc = document.createElement('script'); sc.src = 'gods-eye-data.js?t=' + Date.now(); sc.onload = sc.onerror = () => sc.remove(); document.head.appendChild(sc); }; poll(); setInterval(poll, 1000); }
+const SIM = {speed: 1, down: 0, today: PC.todayDown, up: PC.todayUp, t: 0, written: 0, ram: 52, disk: [PC.todayDown * .85, PC.todayDown * .15]}; /* per-drive split is not measured: 85/15 assumed */
+const appPick = () => { const tot = PC.apps.reduce((a, b) => a + b[1], 0); let r = rnd() * tot; for (const [n, w] of PC.apps) { if ((r -= w) <= 0) return n; } return 'system'; };
+const IPS = ['142.250.183.78', '104.18.32.47', '162.159.135.234', '185.25.182.52', '20.190.160.14', '151.101.1.69', '34.117.59.81'];
+function spawn(path, o = {}) {
+  if (PK.length > 700) return null;
+  const n = o.n || ri(7, 12), dir = o.dir || 1;
+  const lanes = path.lanes[dir > 0 ? 0 : 1];
+  const pk = {id: pkId++, path, dir, s: dir > 0 ? 0 : path.len, n, v: o.v || 90, kind: o.kind ?? (dir > 0 ? 0 : 2), lane: pick(lanes), gl: Array.from({length: n}, () => ri(0, 77)), app: o.app || appPick(), proto: o.proto || (rnd() < .82 ? 'TCP' : 'UDP'), bytes: o.bytes || (dir > 0 ? pick([1514, 1514, 1514, 1460, 590, 1280]) : pick([66, 66, 78, 590, 1514])), ip: pick(IPS), port: pick([443, 443, 443, 3074, 8080, 27015]), lport: ri(49152, 65535), born: SIM.t, onEnd: o.onEnd};
+  PK.push(pk); return pk;
+}
+const _v = new V3(), _v2 = new V3(), _v3 = new V3();
+
+/* NAND CELL TOWERS (M2_1): 3D NAND = vertical strings of stacked word-line cells. Each lit window ≈ 178 MB.
+   grey = stored before today, green = landed today, white = being written now. Data rides the 4 flash channels
+   from the controller, walks the gap between towers and climbs to the layer it is written to. */
+const TW = {NX: 18, NZ: 13, L: 24, H: 3.0, y0: 4.25, b: .36};
+TW.N = TW.NX * TW.NZ * NANDS.length; TW.MB = [2e12 / (TW.NX * TW.NZ * 2 * TW.L), 1e12 / (TW.NX * TW.NZ * 2 * TW.L)]; /* 2 TB on M2_1, 1 TB on M2_2 */
+const twGeo = new THREE.BoxGeometry(TW.b, TW.H, TW.b); twGeo.translate(0, TW.H / 2, 0);
+const aTU = new THREE.InstancedBufferAttribute(new Float32Array(TW.N), 1), aTN = new THREE.InstancedBufferAttribute(new Float32Array(TW.N), 1), aTF = new THREE.InstancedBufferAttribute(new Float32Array(TW.N), 1);
+twGeo.setAttribute('aU', aTU); twGeo.setAttribute('aN', aTN); twGeo.setAttribute('aF', aTF);
+const towers = new THREE.InstancedMesh(twGeo, new THREE.ShaderMaterial({uniforms: {uL: {value: TW.L}, uH: {value: TW.H}},
+  vertexShader: `attribute float aU,aN,aF; varying float vY,vU,vN,vF; varying vec3 vNo; void main(){ vY = position.y/${TW.H.toFixed(1)}; vU=aU; vN=aN; vF=aF; vNo = normal; gl_Position = projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0); }`,
+  fragmentShader: `uniform float uL; varying float vY,vU,vN,vF; varying vec3 vNo;
+    void main(){ float l = floor(vY*uL); float f = fract(vY*uL); float win = step(.22,f)*step(f,.86);
+      vec3 c = vec3(.11,.12,.13);
+      if (l < vU) c = mix(c, vec3(.42,.46,.5), win);
+      else if (l < vU+vN) { c = mix(c, vec3(.36,1.0,.08), win); if (l > vU+vN-1.5) c = mix(c, vec3(.92,1.0,.86), win*vF); }
+      if (abs(vNo.y) > .5) c = vN > .5 ? vec3(.22,.5,.08) + vec3(.7,.5,.7)*vF : vec3(.2,.22,.23);
+      c *= abs(vNo.x) > .5 ? 1.0 : .78; gl_FragColor = vec4(c,1.0); }`}), TW.N);
+const TWP = []; /* tower centres */
+NANDS.forEach((n, c) => { for (let a = 0; a < TW.NX; a++) for (let b = 0; b < TW.NZ; b++) { const q = TWP.length; let x, z, sx; if (n.r) { x = n.x - 5.3 + (b + .5) * 10.6 / TW.NZ; z = n.z - 7.3 + (a + .5) * 14.6 / TW.NX; sx = 10.6 / TW.NZ; } else { x = n.x - 7.3 + (a + .5) * 14.6 / TW.NX; z = n.z - 5.3 + (b + .5) * 10.6 / TW.NZ; sx = 14.6 / TW.NX; } TWP.push({x, z, c, sx}); _m.makeTranslation(x, TW.y0, z); towers.setMatrixAt(q, _m); aTU.array[q] = Math.floor(TW.L * (n.r ? .3 + rnd() * .28 : .42 + rnd() * .3)); } });
+towers.frustumCulled = false; scene.add(towers);
+/* glass package outline: the real package is opened up so you see the cells */
+const nandGlass = []; NANDS.forEach(n => { const gm = new THREE.Mesh(new THREE.BoxGeometry(n.r ? 12 : 16, 3.5, n.r ? 16 : 12), new THREE.MeshBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .035, depthWrite: false})); gm.position.set(n.x, 4.0 + 1.75, n.z); gm.add(new THREE.LineSegments(new THREE.EdgesGeometry(gm.geometry), new THREE.LineBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .4}))); scene.add(gm); nandGlass.push(gm); });
+/* 4 flash channels: controller z-edge → bus beside DRAM → into each package */
+const NCH = [], chCu = new Inst(BOX, std(0x3a5a40, .5, 0, {}), 400, {cast: false});
+for (let k = 0; k < 4; k++) {
+  const c = k % 2, sd = k < 2 ? -1 : 1, n = NAND1[c], xe = -61 + c * 2.6, zb = 58 + sd * (7.4 + c * .7), xc = n.x - 5 + c * 1.2, ze = 58 + sd * 6;
+  const P = new Path('nand' + k, 'DISK', L1, .5).flat([[xe, 58 + sd * 6.05], [xe, 58 + sd * 6.6], [xe + (Math.abs(zb - 58) - 6.6), zb], [xc - (Math.abs(zb - 58) - 6), zb], [xc, ze], [xc, ze - sd * .6, 'NAND' + c + ' · flash channel ' + k]], 4.08, .16, .6, 0).done();
+  P.chip = c; P.drive = 0; P.end = new V3(xc, 4.08, ze - sd * .6); NCH.push(P);
+  for (let i = 1; i < P.p.length; i++) { const a = P.p[i - 1], b = P.p[i], L = a.distanceTo(b); if (L < .01) continue; chCu.add((a.x + b.x) / 2, 4.02, (a.z + b.z) / 2, L + .14, .03, .16, 0xffffff, 40, -Math.atan2(b.z - a.z, b.x - a.x)); }
+}
+/* M2_2: 4 channels leave the controller's far edge; two feed the near package, two run the side gaps to the far one */
+[[[55, 22.05], [55, 26], [53.5, 27.5], [53.5, 31.4, 'NAND2 · flash channel 0']], [[59, 22.05], [59, 26], [60.5, 27.5], [60.5, 31.4, 'NAND2 · flash channel 1']],
+ [[52, 22.05], [52, 24], [49, 27], [49, 50.5], [52, 53.4, 'NAND3 · flash channel 2']], [[62, 22.05], [62, 24], [65, 27], [65, 50.5], [62, 53.4, 'NAND3 · flash channel 3']]].forEach((pts, k) => {
+  const P = new Path('nand2' + k, 'DISK', L1, .5).flat(pts, 4.08, .16, .6, 0).done(); P.chip = 2 + (k >> 1); P.drive = 1; P.end = P.p[P.p.length - 1].clone(); NCH.push(P);
+  for (let i = 1; i < P.p.length; i++) { const a = P.p[i - 1], b = P.p[i], L = a.distanceTo(b); if (L < .01) continue; chCu.add((a.x + b.x) / 2, 4.02, (a.z + b.z) / 2, L + .14, .03, .16, 0xffffff, 40, -Math.atan2(b.z - a.z, b.x - a.x)); }
+});
+chCu.done();
+const twLanded = [0, 0], twCh = [0, 0], twHot = []; let twLandedAll = 0;
+function twAdd(q, flash) { if (aTU.array[q] + aTN.array[q] >= TW.L) return false; aTN.array[q]++; twLanded[TWP[q].c >> 1]++; if (flash) { aTF.array[q] = 1; twHot.push(q); } return true; }
+function twPick(c) { for (let k = 0; k < 40; k++) { const q = c * TW.NX * TW.NZ + (rnd() * TW.NX * TW.NZ | 0); if (aTU.array[q] + aTN.array[q] < TW.L) return q; } return -1; }
+/* a write arrives at the controller: send it down a channel, then up the tower it lands in */
+function nandWrite(d = 0) {
+  const ch = NCH[d * 4 + (twCh[d]++ % 4)]; spawn(ch, {v: rr(30, 45), n: ri(5, 8), onEnd: () => {
+    const q = twPick(ch.chip); if (q < 0) return; const t = TWP[q], layer = aTU.array[q] + aTN.array[q], gx = t.x + .5 * t.sx, yL = TW.y0 + (layer + .5) / TW.L * TW.H;
+    const cl = new Path('climb', 'DISK', L1, .5); cl.pt(ch.end.x, 4.3, ch.end.z, {w: .1, k: 0}).pt(gx, 4.3, ch.end.z, {w: .1, k: 0}).pt(gx, 4.3, t.z, {w: .1, k: 0}).pt(gx, yL, t.z, {w: .1, k: 0, mark: 'Word-line layer ' + (layer + 1)}).pt(t.x + TW.b / 2, yL, t.z, {w: .08, k: 0}).done();
+    spawn(cl, {v: rr(10, 16), n: ri(4, 6), onEnd: () => { if (twLanded[d] < Math.floor(SIM.disk[d] / TW.MB[d]) + 3) twAdd(q, 1); }});
+  }});
+}
+function updateTowers(dt) {
+  let guard = 0; for (let d = 0; d < 2; d++) { const target = Math.floor(SIM.disk[d] / TW.MB[d]); while (twLanded[d] < target - 6 && guard++ < 2000) { const q = twPick(d * 2 + (rnd() < .5 ? 0 : 1)); if (q < 0) break; twAdd(q, 0); } }
+  for (let i = twHot.length - 1; i >= 0; i--) { const q = twHot[i]; aTF.array[q] = Math.max(0, aTF.array[q] - dt * .7); if (aTF.array[q] <= 0) twHot.splice(i, 1); }
+  aTN.needsUpdate = true; if (twHot.length || guard) aTF.needsUpdate = true;
+}
+const pile = towers; /* hide button keeps working */
+
+/* DRAM CHARGE CELLS (8 × LPDDR5X): each package opened to its capacitor cells on word-lines and bit-lines.
+   green = in use, grey = standby cache, dark = free. A charged cell glows then leaks; the refresh sweep recharges
+   one row at a time (every 32 ms, slowed so you can see it). Writes climb into the exact cell on the right of its
+   bit-line (green), reads leave from it on the left (red): separate lanes. */
+const RC = {NX: 10, NZ: 12, H: 1.4, y0: .35};
+RC.N = RC.NX * RC.NZ * MEM.length;
+const rcGeo = new THREE.CylinderGeometry(.27, .27, RC.H, 10); rcGeo.translate(0, RC.H / 2, 0);
+const rcA = n => { const a = new THREE.InstancedBufferAttribute(new Float32Array(RC.N), 1); rcGeo.setAttribute(n, a); return a; };
+const aCR = rcA('aR'), aCB = rcA('aB'), aCW = rcA('aW'), aCF = rcA('aF'), aCK = rcA('aK');
+const RCU = {uT: {value: 0}, uRate: {value: 5}, uNZ: {value: RC.NZ}, uUse: {value: .5}, uStb: {value: .2}};
+const ramCells = new THREE.InstancedMesh(rcGeo, new THREE.ShaderMaterial({uniforms: RCU,
+  vertexShader: `attribute float aR,aB,aW,aF,aK; uniform float uT,uRate,uNZ,uUse,uStb; varying float vC,vU,vF,vK,vY,vS; varying vec3 vNo;
+    void main(){ float age = fract((uT*uRate - aW)/uNZ); vS = 1.0 - smoothstep(0.0,.07,age); vU = aR < uUse ? 2.0 : (aR < uUse+uStb ? 1.0 : 0.0);
+      vC = aB*(1.0 - .6*age); vF = aF; vK = aK; vY = position.y/${RC.H.toFixed(1)}; vNo = normal;
+      gl_Position = projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0); }`,
+  fragmentShader: `varying float vC,vU,vF,vK,vY,vS; varying vec3 vNo;
+    void main(){ vec3 c = vec3(.11,.12,.13);
+      if (vU > 1.5) c = mix(vec3(.1,.15,.1), vec3(.36,1.0,.08), vC);
+      else if (vU > .5) c = mix(vec3(.15,.16,.17), vec3(.5,.55,.6), vC*.8);
+      c += vec3(.85,1.0,.8)*vS*.3*step(.5,vU);
+      c = mix(c, vK > .5 ? vec3(1.0,.15,.25) : vec3(.95,1.0,.9), vF);
+      if (vNo.y > .5) c *= 1.2; else c *= .7 + .3*vY;
+      gl_FragColor = vec4(c,1.0); }`}), RC.N);
+const RCP = []; const rcWire = [];
+MEM.forEach((m, mi) => { const x0 = m.x - (m.w - 1.6) / 2, z0 = m.z - (m.d - 1.6) / 2, sx = (m.w - 1.6) / RC.NX, sz = (m.d - 1.6) / RC.NZ; m.sx = sx;
+  for (let b = 0; b < RC.NZ; b++) rcWire.push(new V3(x0, RC.y0 + .02, z0 + (b + .5) * sz), new V3(x0 + m.w - 1.6, RC.y0 + .02, z0 + (b + .5) * sz));
+  for (let a = 0; a < RC.NX; a++) rcWire.push(new V3(x0 + (a + .5) * sx + sx * .45, RC.y0 + .03, z0), new V3(x0 + (a + .5) * sx + sx * .45, RC.y0 + .03, z0 + m.d - 1.6));
+  for (let a = 0; a < RC.NX; a++) for (let b = 0; b < RC.NZ; b++) { const q = RCP.length, x = x0 + (a + .5) * sx, z = z0 + (b + .5) * sz; RCP.push({x, z, m, mi}); _m.makeTranslation(x, RC.y0, z); ramCells.setMatrixAt(q, _m);
+    aCR.array[q] = rnd(); aCB.array[q] = rnd() < .55 ? 1 : 0; aCW.array[q] = Math.sign(m.z) > 0 ? b : RC.NZ - 1 - b; } });
+ramCells.frustumCulled = false; scene.add(ramCells);
+const rcWires = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(rcWire), new THREE.LineBasicMaterial({color: 0xb08a3a, transparent: true, opacity: .55})); scene.add(rcWires);
+const ramBase = new Inst(BOX, std(0x1e2a24, .8, 0, {}), 8, {pick: 1}); MEM.forEach(m => ramBase.box(m.x, m.z, m.w, m.d, RC.y0, 0, 0xffffff, m.temp, 0, m.idx)); ramBase.done(); ramBase.m.material.color.setRGB(.035, .05, .042);
+const ramGlass = MEM.map(m => { const gm = new THREE.Mesh(new THREE.BoxGeometry(m.w, 2.1, m.d), new THREE.MeshBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .03, depthWrite: false})); gm.position.set(m.x, 1.05, m.z); gm.add(new THREE.LineSegments(new THREE.EdgesGeometry(gm.geometry), new THREE.LineBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .38}))); scene.add(gm); return gm; });
+const rcHot = [];
+function rcPick(mi) { for (let k = 0; k < 30; k++) { const q = mi * RC.NX * RC.NZ + (rnd() * RC.NX * RC.NZ | 0); if (aCR.array[q] < RCU.uUse.value) return q; } return mi * RC.NX * RC.NZ + (rnd() * RC.NX * RC.NZ | 0); }
+function rcFlash(q, red) { aCF.array[q] = 1; aCK.array[q] = red ? 1 : 0; rcHot.push(q); }
+const RCY = RC.y0 + .12, RCT = RC.y0 + RC.H + .08;
+/* write lands: from the package edge, along the gap right of the bit-line, up to the cell top */
+function ramWrite(mi) { if (HIDE.ram) return; const q = rcPick(mi), c = RCP[q], m = c.m, sg = Math.sign(m.z), ez = m.z - sg * 7.5, gx = c.x + m.sx * .45;
+  const P = new Path('wr', 'MEM', L1, .5).pt(m.x, RCY, ez, {w: .14, k: 0}).pt(gx, RCY, ez, {w: .14, k: 0}).pt(gx, RCY, c.z, {w: .14, k: 0, mark: 'Word-line ' + (aCW.array[q] + 1)}).pt(gx, RCT, c.z, {w: .12, k: 0}).pt(c.x, RCT, c.z, {w: .12, k: 0, mark: 'DRAM cell · 1T1C'}).done();
+  spawn(P, {v: rr(9, 14), n: ri(3, 5), onEnd: () => { aCB.array[q] = rnd() < .5 ? 1 : 0; rcFlash(q, 0); aCB.needsUpdate = true; }}); }
+/* read leaves: from the cell top, down the gap left of the bit-line, out to the package edge */
+function ramRead(mi) { if (HIDE.ram) return; const q = rcPick(mi), c = RCP[q], m = c.m, sg = Math.sign(m.z), ez = m.z - sg * 7.5, gx = c.x - m.sx * .45; rcFlash(q, 1);
+  const P = new Path('rd', 'MEM', L1, .5).pt(c.x, RCT, c.z, {w: .12, k: 0, mark: 'DRAM cell · sense amp'}).pt(gx, RCT, c.z, {w: .12, k: 0}).pt(gx, RCY, c.z, {w: .14, k: 0}).pt(gx, RCY, ez, {w: .14, k: 0}).pt(m.x - 1, RCY, ez, {w: .14, k: 0}).done();
+  spawn(P, {v: rr(9, 14), n: ri(3, 5), kind: 2}); }
+function updateRam(dt) {
+  const on = !HIDE.ram; ramCells.visible = rcWires.visible = on; ramGlass.forEach(g => g.visible = on); memI.m.visible = !on; ramBase.m.visible = on;
+  RCU.uT.value = SIM.t; RCU.uUse.value = SIM.ram / 100; RCU.uStb.value = Math.min(.24, 1 - SIM.ram / 100);
+  for (let i = rcHot.length - 1; i >= 0; i--) { const q = rcHot[i]; aCF.array[q] = Math.max(0, aCF.array[q] - dt * 1.4); if (aCF.array[q] <= 0) rcHot.splice(i, 1); }
+  aCF.needsUpdate = aCK.needsUpdate = true;
+}
+
+/* PHASE FIRING (14-phase VDDCR VRM): each smart power stage lights when it switches, in turn like cylinders firing
+   (600 kHz, slowed). Its pulse runs stage → choke → Vcore plane → APU. At low load phases shed and go dark.
+   Choke tops read the phase current. APU power is simulated (no sensor driver yet). */
+const VR = {L: .6, apu: 90, v: 1, i: 80, n: 14, ph: new Array(14).fill(0), fire: new Array(14).fill(0), t: 0};
+const stTop = STAGES.map(s => { const m = new THREE.Mesh(new THREE.PlaneGeometry(s.d - .4, s.w - .4), new THREE.MeshBasicMaterial({color: 0x111111, toneMapped: false})); m.rotation.x = -Math.PI / 2; m.position.set(s.x, s.h + .012, s.z); scene.add(m); return m; });
+const chLab = CHOKES.map((c, i) => { const [cvs, g] = cv(128, 128); const t = new THREE.CanvasTexture(cvs); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(c.w - .6, c.d - .6), new THREE.MeshBasicMaterial({map: t, toneMapped: false})); m.rotation.x = -Math.PI / 2; m.position.set(c.x, c.h + .015, c.z); scene.add(m); return {g, t, m, last: ''}; });
+const _amb = new THREE.Color(1, .62, .05), _hot = new THREE.Color(1, .95, .8), _off = new THREE.Color(.06, .06, .065);
+let vrLab = 0;
+function updatePhases(dt) {
+  const s = SIM.t, idle = Math.sin(s * .021) < -.72; const L = idle ? .08 : clamp(.6 + .22 * Math.sin(s * .07) + .12 * Math.sin(s * .31), .1, 1);
+  VR.L += (L - VR.L) * Math.min(1, dt * .8); VR.apu = 14 + 126 * VR.L; VR.v = .82 + .26 * VR.L; VR.i = (VR.apu - 10) / VR.v;
+  const want = clamp(Math.ceil(VR.i / 8.5), 3, 14); if (want > VR.n) VR.n = want; else if (want < VR.n - 1) VR.n--;
+  /* phase order: interleave the two columns so neighbours never fire back to back */
+  for (let k = 0; k < 14; k++) VR.ph[k] = k < VR.n ? VR.i / VR.n * (1 + .05 * Math.sin(k * 1.3 + s * .5)) : 0;
+  const nA = VR.n, prev = Math.floor(VR.t * nA); VR.t += dt * 1.6; const slot = Math.floor(VR.t * nA);
+  for (let k = 0; k < 14; k++) VR.fire[k] = Math.max(0, VR.fire[k] - dt * 4);
+  for (let q = prev + 1; q <= slot; q++) { const k = q % nA, st = VORD[k]; VR.fire[k] = 1; if (LAYERS.POWER) spawn(PATHS.vc[st], {v: rr(40, 55), n: 5, kind: 1}); }
+  for (let k = 0; k < 14; k++) { const st = VORD[k], m = stTop[st].material.color; m.copy(_off); if (k < nA) { m.lerp(_amb, .18 + .82 * VR.fire[k]); if (VR.fire[k] > .85) m.lerp(_hot, (VR.fire[k] - .85) * 5); } }
+  if ((vrLab += dt) < .25) return; vrLab = 0;
+  for (let k = 0; k < 14; k++) { const st = VORD[k], L2 = chLab[st], on = k < nA, a = VR.ph[k], key = on ? a.toFixed(1) : 'shed'; if (key === L2.last) continue; L2.last = key; const g = L2.g;
+    g.fillStyle = '#2c2e30'; g.fillRect(0, 0, 128, 128); g.fillStyle = '#8f8f8f'; g.font = `700 16px ${MONO}`; g.fillText('R15 · 0.15µH', 8, 20);
+    g.fillStyle = on ? '#FFB000' : '#5a5a5a'; g.font = `800 28px ${COND}`; g.fillText('Φ' + (k + 1), 8, 50); g.fillStyle = on ? '#F2F2F2' : '#5a5a5a'; g.font = `700 32px ${MONO}`; g.fillText(on ? a.toFixed(1) : 'SHED', 8, 90);
+    g.fillStyle = '#8f8f8f'; g.font = `600 15px ${MONO}`; g.fillText(on ? 'A' : 'OFF', 8, 114); g.fillStyle = '#111'; g.fillRect(104, 28, 14, 92); if (on) { g.fillStyle = '#FFB000'; const h = clamp(a / 12, 0, 1) * 92; g.fillRect(104, 120 - h, 14, h); } L2.t.needsUpdate = true; }
+}
+
+/* WI-FI RADIO, OPENED (MT7925 · Wi-Fi 7 · 2×2 · max 160 MHz = 8 × 20 MHz sub-channels).
+   The RF shield is lifted; under it a live spectrogram: across = the 8 sub-channels of the 160 MHz channel,
+   along = time (newest row at the antenna side, scrolling toward the M.2 edge). Each column = one 20 MHz slice
+   in one time slot; height = received energy. Grey = AP beacon (primary channel, every 102.4 ms),
+   green = frames for this PC (↓), red = frames this PC sends (↑). Slowed ~2× so you can see it. */
+const WR = {NX: 8, NZ: 16, x0: WIFI.x - 7, z0: -59, dx: 2, dz: 1, y0: 3.4, prim: 2, link: WIFI_LINK};
+WR.N = WR.NX * WR.NZ;
+const wrGeo = new THREE.BoxGeometry(1.62, 1, .72); wrGeo.translate(0, .5, 0);
+const aWS = new THREE.InstancedBufferAttribute(new Float32Array(WR.N), 1), aWH = new THREE.InstancedBufferAttribute(new Float32Array(WR.N), 1), aWA = new THREE.InstancedBufferAttribute(new Float32Array(WR.N), 1);
+wrGeo.setAttribute('aS', aWS); wrGeo.setAttribute('aH', aWH); wrGeo.setAttribute('aA', aWA);
+const wrCells = new THREE.InstancedMesh(wrGeo, new THREE.ShaderMaterial({
+  vertexShader: `attribute float aS,aH,aA; varying float vS,vA,vY; varying vec3 vNo; void main(){ vS=aS; vA=aA; vY=position.y; vNo=normal; vec3 p=position; p.y*= .06 + aH*1.25;
+    gl_Position = projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,1.0); }`,
+  fragmentShader: `varying float vS,vA,vY; varying vec3 vNo; void main(){ vec3 c = vec3(.09,.1,.11);
+    if (vS > 2.5) c = vec3(1.0,.16,.26); else if (vS > 1.5) c = vec3(.36,1.0,.08); else if (vS > .5) c = vec3(.55,.6,.64);
+    c *= .35 + .65*vA; if (vS > .5) c = mix(c*.55, c, vY); if (vNo.y > .5) c *= 1.25; else if (abs(vNo.x) > .5) c *= .8;
+    gl_FragColor = vec4(c,1.0); }`}), WR.N);
+for (let r = 0; r < WR.NZ; r++) for (let a = 0; a < WR.NX; a++) { _m.makeTranslation(WR.x0 + a * WR.dx, WR.y0, WR.z0 + r * WR.dz); wrCells.setMatrixAt(r * WR.NX + a, _m); }
+wrCells.frustumCulled = false; scene.add(wrCells);
+/* the lifted shield: fence + glass, so you still read it as the can it is */
+const wrGlass = new THREE.Mesh(new THREE.BoxGeometry(18, 1.6, 20), new THREE.MeshBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .03, depthWrite: false}));
+wrGlass.position.set(WIFI.x, 3.4 + .8, WIFI.z + 3); wrGlass.add(new THREE.LineSegments(new THREE.EdgesGeometry(wrGlass.geometry), new THREE.LineBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .4}))); scene.add(wrGlass);
+const wrFence = new Inst(BOX, std(0x3a3d40, .6, 0, {}), 4); wrFence.m.material.color.setRGB(.06, .065, .07); wrFence.box(WIFI.x, WIFI.z + 3 - 9.9, 18, .2, .9, 3.4, 0xffffff, 54); wrFence.box(WIFI.x, WIFI.z + 3 + 9.9, 18, .2, .9, 3.4, 0xffffff, 54); wrFence.box(WIFI.x - 8.9, WIFI.z + 3, .2, 20, .9, 3.4, 0xffffff, 54); wrFence.box(WIFI.x + 8.9, WIFI.z + 3, .2, 20, .9, 3.4, 0xffffff, 54); wrFence.done();
+/* sub-channel ruler + readout under the antenna leads */
+const [wrC, wrG] = cv(1024, 160); const wrT = new THREE.CanvasTexture(wrC); wrT.colorSpace = THREE.SRGBColorSpace; wrT.anisotropy = 8;
+const wrLab = new THREE.Mesh(new THREE.PlaneGeometry(16, 2.5), new THREE.MeshBasicMaterial({map: wrT, toneMapped: false})); wrLab.rotation.x = -Math.PI / 2; wrLab.position.set(WIFI.x, 3.42, -61.3); scene.add(wrLab);
+function wrLabel() { const g = wrG; g.fillStyle = '#26292b'; g.fillRect(0, 0, 1024, 160);
+  for (let a = 0; a < WR.NX; a++) { g.fillStyle = a === WR.prim ? '#d8dcdf' : '#6c7074'; g.fillRect(a * 128 + 8, 0, 112, 14); g.font = `700 22px ${MONO}`; g.fillText(a === WR.prim ? 'PRIMARY 20' : '20 MHz · ' + (a + 1), a * 128 + 10, 40); }
+  g.fillStyle = '#F2F2F2'; g.font = `800 40px ${COND}`; g.fillText('MT7925 · WI-FI 7 · 2×2 · 6 GHz · 160 MHz', 10, 92);
+  g.fillStyle = WR.link ? '#8CFF2A' : '#9a9a9a'; g.font = `700 30px ${MONO}`; g.fillText(WR.link ? 'LINKED · ↓ green  ↑ red  · beacons grey' : 'IDLE · beacons only · Ethernet carries your traffic', 10, 140); wrT.needsUpdate = true; }
+wrLabel();
+const wrRows = Array.from({length: WR.NZ}, () => ({s: new Array(WR.NX).fill(0), h: new Array(WR.NX).fill(0)}));
+let wrNext = {s: new Array(WR.NX).fill(0), h: new Array(WR.NX).fill(0)}, wrAcc = 0, wrBeacon = 0;
+/* a frame crossed the radio: occupy a block of sub-channels in the next time slot (wide frames use more of the channel) */
+function wrFrame(up, wide) { const n = wide ? WR.NX : pick([2, 4, 4, 8]); const a0 = n === 8 ? 0 : Math.floor(rnd() * (WR.NX / n)) * n; for (let a = a0; a < a0 + n; a++) { wrNext.s[a] = up ? 3 : 2; wrNext.h[a] = Math.max(wrNext.h[a], up ? rr(.55, .8) : rr(.65, 1)); } }
+const wrRadioS = PATHS.wifi.map(p => (p.marks.find(m => m.name === 'MT7925 radio') || {s: 0}).s);
+function updateWifiCells(dt) {
+  const on = !HIDE.radio; wrCells.visible = wrGlass.visible = wrLab.visible = on; wrFence.m.visible = on; shieldI.m.visible = !on;
+  if (!on) return;
+  /* frames that just crossed the radio die (only when the link carries data) */
+  for (const pk of PK) { if (pk.path.layer !== 'WIFI' || pk.ru) continue; const k = PATHS.wifi.indexOf(pk.path); if (k < 0) continue; const rs = wrRadioS[k];
+    if ((pk.dir > 0 && pk.s >= rs) || (pk.dir < 0 && pk.s <= rs)) { pk.ru = 1; wrFrame(pk.dir < 0, rnd() < .3); } }
+  wrBeacon += dt; if (wrBeacon > .2048) { wrBeacon -= .2048; wrNext.s[WR.prim] = wrNext.s[WR.prim] || 1; wrNext.h[WR.prim] = Math.max(wrNext.h[WR.prim], .28); } /* 102.4 ms, slowed 2× */
+  wrAcc += dt; if (wrAcc < .2) { for (let i = 0; i < WR.N; i++) aWA.array[i] = Math.max(.25, 1 - Math.floor(i / WR.NX) / WR.NZ * .75); return; }
+  wrAcc = 0; wrRows.pop(); wrRows.unshift(wrNext); wrNext = {s: new Array(WR.NX).fill(0), h: new Array(WR.NX).fill(0)};
+  for (let r = 0; r < WR.NZ; r++) for (let a = 0; a < WR.NX; a++) { const i = r * WR.NX + a; aWS.array[i] = wrRows[r].s[a]; aWH.array[i] = wrRows[r].h[a] * (1 - r * .025); aWA.array[i] = 1 - r / WR.NZ * .75; }
+  aWS.needsUpdate = aWH.needsUpdate = aWA.needsUpdate = true;
+}
+
+/* COIN CELL, OPENED (CR2032 · Li/MnO2 · 3 V · 225 mAh). Can lifted: cathode pellet (MnO2), separator, and the lithium
+   anode drawn as cells = the charge it still holds. With the PSU plugged in the RTC runs from the +3V3 standby rail
+   through the diode-OR, so the coin supplies 0 µA: its cells stay still. Unplugged, the RTC draws ~2.5 µA from it.
+   The amber tick on the RTC trace is the 1 Hz RTC well being fed by standby power. Clock shown is your real time. */
+const BC = {y0: .3}; const bcPos = [];
+[3.7, 4.9, 6.1, 7.3, 8.5].forEach(r => { const n = Math.round(Math.PI * 2 * r / 1.2); for (let i = 0; i < n; i++) { const th = (i + .5) / n * Math.PI * 2; bcPos.push([BAT.x + Math.cos(th) * r, BAT.z + Math.sin(th) * r, r]); } });
+const bcGeo = new THREE.CylinderGeometry(.46, .46, .75, 10); bcGeo.translate(0, .375, 0);
+const aBP = new THREE.InstancedBufferAttribute(new Float32Array(bcPos.length), 1); bcGeo.setAttribute('aP', aBP);
+const BCU = {uT: {value: 0}, uDraw: {value: 0}};
+const bcCells = new THREE.InstancedMesh(bcGeo, new THREE.ShaderMaterial({uniforms: BCU,
+  vertexShader: `attribute float aP; uniform float uT,uDraw; varying float vG,vY; varying vec3 vNo; void main(){ vG = .82 + .18*uDraw*sin(uT*6.0 + aP*9.0); vY = position.y/.75; vNo = normal; gl_Position = projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0); }`,
+  fragmentShader: `varying float vG,vY; varying vec3 vNo; void main(){ vec3 c = vec3(.25,.235,.2)*vG; if (vNo.y > .5) c *= 1.18; else c *= .62 + .38*vY; gl_FragColor = vec4(c,1.0); }`}), bcPos.length);
+bcPos.forEach(([x, z, r], i) => { _m.makeTranslation(x, 1.35, z); bcCells.setMatrixAt(i, _m); aBP.array[i] = rnd(); }); bcCells.frustumCulled = false; scene.add(bcCells);
+const bcLayers = new Inst(CYL, std(0x2a2c2e, .6, 0, {}), 3, {cast: false});
+bcLayers.add(BAT.x, .15 + BC.y0 / 2, BAT.z, 19.6, BC.y0 + .3, 19.6, 0x9a9da0, 30); /* + can floor */
+bcLayers.add(BAT.x, .95, BAT.z, 18.6, .9, 18.6, 0x1b1c1d, 30); /* MnO2 cathode pellet */
+bcLayers.add(BAT.x, 1.33, BAT.z, 18.6, .06, 18.6, 0xd8d4c8, 30); /* separator */
+bcLayers.done();
+const bcGlass = new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 3.2, 48, 1, true), new THREE.MeshBasicMaterial({color: 0xffb000, transparent: true, opacity: .03, depthWrite: false, side: THREE.DoubleSide}));
+bcGlass.position.set(BAT.x, 1.6, BAT.z); bcGlass.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.CylinderGeometry(10, 10, 3.2, 48), 10), new THREE.LineBasicMaterial({color: 0xffb000, transparent: true, opacity: .45}))); scene.add(bcGlass);
+const [bcC, bcG] = cv(256, 256); const bcT = new THREE.CanvasTexture(bcC); bcT.colorSpace = THREE.SRGBColorSpace; bcT.anisotropy = 8;
+const bcLab = new THREE.Mesh(new THREE.CircleGeometry(3.0, 40), new THREE.MeshBasicMaterial({map: bcT, toneMapped: false})); bcLab.rotation.x = -Math.PI / 2; bcLab.position.set(BAT.x, 2.12, BAT.z); scene.add(bcLab);
+let bcSec = -1;
+function bcLabel(d) { const g = bcG; g.fillStyle = '#26292b'; g.fillRect(0, 0, 256, 256); g.textAlign = 'center';
+  g.fillStyle = '#8f8f8f'; g.font = `700 22px ${MONO}`; g.fillText('CR2032 · 3.0 V', 128, 58);
+  g.fillStyle = '#FFB000'; g.font = `800 50px ${COND}`; g.fillText('0 µA', 128, 112);
+  g.fillStyle = '#b5b5b5'; g.font = `600 18px ${MONO}`; g.fillText('PLUGGED IN · NOT DRAWN', 128, 140);
+  g.fillStyle = '#F2F2F2'; g.font = `700 34px ${MONO}`; g.fillText(d.toTimeString().slice(0, 8), 128, 192);
+  g.fillStyle = '#8f8f8f'; g.font = `600 17px ${MONO}`; g.fillText('RTC TIME IT KEEPS', 128, 218); g.textAlign = 'left'; bcT.needsUpdate = true; }
+const vbatParts = new Inst(BOX, mBlack, 2); vbatParts.box(36, 51, 2.2, 1.4, .8, 0, 0xffffff, 34); vbatParts.box(42, 51, 2.6, 2.2, .9, 0, 0xffffff, 36); vbatParts.done();
+function updateCoin(dt) {
+  const on = !HIDE.bat; bcCells.visible = bcGlass.visible = bcLab.visible = on; bcLayers.m.visible = on; batI.m.visible = batTop.visible = !on;
+  BCU.uT.value = SIM.t; const d = new Date(); const sec = d.getSeconds();
+  if (sec !== bcSec) { bcSec = sec; if (on) bcLabel(d); if (LAYERS.POWER) spawn(PATHS.rtc, {v: rr(18, 24), n: 2, kind: 1}); }
+}
+
+/* ───────────── CAMERA ───────────── */
+const HOME = {tgt: new V3(-28, 2, 6), yaw: .5, pitch: .62, dist: 470};
+const cam = {tgt: HOME.tgt.clone(), yaw: HOME.yaw, pitch: HOME.pitch, dist: HOME.dist, g: {tgt: HOME.tgt.clone(), yaw: HOME.yaw, pitch: HOME.pitch, ld: Math.log(HOME.dist)}};
+let track = null, sel = null;
+const MIND = .025, MAXD = 1500;
+function camDir(yaw, pitch) { return new V3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)); }
+let WB = null;
+function worldBox() { if (WB) return WB; WB = new THREE.Box3(); COMPS.forEach(c => { const y0 = c.y0 || 0; WB.expandByPoint(new V3(c.x - c.w / 2, Math.min(0, y0), c.z - c.d / 2)); WB.expandByPoint(new V3(c.x + c.w / 2, y0 + c.h, c.z + c.d / 2)); }); WB.expandByScalar(12); return WB; }
+function applyCam(dt) {
+  const k = 1 - Math.exp(-dt * 7.5);
+  if (!track) worldBox().clampPoint(cam.g.tgt, cam.g.tgt);
+  if (track) { const pk = track; if (PK.includes(pk)) { pk.path.at(pk.s, _v); cam.g.tgt.copy(_v); } else { release(); } }
+  cam.tgt.lerp(cam.g.tgt, track ? 1 - Math.exp(-dt * 10) : k);
+  cam.yaw += (cam.g.yaw - cam.yaw) * k; cam.pitch += (cam.g.pitch - cam.pitch) * k;
+  const ld = Math.log(cam.dist); cam.dist = Math.exp(ld + (cam.g.ld - ld) * k);
+  const d = camDir(cam.yaw, cam.pitch);
+  camera.position.copy(cam.tgt).addScaledVector(d, cam.dist);
+  camera.up.set(0, 1, 0); camera.lookAt(cam.tgt);
+  camera.near = Math.max(1e-4, cam.dist * .008); camera.far = Math.min(6000, Math.max(50, cam.dist * 800)); camera.updateProjectionMatrix();
+}
+const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
+const ground = new THREE.Plane(new V3(0, 1, 0), 0);
+function hitAt(mx, my) {
+  ndc.set(mx / innerWidth * 2 - 1, -(my / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera);
+  const objs = PICK.map(p => p.m).concat([pcbTop]).filter(o => o.visible);
+  const hits = ray.intersectObjects(objs, false).filter(h => !(coolFade.value < .5 && coolerMeshes.includes(h.object)));
+  if (hits.length) return hits[0];
+  const p = new V3(); if (ray.ray.intersectPlane(ground, p)) return {point: p}; return null;
+}
+let zh = {x: -99, y: -99, t: 0, h: null};
+function zoomHit(mx, my) {
+  const now = performance.now(); if (Math.abs(mx - zh.x) + Math.abs(my - zh.y) < 3 && now - zh.t < 250) { zh.t = now; return zh.h; }
+  ndc.set(mx / innerWidth * 2 - 1, -(my / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); ray.near = camera.near; ray.far = cam.dist * 60;
+  const xr = state.xr; const objs = [];
+  scene.traverse(o => { if (!o.isMesh || !o.visible) return; const m = Array.isArray(o.material) ? o.material[2] || o.material[0] : o.material; if (!m || m.blending === THREE.AdditiveBlending || o === glyphs) return; if (xr && m.userData && m.userData.o && m.userData.o.shell) return; if (coolFade.value < .5 && coolerMeshes.includes(o)) return; objs.push(o); });
+  const hits = ray.intersectObjects(objs, false); ray.far = Infinity;
+  const h0 = hits[0] && worldBox().containsPoint(hits[0].point) ? hits[0] : null; zh = {x: mx, y: my, t: now, h: h0}; return h0;
+}
+function zoomAt(mx, my, f) {
+  const h = zoomHit(mx, my); let nd = clamp(Math.exp(cam.g.ld) * f, MIND, MAXD); const rf = nd / Math.exp(cam.g.ld);
+  if (h && !track) cam.g.tgt.sub(h.point).multiplyScalar(rf).add(h.point);
+  cam.g.ld = Math.log(nd);
+}
+function flyTo(c) { release(); const top = (c.y0 || 0) + c.h; cam.g.tgt.set(c.x, top, c.z); const s = Math.max(c.w, c.d); cam.g.ld = Math.log(clamp(s * (c.id === 'apu' ? 2.0 : 2.4), MIND * 2, 900)); }
+function home() { release(); cam.g.tgt.copy(HOME.tgt); cam.g.yaw = HOME.yaw; cam.g.pitch = HOME.pitch; cam.g.ld = Math.log(HOME.dist); }
+
+/* pointer */
+let drag = null; const ptrs = new Map(); let pinch0 = 0;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); drag = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, b: e.button, sh: e.shiftKey, moved: 0, piv: e.button === 0 && !e.shiftKey && ptrs.size === 1}; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); } });
+canvas.addEventListener('pointermove', e => {
+  if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0) zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, pinch0 / d); pinch0 = d; if (drag) drag.moved = 99; return; }
+  if (!drag) { hoverAt(e.clientX, e.clientY); return; }
+  if (!drag.moved) { if (Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) <= 4) return; drag.moved = 1; drag.x = drag.x0; drag.y = drag.y0; }
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.b === 2 || drag.sh || drag.b === 1) {
+    release(); const d = Math.exp(cam.g.ld) * .0018; const r = new V3(Math.cos(cam.yaw), 0, -Math.sin(cam.yaw)), f = new V3(-Math.sin(cam.yaw), 0, -Math.cos(cam.yaw));
+    cam.g.tgt.addScaledVector(r, -dx * d).addScaledVector(f, dy * d);
+  } else { cam.g.yaw -= dx * .0055; cam.g.pitch = clamp(cam.g.pitch + dy * .0045, .06, 1.53); }
+});
+canvas.addEventListener('pointerup', e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch0 = 0; if (drag && !drag.moved && e.button === 0) clickAt(e.clientX, e.clientY); drag = null; });
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(clamp(e.deltaY, -240, 240) * .0016)); }, {passive: false});
+let mouseX = innerWidth / 2, mouseY = innerHeight / 2;
+canvas.addEventListener('pointermove', e => { mouseX = e.clientX; mouseY = e.clientY; }, {passive: true});
+/* F / double-click: frame the part under the cursor (or the point, if it is a tiny detail) */
+function focusAt(mx, my) {
+  const h = zoomHit(mx, my); if (!h || !h.point) return; release();
+  const inst = h.object && h.object.isInstancedMesh ? PICK.find(p => p.m === h.object) : null; const ci = inst ? inst.comp[h.instanceId] : -1;
+  if (ci >= 0 && Math.max(COMPS[ci].w, COMPS[ci].d) * 2.4 < Math.exp(cam.g.ld) * .9) { flyTo(COMPS[ci]); return; }
+  cam.g.tgt.copy(h.point); cam.g.ld = Math.log(clamp(Math.exp(cam.g.ld) * .45, MIND, MAXD));
+}
+/* orbit pivots on whatever you grab, so the thing you look at never swings away */
+function pivotAt(mx, my) {
+  if (track) return; const h = zoomHit(mx, my); if (!h || !h.point) return;
+  const off = camera.position.clone().sub(h.point); const d = off.length(); if (d < MIND || d > MAXD || d > cam.dist * 2.5) return;
+  const pitch = Math.asin(clamp(off.y / d, -1, 1)); if (pitch < .06 || pitch > 1.53) return;
+  const yaw = Math.atan2(off.x, off.z);
+  cam.tgt.copy(h.point); cam.g.tgt.copy(h.point); cam.dist = d; cam.g.ld = Math.log(clamp(d, MIND, MAXD));
+  cam.yaw = cam.g.yaw = yaw; cam.pitch = cam.g.pitch = pitch;
+}
+canvas.addEventListener('dblclick', e => focusAt(e.clientX, e.clientY));
+const keys = new Set();
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; const k = e.key.toLowerCase(); keys.add(k);
+  if (k === 'x') setXray(!state.xr); else if (k === 't') setTherm(!state.th); else if (k === 'g') setTags(!state.tags); else if (k === 'h') home(); else if (k === 'f') focusAt(mouseX, mouseY); else if (k === 'escape') release(); if (k.startsWith('arrow')) e.preventDefault(); });
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+
+/* screen projection helper */
+const _pr = new V3();
+function toScreen(v) { _pr.copy(v).project(camera); return [(_pr.x + 1) / 2 * innerWidth, (1 - _pr.y) / 2 * innerHeight, _pr.z]; }
+function clickAt(mx, my) {
+  /* packet only when the click lands right on its head; a click on empty space stops following */
+  let best = null, bd = 11 * 11;
+  PK.forEach(pk => { if (!LAYERS[pk.path.layer]) return; pk.path.at(pk.s, _v); const [x, y, z] = toScreen(_v); if (z > 1) return; const d = (x - mx) ** 2 + (y - my) ** 2; if (d < bd) { bd = d; best = pk; } });
+  if (best) { selectPk(best); return; }
+  release();
+}
+let hoverComp = -1;
+function hoverAt(mx, my) { const h = hitAt(mx, my); let ci = -1; if (h && h.object && h.object.isInstancedMesh) { const inst = PICK.find(p => p.m === h.object); ci = inst ? inst.comp[h.instanceId] : -1; } hoverComp = ci; canvas.style.cursor = ci >= 0 ? 'pointer' : 'crosshair'; }
+
+/* ───────────── HUD state ───────────── */
+const state = {xr: 0, th: 0, tags: 1};
+function setXray(v) { state.xr = v ? 1 : 0; $('#bX').classList.toggle('on', !!v); }
+function setTherm(v) { state.th = v ? 1 : 0; $('#bT').classList.toggle('on', !!v); }
+function setTags(v) { state.tags = v ? 1 : 0; $('#bG').classList.toggle('on', !!v); }
+$('#bX').onclick = () => setXray(!state.xr); $('#bT').onclick = () => setTherm(!state.th); $('#bG').onclick = () => setTags(!state.tags);
+setTags(1);
+const layBox = $('#layers');
+Object.keys(LAYERS).forEach(k => { const b = document.createElement('button'); b.className = 'pe lay on'; b.textContent = k; b.onclick = () => { LAYERS[k] = LAYERS[k] ? 0 : 1; b.classList.toggle('on', !!LAYERS[k]); }; layBox.appendChild(b); });
+const jumpBox = $('#jumps');
+COMPS.filter(c => c.jump).forEach(c => { const b = document.createElement('button'); b.className = 'pe'; b.textContent = c.jump; b.onclick = () => flyTo(c); jumpBox.appendChild(b); });
+{ const b = document.createElement('button'); b.className = 'pe'; b.textContent = 'DIE'; b.onclick = () => { flyTo(CCD0); cam.g.ld = Math.log(14); }; jumpBox.appendChild(b); }
+{ const b = document.createElement('button'); b.className = 'pe'; b.textContent = 'HOME'; b.onclick = home; jumpBox.appendChild(b); }
+{ const hb = $('#hides'); [['fan', 'Fan'], ['cooler', 'Cooler'], ['psu', 'PSU'], ['cables', 'Cables'], ['pile', 'NAND cells'], ['ram', 'RAM cells'], ['radio', 'Wi-Fi cells'], ['bat', 'Coin cell']].forEach(([k, n]) => { const b = document.createElement('button'); b.className = 'pe'; b.textContent = n; b.onclick = () => { HIDE[k] = HIDE[k] ? 0 : 1; b.classList.toggle('off', !!HIDE[k]); (HGRP[k] || []).forEach(o => { o.visible = !HIDE[k]; }); shadowKick = 3; lastMove = performance.now(); }; hb.appendChild(b); }); }
+const spBox = $('#speeds');
+[1, 60, 600].forEach(s => { const b = document.createElement('button'); b.className = 'pe' + (s === 1 ? ' on' : ''); b.textContent = '×' + s; b.onclick = () => { SIM.speed = s; [...spBox.children].forEach(x => x.classList.toggle('on', x === b)); }; spBox.appendChild(b); });
+$('#cClose').onclick = () => release();
+$('#cFollow').onclick = () => { const pk = sel || track; if (pk && PK.includes(pk)) startTrack(pk); };
+
+/* tracked packet card */
+/* a click only selects a packet (card, camera stays put); FOLLOW on the card moves the camera */
+function selectPk(pk) { sel = pk; $('#card').style.display = 'block'; $('#cFollow').style.display = ''; renderCard(); }
+function startTrack(pk) { track = pk; sel = pk; $('#cFollow').style.display = 'none'; const w = pk.path.w[pk.path.at(pk.s, _v)]; cam.g.ld = Math.log(clamp(Math.exp(cam.g.ld), Math.max(MIND, w * 14), Math.max(w * 40, .2))); $('#card').style.display = 'block'; }
+function release() { if (!track && !sel) return; track = null; sel = null; $('#card').style.display = 'none'; }
+function renderCard() {
+  const pk = track || sel; if (!pk) return; if (!PK.includes(pk)) { release(); return; } const p = pk.path; const h0 = p.hop(pk.s, pk.dir);
+  const isCU = /^cu/.test(p.name), isCore = /^core/.test(p.name), isMem = /^mem/.test(p.name);
+  const dirL = isMem ? (pk.dir > 0 ? 'WRITE' : 'READ') : (isCU || isCore) ? (pk.dir > 0 ? 'TO CORE' : 'TO FABRIC') : p.layer === 'POWER' ? '' : (pk.dir > 0 ? '↓ IN' : '↑ OUT');
+  $('#cTitle').textContent = 'PKT #' + pk.id + ' · ' + (isCU ? 'GPU' : isCore ? 'CPU' : p.layer) + (dirL ? ' · ' + dirL : '');
+  $('#card').style.borderColor = pk.dir < 0 ? 'var(--red)' : 'var(--acid)'; $('#card .hd').style.background = pk.dir < 0 ? 'var(--red)' : 'var(--acid)';
+  const ms = pk.dir > 0 ? p.marks : p.marks.slice().reverse(); const h = pk.dir > 0 ? h0 : p.marks.length - 1 - h0;
+  const me = '192.168.1.24:' + pk.lport, them = pk.ip + ':' + pk.port;
+  const rows = p.layer === 'POWER' ? [['Kind', '+12 V current pulse'], ['Rail', 'VDDCR · APU'], ['Phase', p.name.startsWith('vc') ? 'Φ' + (VORD.indexOf(+p.name.slice(2)) + 1) + ' of 14' : '12 V input']] :
+    isCU ? [['Kind', 'wave64 · 64 B line'], ['Unit', p.marks[p.marks.length - 1].name], ['Clock', '2.9 GHz']] : isCore ? [['Kind', '64 B cache line'], ['Unit', p.marks[p.marks.length - 1].name], ['Link', 'GMI · 32 B/clk']] :
+    p.layer === 'MEM' ? [['Kind', 'LPDDR5X burst · BL16'], ['Width', '32 bit · 64 B'], ['Rate', '8000 MT/s']] :
+    p.layer === 'DISPLAY' ? [['Kind', 'DP 2.1 micro-packet'], ['Stream', '3840×2160 · 165 Hz'], ['Link', 'UHBR13.5']] :
+    [['Proto', pk.proto + ' / IPv4'], ['Size', pk.bytes + ' B'], ['From', pk.dir > 0 ? them : me], ['To', pk.dir > 0 ? me : them], ['App', pk.app + ' <span class="tag t-pc">PC</span>']];
+  $('#cBody').innerHTML = rows.map(([k, v]) => `<div class="r"><span>${k}</span><b>${v}</b></div>`).join('') +
+    '<div class="hops">' + ms.map((m, i) => `<div class="hop ${i < h ? 'done' : i === h ? 'now' : ''}">${i === h ? '▶ ' : (i < h ? '✓ ' : '· ')}${m.name}</div>`).join('') + '</div>' +
+    `<div class="r" style="margin-top:6px"><span>Data</span><b><span class="tag t-sim">SIM</span> route = real board path</b></div>`;
+}
+
+/* detection tags */
+const tagBox = $('#tags'); const TAGS = COMPS.filter(c => c.tag).map(c => { const d = document.createElement('div'); d.className = 'det'; d.innerHTML = '<i></i><span></span>'; tagBox.appendChild(d); return {c, d, s: d.querySelector('span')}; });
+const pileLab = document.createElement('div'); pileLab.className = 'pile'; pileLab.innerHTML = '<div class="n" id="pN">0</div><div class="k">today ↓ downloaded <span class="tag t-pc">PC</span></div>'; tagBox.appendChild(pileLab);
+const corners = [new V3(), new V3(), new V3(), new V3(), new V3(), new V3(), new V3(), new V3()];
+function teleFor(c) {
+  const t = (c.temp + Math.sin(SIM.t * .7 + c.idx) * 1.2).toFixed(0) + '°C';
+  if (c.id === 'rj45' || c.id === 'lan') return (SIM.down / 1e6).toFixed(1) + ' MB/s';
+  if (c.id === 'ssd1') return (SIM.written / 1e9).toFixed(2) + ' GB written';
+  if (c.id === 'psu') return (88 + Math.sin(SIM.t) * 6).toFixed(0) + ' W';
+  if (c.id === 'cooler') return (1420 + Math.sin(SIM.t * .3) * 60).toFixed(0) + ' RPM';
+  if (c.id.startsWith('m')) return SIM.ram.toFixed(0) + '% used';
+  return t;
+}
+function updateTags() {
+  const vw = viewWidth();
+  let shown = 0;
+  const order = TAGS.slice().sort((A, B) => (hoverComp === B.c.idx) - (hoverComp === A.c.idx) || Math.max(B.c.w, B.c.d) - Math.max(A.c.w, A.c.d));
+  order.forEach(T => {
+    const c = T.c; let show = state.tags;
+    const size = Math.max(c.w, c.d);
+    if (show) show = (size > vw * .06 && size < vw * .8 && shown < 7) || hoverComp === c.idx;
+    if (show && c.id === 'cooler' && coolFade.value < .5) show = 0;
+    if (show && ['iod', 'ccd0', 'ccd1'].includes(c.id) && coolFade.value > .5) show = 0;
+    if (show && /^m\d$/.test(c.id) && coolFade.value > .5) show = 0;
+    if (show && c.id === 'ssd1' && pileLab.style.display === 'block') show = hoverComp === c.idx;
+    if (show) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, behind = 0; const y = c.y0 || 0;
+      let k = 0; for (const dx of [-.5, .5]) for (const dz of [-.5, .5]) for (const dy of [0, 1]) { corners[k].set(c.x + dx * c.w, y + dy * c.h, c.z + dz * c.d); const [sx, sy, sz] = toScreen(corners[k]); if (sz > 1) behind = 1; x0 = Math.min(x0, sx); y0 = Math.min(y0, sy); x1 = Math.max(x1, sx); y1 = Math.max(y1, sy); k++; }
+      if (behind || x1 < 0 || y1 < 0 || x0 > innerWidth || y0 > innerHeight) show = 0;
+      else { T.d.style.cssText = `display:block;left:${x0 - 3}px;top:${y0 - 3}px;width:${x1 - x0 + 6}px;height:${y1 - y0 + 6}px`; T.s.innerHTML = `${c.ref} · ${c.name}<em>${teleFor(c)}</em>`; T.d.classList.toggle('hot', hoverComp === c.idx); shown++; }
+    }
+    if (!show) T.d.style.display = 'none';
+  });
+  /* pile label */
+  _v.set(-24, 10.5, 58);
+  const [px, py, pz] = toScreen(_v);
+  if (LAYERS.DISK && pz < 1 && vw < 700) { pileLab.style.display = 'block'; pileLab.style.left = px + 'px'; pileLab.style.top = (py - 14) + 'px'; $('#pN').innerHTML = (SIM.today / 1e9).toFixed(3) + '<small>GB</small>'; } else pileLab.style.display = 'none';
+}
+const cutEls = CUTS.map(c => { const d = document.createElement('div'); d.className = 'cut'; d.innerHTML = c.label; tagBox.appendChild(d); return d; });
+function updateCuts(vw) { CUTS.forEach((c, i) => { const el = cutEls[i]; const [x, y, z] = toScreen(c.p); if (!state.tags || z > 1 || vw > 420 || vw < 25 || x < 0 || y < 0 || x > innerWidth || y > innerHeight) { el.style.display = 'none'; return; } el.style.display = 'block'; el.style.left = x + 'px'; el.style.top = y + 'px'; }); }
+const DIES = [[IOD, 'IOD'], [CCD0, 'CCD0'], [CCD1, 'CCD1']];
+function updateRet() {
+  const r = $('#ret'); if (cam.dist > 14) { r.style.display = 'none'; return; }
+  const t = cam.tgt; const hit = DIES.find(([d]) => Math.abs(t.x - d.x) < d.w / 2 && Math.abs(t.z - d.z) < d.d / 2);
+  if (!hit) { r.style.display = 'none'; return; }
+  const [d, nm] = hit; const lx = t.x - (d.x - d.w / 2), lz = t.z - (d.z - d.d / 2); const b = dieBlockAt(d, lx, lz);
+  let s = nm + ' › ' + (b ? b.name : 'filler');
+  if (cam.dist < 1.2 && b && b.t === 'LOGIC') { const c = cellAt(lx, lz, d.seed); s += ' · ROW ' + c.row + ' · ' + c.gate; }
+  else if (cam.dist < 1.2 && b && b.t === 'SRAM') s += ' · WL ' + Math.floor(lz / .0006) + ' · BL ' + Math.floor(lx / .0009) + ' · 6T bitcell';
+  else if (cam.dist < 1.2 && b && b.t === 'PHY') s += ' · C4 bump ' + Math.floor(lx / .04) + '/' + Math.floor(lz / .04);
+  r.style.display = 'block'; $('#retT').innerHTML = s + '<em>' + (lx).toFixed(3) + ' × ' + (lz).toFixed(3) + ' MM</em>';
+}
+function viewWidth() { return 2 * cam.dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect; }
+
+/* live browser data */
+$('#tCores').innerHTML = (navigator.hardwareConcurrency || '–') + '<small>threads</small>';
+try { const c = navigator.connection; if (c) $('#tRtt').innerHTML = (c.rtt ?? '–') + '<small>ms · ' + (c.downlink ?? '–') + ' Mb/s</small>'; } catch (e) {}
+try { const gl = renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info'); const r = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; if (/8060S/i.test(r)) { $('#gpuName').textContent = 'Radeon 8060S · this GPU'; } } catch (e) {}
+
+/* ───────────── post ───────────── */
+/* MSAA 4× on the scene target: real edge anti-aliasing (renderer antialias is off because the composer draws off-screen) */
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, {type: THREE.HalfFloatType, samples: 4}));
+composer.setPixelRatio(DPR); composer.setSize(innerWidth, innerHeight);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), .7, .45, 1.15); { const bs = bloom.setSize.bind(bloom); bloom.setSize = (w, h) => bs(w >> 1, h >> 1); } composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const grade = new ShaderPass({
+  uniforms: {tDiffuse: {value: null}, uTime: {value: 0}, uXr: G.uXr, uTh: G.uTh, uRes: {value: new THREE.Vector2(innerWidth, innerHeight)}, uSh: {value: .1}},
+  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime,uXr,uTh,uSh; uniform vec2 uRes; varying vec2 vUv;
+    void main(){ vec2 d = vUv-.5; float r2 = dot(d,d); vec2 px = 1.0/uRes;
+      /* no colour fringe in normal view (it smeared every edge); a faint one only in X-ray */
+      vec2 off = d*uXr*.0022;
+      vec3 c = vec3(texture2D(tDiffuse, vUv+off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv-off).b);
+      /* light 4-tap sharpen: stronger when the frame is upscaled */
+      vec3 nb = texture2D(tDiffuse, vUv+vec2(px.x,0.)).rgb + texture2D(tDiffuse, vUv-vec2(px.x,0.)).rgb + texture2D(tDiffuse, vUv+vec2(0.,px.y)).rgb + texture2D(tDiffuse, vUv-vec2(0.,px.y)).rgb;
+      c = max(c + uSh*(4.0*c - nb), 0.0);
+      float n = fract(sin(dot(floor(vUv*uRes) + floor(uTime*24.)*vec2(17.,31.), vec2(12.9898,78.233)))*43758.5453);
+      c += (n-.5)*(.01 + uXr*.02);
+      c = mix(c, c*vec3(.92,1.0,1.06), .5);
+      c *= 1.0 - r2*.95;
+      c *= 1.0 - uXr*.07*step(.5, fract(vUv.y*uRes.y*.5));
+      gl_FragColor = vec4(c,1.); }`
+});
+composer.addPass(grade);
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight, false); applyRes(); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+
+/* ───────────── main loop ───────────── */
+const flushQ = [];
+let last = performance.now(), acc = {net: 0, up: 0, cu: 0, ssd: 0, mem: 0, dp: 0, usb: 0, wifi: 0, pwr: 0}, fpsT = 0, fpsN = 0, wifiRings = [], pilePulse = 0;
+const LVL = [[400, 'CHASSIS'], [150, 'MAINBOARD'], [50, 'COMPONENT'], [14, 'PACKAGE'], [3, 'DIE · FLOORPLAN'], [.5, 'STANDARD-CELL ROWS · M2/M3'], [0, 'LOGIC GATES · POLY · METAL 1']];
+let SNAP = 0, perfT = 0, perfN = 0, dprNow = DPR, lastMove = 0, capNow = 60, hudT = 1, shadowKick = 6, castWas = true;
+/* render governor (idea from gods-eye-view: frame cap + pixel budget + nothing redrawn that did not change) */
+const QUAL = {mode: 'bal'}; try { QUAL.mode = localStorage.getItem('pe.gpu') || 'bal'; } catch (e) {}
+/* BALANCED never renders below one pixel per screen pixel (was 2.2 MP budget: a 1440p/4K screen got upscaled ×1.3-1.9 = soft) */
+const BUDGET = {eco: 1.1e6, bal: 4.2e6, max: 1e9}, DEVPR = Math.min(window.devicePixelRatio || 1, 2);
+let dprCeil = 1, dprFloor = 1;
+function setDpr(d) { dprNow = d; renderer.setPixelRatio(d); composer.setPixelRatio(d); composer.setSize(innerWidth, innerHeight);
+  grade.uniforms.uRes.value.set(Math.round(innerWidth * d), Math.round(innerHeight * d)); grade.uniforms.uSh.value = d < DEVPR - .05 ? .22 : .1; }
+function applyRes() {
+  const cap = QUAL.mode === 'eco' ? 1 : QUAL.mode === 'max' ? DEVPR : Math.min(DEVPR, 1.5);
+  dprCeil = Math.min(cap, Math.max(QUAL.mode === 'eco' ? .75 : 1, Math.sqrt(BUDGET[QUAL.mode] / (innerWidth * innerHeight))));
+  dprFloor = QUAL.mode === 'eco' ? .6 : Math.min(1, dprCeil);
+  const sm = QUAL.mode === 'eco' ? 0 : 4; [composer.renderTarget1, composer.renderTarget2].forEach(t => { if (t.samples !== sm) { t.samples = sm; t.dispose(); } });
+  setDpr(dprCeil); bloom.enabled = QUAL.mode !== 'eco'; perfN = perfS = perfT = 0; }
+let perfS = 0;
+{ const box = $('#gpuq'); [['eco', 'ECO'], ['bal', 'BALANCED'], ['max', 'MAX']].forEach(([k, n]) => { const b = document.createElement('button'); b.className = 'pe' + (QUAL.mode === k ? ' on' : ''); b.textContent = n; b.onclick = () => { QUAL.mode = k; try { localStorage.setItem('pe.gpu', k); } catch (e) {} [...box.children].forEach(x => x.classList.toggle('on', x === b)); applyRes(); }; box.appendChild(b); }); }
+applyRes();
+
+/* ───────────── FILM MODE (for screen recording) ─────────────
+   #film  = clean frame + auto tour + captions (loops).  #clean = clean frame, you drive.
+   Keys: C clean frame on/off · P play/stop tour · K captions · 1-9, 0 jump to shot.  Any drag/scroll stops the tour. */
+const FILM = {clean: 0, play: 0, cap: 1, i: 0, t0: 0, last: -1};
+const SHOTS = [
+  {tgt: [-10, 8, 0], d: [330, 250], y: [.15, .85], p: [.55, .62], s: 7, cool: 1, cap: 'GOD\'S EYE VIEW', sub: 'A 3D look inside a Strix Halo mini PC'},
+  {tgt: [16, 2, -56], d: [95, 62], y: [.55, .1], p: [1.0, .9], s: 7, xr: 1, cap: 'DOWNLOAD ↓ ARRIVES', sub: 'Packets ride the Ethernet pairs: green in, red out'},
+  {tgt: [-7, 1.2, -34], d: [42, 22], y: [.35, .95], p: [.78, .6], s: 7, cap: 'MEMORY, CELL BY CELL', sub: 'Every DRAM cell charges, leaks and gets refreshed'},
+  {tgt: [-8, 2.0, 0], d: [34, .1], y: [.3, .55], p: [1.12, 1.25], s: 9, cap: 'INTO THE DIE', sub: 'Floorplan → cell rows → logic gates'},
+  {tgt: [-24, 4.6, 58], d: [46, 26], y: [.45, 1.05], p: [.72, .55], s: 7, cap: 'DATA LANDS IN 3D NAND', sub: 'Layer by layer, down a real flash channel'},
+  {tgt: [-50, 1, 0], d: [115, 78], y: [-.35, .2], p: [1.05, .9], s: 8, xr: 1, cap: '14 POWER PHASES', sub: 'Firing in turn: stage → choke → Vcore → APU'},
+  {tgt: [51, 3.5, -55], d: [40, 23], y: [.2, .65], p: [1.05, .85], s: 7, cap: 'WI-FI 7 RADIO, OPENED', sub: '160 MHz of spectrum, slot by slot'},
+  {tgt: [28, 2, 61], d: [34, 21], y: [.3, .85], p: [1.1, .95], s: 6, cap: 'THE CLOCK THAT NEVER SLEEPS', sub: 'CR2032 coin cell, RTC ticking every second'},
+  {tgt: [-5, 4, 0], d: [150, 235], y: [1.0, 1.6], p: [.95, .78], s: 9, xr: 1, cap: 'EVERY LANE IS A REAL TRACE', sub: 'No shortcuts. ↓ green in · ↑ red out · amber power'}
+];
+const capEl = document.createElement('div'); capEl.id = 'filmCap'; capEl.innerHTML = '<div class="n"></div><div class="t"></div><div class="s"></div>'; document.body.appendChild(capEl);
+const fcss = document.createElement('style'); fcss.textContent = `
+body.film #hud{display:none} body.film canvas#gl{cursor:none}
+#filmCap{position:fixed;left:5vw;bottom:7vh;pointer-events:none;opacity:0;transition:opacity .45s;display:none;max-width:70vw}
+body.film #filmCap{display:block} #filmCap.on{opacity:1}
+#filmCap .n{display:inline-block;background:var(--acid);color:#050505;font:700 clamp(11px,1.1vw,18px) var(--mono);padding:.25em .6em;letter-spacing:.08em}
+#filmCap .t{font:800 clamp(30px,4.6vw,86px)/.95 var(--cond);letter-spacing:.01em;margin-top:.18em;color:var(--ink);text-shadow:0 2px 18px rgba(0,0,0,.85)}
+#filmCap .s{font:600 clamp(12px,1.25vw,22px) var(--mono);color:var(--acid);margin-top:.5em;text-shadow:0 1px 10px rgba(0,0,0,.9)}`;
+document.head.appendChild(fcss);
+function filmClean(v) { FILM.clean = v ? 1 : 0; document.body.classList.toggle('film', !!v); if (v) { release(); setDpr(Math.max(dprCeil, DEVPR)); } else { applyRes(); capEl.classList.remove('on'); } }
+function filmPlay(v, i = 0) { FILM.play = v ? 1 : 0; if (v) { if (!FILM.clean) filmClean(1); FILM.i = i % SHOTS.length; FILM.t0 = performance.now(); FILM.last = -1; } else { capEl.classList.remove('on'); HIDE.cooler = 0; HIDE.fan = 0; setXray(false); } }
+const _fe = u => u * u * (3 - 2 * u);
+function filmTick(now) {
+  if (!FILM.play) return;
+  let sh = SHOTS[FILM.i], u = (now - FILM.t0) / 1000 / sh.s;
+  if (u >= 1) { FILM.i = (FILM.i + 1) % SHOTS.length; FILM.t0 = now; sh = SHOTS[FILM.i]; u = 0; }
+  const e = _fe(Math.min(1, u));
+  cam.g.tgt.set(...sh.tgt); cam.g.yaw = sh.y[0] + (sh.y[1] - sh.y[0]) * e; cam.g.pitch = sh.p[0] + (sh.p[1] - sh.p[0]) * e;
+  cam.g.ld = Math.log(sh.d[0]) + (Math.log(sh.d[1]) - Math.log(sh.d[0])) * e;
+  if (FILM.last !== FILM.i) { FILM.last = FILM.i; /* hard cut: snap the camera, set the look for this shot */
+    cam.tgt.copy(cam.g.tgt); cam.yaw = cam.g.yaw; cam.pitch = cam.g.pitch; cam.dist = Math.exp(cam.g.ld);
+    setXray(!!sh.xr); HIDE.cooler = sh.cool ? 0 : 1; HIDE.fan = HIDE.cooler;
+    capEl.querySelector('.n').textContent = String(FILM.i + 1).padStart(2, '0') + ' / ' + String(SHOTS.length).padStart(2, '0');
+    capEl.querySelector('.t').textContent = sh.cap; capEl.querySelector('.s').textContent = sh.sub; capEl.classList.remove('on'); }
+  const t = u * sh.s; capEl.classList.toggle('on', !!FILM.cap && t > .5 && t < sh.s - .7);
+}
+addEventListener('keydown', e => { const k = e.key.toLowerCase();
+  if (k === 'c') filmClean(!FILM.clean); else if (k === 'p') filmPlay(!FILM.play); else if (k === 'k') { FILM.cap = FILM.cap ? 0 : 1; if (!FILM.cap) capEl.classList.remove('on'); }
+  else if (FILM.clean && /^[0-9]$/.test(k)) filmPlay(1, (+k + 9) % 10); });
+['pointerdown', 'wheel'].forEach(ev => canvas.addEventListener(ev, () => { if (FILM.play) filmPlay(0); }, {passive: true}));
+{ const h = location.hash.toLowerCase(); if (h.includes('film')) filmPlay(1); else if (h.includes('clean')) filmClean(1); if (h.includes('nocap')) FILM.cap = 0; }
+
+['pointerdown', 'pointermove', 'wheel', 'keydown'].forEach(ev => addEventListener(ev, () => { lastMove = performance.now(); }, {passive: true}));
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (document.hidden) return;
+  const moving = now - lastMove < 700;
+  capNow = FILM.clean ? 60 : QUAL.mode === 'max' ? 0 : QUAL.mode === 'eco' ? (moving ? 30 : 20) : (moving ? 60 : 30);
+  if (capNow && now - last < 1000 / capNow - 3) return;
+  const realDt = (now - last) / 1000; const rdt = Math.min(.1, realDt); last = now; const dt = rdt;
+  SIM.t += dt; G.uTime.value = SIM.t; grade.uniforms.uTime.value = SIM.t;
+  /* keys */
+  const kd = Math.exp(cam.g.ld) * dt * .9; const fw = new V3(-Math.sin(cam.yaw), 0, -Math.cos(cam.yaw)), rt = new V3(Math.cos(cam.yaw), 0, -Math.sin(cam.yaw));
+  if (keys.has('w')) cam.g.tgt.addScaledVector(fw, kd); if (keys.has('s')) cam.g.tgt.addScaledVector(fw, -kd); if (keys.has('a')) cam.g.tgt.addScaledVector(rt, -kd); if (keys.has('d')) cam.g.tgt.addScaledVector(rt, kd);
+  if (keys.has('arrowleft')) cam.g.yaw += dt * 1.6; if (keys.has('arrowright')) cam.g.yaw -= dt * 1.6; if (keys.has('arrowup')) cam.g.pitch = clamp(cam.g.pitch + dt * 1.2, .06, 1.53); if (keys.has('arrowdown')) cam.g.pitch = clamp(cam.g.pitch - dt * 1.2, .06, 1.53);
+  if (keys.has('q')) cam.g.ld = Math.min(Math.log(MAXD), cam.g.ld + dt * 1.4); if (keys.has('e')) cam.g.ld = Math.max(Math.log(MIND), cam.g.ld - dt * 1.4);
+  filmTick(now); applyCam(dt);
+  if (track || keys.size || Math.abs(cam.g.ld - Math.log(cam.dist)) > .002 || cam.tgt.distanceTo(cam.g.tgt) > cam.dist * .002 || Math.abs(cam.g.yaw - cam.yaw) + Math.abs(cam.g.pitch - cam.pitch) > .002 || Math.abs(state.xr - G.uXr.value) + Math.abs(state.th - G.uTh.value) > .01) lastMove = now;
+  /* sensor blends */
+  const kb = SNAP > 0 ? 1 : (1 - Math.exp(-dt * 6)); G.uXr.value += (state.xr - G.uXr.value) * kb; G.uTh.value += (state.th - G.uTh.value) * kb;
+  { const xv = G.uXr.value; DIEVIS.value = Math.max(clamp((40 - cam.dist) / 20, 0, 1) * (coolFade.value < .5 ? 1 : 0), xv * clamp((80 - cam.dist) / 40, 0, 1));
+    RIB.bd.opacity = RIB.bu.opacity = RIB.bp.opacity = xv * .55; RIB.dd.opacity = RIB.du.opacity = Math.max(xv, DIEVIS.value) * .6; cuOver.material.opacity = xv * .3; cuOver.visible = xv > .01;
+    DIEMESH.forEach(m => m.visible = DIEVIS.value > .005); }
+  const xrOn = G.uXr.value > .5; gMat.depthTest = !xrOn;
+  /* cooler cut-away: fades as you zoom past it */
+  const nearApu = Math.abs(cam.tgt.x) < 62 && Math.abs(cam.tgt.z) < 62 && cam.dist < 190;
+  const cp = camera.position; const camIn = Math.abs(cp.x) < 85 && Math.abs(cp.z) < 85 && cp.y < 95;
+  let cf = nearApu ? clamp((cam.dist - 112) / 80, 0, 1) : 1; if (camIn || HIDE.cooler) cf = 0; if (state.xr) cf = Math.min(cf, .14);
+  coolFade.value += (cf - coolFade.value) * (SNAP > 0 ? 1 : (1 - Math.exp(-dt * 5))); if (SNAP > 0) SNAP--;
+  const cv2 = coolFade.value > .01, castNow = coolFade.value > .6; coolerMeshes.forEach(m => { m.visible = cv2 && !HIDE.cooler && !(HIDE.fan && FANSET.has(m)); m.castShadow = castNow; });
+  if (castNow !== castWas) { castWas = castNow; shadowKick = 2; } if (shadowKick > 0) { shadowKick--; renderer.shadowMap.needsUpdate = true; }
+  MATS.forEach(m => { const sh = m.userData.o.shell, fd = m.userData.o.fade; const wantT = (sh && G.uXr.value > .02) || (fd && coolFade.value < .99) || m.userData.o.decal; if (sh || fd) { m.depthWrite = !wantT; } });
+  /* sim: network rate around his real daily average, with bursts */
+  const base = PC.todayDown / (23.2 * 3600); const burst = Math.max(0, Math.sin(SIM.t * .23) * Math.sin(SIM.t * .71 + 1)) * 14e6 + (Math.sin(SIM.t * 3.1) > .96 ? 22e6 : 0);
+  SIM.down = FEED.on ? FEED.d.down : base + burst + Math.abs(Math.sin(SIM.t * 1.7)) * 1.4e6;
+  const gained = SIM.down * dt * SIM.speed; SIM.today += gained; SIM.disk[0] += gained * .85; SIM.disk[1] += gained * .15; SIM.written += gained * .62; SIM.up += SIM.down * .05 * dt * SIM.speed;
+  SIM.ram = FEED.on ? FEED.d.ram : 52 + Math.sin(SIM.t * .11) * 8;
+  if (FEED.on && FEED.fresh) { FEED.fresh = 0; const k = SIM.today > 0 ? FEED.d.today / SIM.today : 1; SIM.today = FEED.d.today; SIM.up = FEED.d.up; SIM.disk[0] *= k; SIM.disk[1] *= k; }
+  const TZ = clamp(cam.dist * .3 / 160, 0, 1); /* time dilation: the deeper you zoom, the slower the world */
+  /* spawn: ↓ downloads ride the RX pairs, ↑ uploads ride the TX pairs */
+  const sp = Math.min(SIM.speed, 6);
+  /* real order: the NIC DMAs each frame into a RAM ring buffer; the OS copies it into the page cache (still RAM);
+     later the page cache is flushed: RAM → fabric → NVMe controller → flash channel → cell. Nothing jumps NIC → SSD. */
+  acc.net += dt * (2 + SIM.down / 2.2e6) * sp; while (acc.net > 1) { acc.net--; spawn(PATHS.net, {v: rr(150, 210), n: ri(8, 12), onEnd: () => { const mi = ri(0, 7);
+    spawn(PATHS.mem[mi], {v: rr(40, 70), n: ri(4, 7), onEnd: () => { ramWrite(mi); if (rnd() < .55) flushQ.push({t: SIM.t + rr(1.5, 5), mi}); }}); }}); }
+  for (let i = flushQ.length - 1; i >= 0; i--) { const f = flushQ[i]; if (SIM.t < f.t) continue; flushQ.splice(i, 1); const d = rnd() < .85 ? 0 : 1; ramRead(f.mi);
+    spawn(PATHS.mem[f.mi], {dir: -1, v: rr(40, 70), n: ri(4, 7), onEnd: () => spawn(d ? PATHS.ssd2 : PATHS.ssd, {v: rr(70, 100), n: ri(6, 10), onEnd: () => { if (LAYERS.DISK) nandWrite(d); }})}); }
+  acc.up += dt * (1.2 + SIM.down * .05 / 2.2e5) * sp; while (acc.up > 1) { acc.up--; const mi = ri(0, 7), u = rnd() < .8; ramRead(mi); /* uploads are read out of RAM, then DMA'd to the NIC */
+    spawn(PATHS.mem[mi], {dir: -1, v: rr(40, 70), n: ri(3, 6), onEnd: () => spawn(u ? PATHS.net : PATHS.usb, {dir: -1, v: rr(150, 210), n: ri(4, 8)})}); }
+  acc.mem += dt * 26 * sp; while (acc.mem > 1) { acc.mem--; const mi = ri(0, 7), rd = rnd() < .55; if (rd && rnd() < .5) ramRead(mi); spawn(PATHS.mem[mi], {v: rr(40, 70), n: ri(3, 6), dir: rd ? -1 : 1, onEnd: !rd && rnd() < .5 ? () => ramWrite(mi) : null}); }
+  acc.cu += dt * 30 * Math.max(TZ, .3); while (acc.cu > 1) { acc.cu--; spawn(rnd() < .55 ? pick(PATHS.cu) : pick(PATHS.core), {v: rr(30, 50), n: ri(4, 7), dir: rnd() < .6 ? 1 : -1}); }
+  acc.dp += dt * 9; while (acc.dp > 1) { acc.dp--; const mi = ri(0, 7); /* scan-out: the display engine reads the frame buffer from RAM */
+    spawn(PATHS.mem[mi], {dir: -1, v: rr(40, 70), n: ri(3, 6), onEnd: () => spawn(PATHS.dp, {v: rr(160, 200), n: ri(8, 12)})}); }
+  acc.usb += dt * 1.6; while (acc.usb > 1) { acc.usb--; const mi = ri(0, 7); ramRead(mi); spawn(PATHS.mem[mi], {dir: -1, v: rr(40, 70), n: ri(3, 6), onEnd: () => spawn(PATHS.usb, {v: rr(150, 220), n: ri(6, 10)})}); }
+  if (WIFI_LINK) acc.wifi += dt * .9; while (acc.wifi > 1) { acc.wifi--; const k = ri(0, 1); const up = rnd() < .35; wifiRings.push({k, t: SIM.t, up}); spawn(PATHS.wifi[k], {v: rr(60, 90), n: ri(5, 8), dir: up ? -1 : 1}); }
+  acc.pwr += dt * (2 + 1.2 * VR.apu / .9 / 12) * sp; while (acc.pwr > 1) { acc.pwr--; spawn(pick(PATHS.pwr), {v: rr(220, 300), n: ri(2, 4), kind: 1}); } /* +12 V input current follows APU power (÷ 90 % VRM efficiency) */
+
+  /* update packets + emit glyphs (size = the conduit they ride in; tiny floor so they never vanish) */
+  gN = 0; let inView = 0; const xr = G.uXr.value; const gMin = cam.dist * .0042; const dv = DIEVIS.value;
+  for (let i = PK.length - 1; i >= 0; i--) {
+    const pk = PK[i]; const p = pk.path;
+    const idx0 = p.at(pk.s, _v); const w0 = p.w[idx0];
+    pk.s += pk.dir * Math.min(pk.v * clamp(w0 / .35, .07, 1.8), cam.dist * .3) * dt; /* never faster than you can follow at this zoom */
+    const gs0 = Math.max(w0 * p.gk, gMin), sp = gs0 * 1.12;
+    const gone = pk.dir > 0 ? pk.s - pk.n * sp > p.len : pk.s + pk.n * sp < 0;
+    if (gone) { PK.splice(i, 1); if (pk.onEnd) pk.onEnd(pk); if (track === pk) release(); continue; }
+    if (!LAYERS[p.layer]) continue;
+    const isTr = track === pk;
+    for (let j = 0; j < pk.n; j++) {
+      const s = pk.s - pk.dir * j * sp; if (s < 0 || s > p.len) continue;
+      const ix = p.at(s, _v2); const w = p.w[ix], k = p.k[ix];
+      let b = Math.pow(1 - j / pk.n, 1.25); if (p.hid[ix]) b *= xr; if (k === 2) b *= Math.max(dv, xr); if (b < .02) continue;
+      const gs = Math.max(w * p.gk, gMin);
+      const L = pk.lane; _v2.addScaledVector(p.side[ix], L[0] * w);
+      if (k === 1) _v2.addScaledVector(p.upv[ix], L[1] * w); else _v2.y += gs * .55;
+      if (j === 0) pk.gl[0] = ri(0, 77); else if (rnd() < .04) pk.gl[j] = ri(0, 77);
+      emit(_v2, pk.kind === 1 ? 72 + (j % 3) : pk.gl[j], isTr ? Math.min(1, b * 1.5 + .25) : b, gs * (isTr ? 1.25 : 1), pk.kind);
+    }
+    inView++;
+  }
+  /* wifi rings of glyphs */
+  if (LAYERS.WIFI) wifiRings = wifiRings.filter(r => { const a = SIM.t - r.t; if (a > 2.4) return false; const rad = 4 + a * 40, n = 28; for (let i = 0; i < n; i++) { const th = i / n * Math.PI * 2 + r.t; _v.set(antTip[r.k].x + Math.cos(th) * rad, antTip[r.k].y - a * 6, antTip[r.k].z + Math.sin(th) * rad); emit(_v, (i * 7 + Math.floor(SIM.t * 9)) % 78, (1 - a / 2.4) * .7, Math.max(.7, gMin), r.up ? 2 : 0); } return true; });
+
+  gPos.needsUpdate = true; gDat.needsUpdate = true; gGeo.instanceCount = gN;
+  gPos.clearUpdateRanges?.(); gDat.clearUpdateRanges?.();
+  /* pile */
+  towers.visible = !HIDE.pile; nandGlass.forEach(g => g.visible = !HIDE.pile); ssdNand.m.visible = !!HIDE.pile; updateTowers(dt); updateRam(dt); updatePhases(dt); updateWifiCells(dt); updateCoin(dt);
+  /* LEDs on RJ45 blink with traffic */
+  _c.set(Math.sin(SIM.t * (8 + SIM.down / 1e6)) > 0 ? 0x8cff2a : 0x0a2a00); rjLed.m.setColorAt(0, _c); _c.set(0xffb000); rjLed.m.setColorAt(1, _c); rjLed.m.instanceColor.needsUpdate = true;
+  _c.set(Math.sin(SIM.t * 2) > 0 ? 0x8cff2a : 0x153000); ledI.m.setColorAt(0, _c); ledI.m.instanceColor.needsUpdate = true;
+  if (!HIDE.fan && !HIDE.cooler && coolFade.value > .01) fanRot.rotation.y -= dt * 9;
+  /* HUD (DOM writes are throttled; tags follow the camera while it moves) */
+  const vw = viewWidth(); hudT += dt; const hudNow = hudT > .12; if (hudNow) { hudT = 0;
+  $('#vw').innerHTML = vw < 1 ? (vw * 1000).toFixed(0) + '<small style="text-transform:none">µm</small>' : (vw >= 10 ? vw.toFixed(0) : vw.toFixed(1)) + '<small>MM</small>';
+  const nice = [.001, .002, .005, .01, .02, .05, .1, .2, .5, 1, 2, 5, 10, 20, 50, 100, 200, 500]; const target = vw * 120 / innerWidth; let rl = nice[0]; nice.forEach(n => { if (n <= target) rl = n; });
+  $('#rule').style.width = (rl / vw * innerWidth) + 'px'; $('#ruleLab').innerHTML = rl < 1 ? Math.round(rl * 1000) + ' <span style="text-transform:none">µm</span>' : rl + ' mm';
+  let lvl = LVL.find(l => cam.dist > l[0])[1]; if (coolFade.value < .5 && cam.dist < 120 && cam.dist > 14) lvl = 'APU · COOLER CUT AWAY'; $('#lvl').textContent = (state.xr ? 'X-RAY // ' : state.th ? 'THERMAL // ' : '') + lvl;
+  $('#coord').textContent = `X ${cam.tgt.x.toFixed(1)} Y ${cam.tgt.y.toFixed(1)} Z ${cam.tgt.z.toFixed(1)}`;
+  $('#camInfo').textContent = `ALT ${cam.dist.toFixed(1)} MM · HDG ${((cam.yaw * 57.3) % 360 + 360).toFixed(0) % 360}° · TILT ${(cam.pitch * 57.3).toFixed(0)}°` + (TZ < .99 ? ` · TIME ×${TZ < .01 ? TZ.toFixed(4) : TZ.toFixed(2)}` : '');
+  $('#utc').textContent = new Date().toISOString().slice(11, 19) + ' UTC';
+  $('#tDown').innerHTML = (SIM.down / 1e6).toFixed(2) + '<small>MB/s</small>';
+  $('#tToday').innerHTML = (SIM.today / 1e9).toFixed(3) + '<small>GB</small>'; $('#tUp').innerHTML = (SIM.up / 1e9).toFixed(3) + '<small>GB</small>';
+  $('#tRam').innerHTML = SIM.ram.toFixed(0) + '<small>%</small>'; $('#tPow').innerHTML = VR.apu.toFixed(0) + '<small>W · ' + VR.i.toFixed(0) + ' A</small>'; $('#tPh').innerHTML = VR.n + '<small>/ 14 firing</small>'; $('#tTemp').innerHTML = (66 + Math.sin(SIM.t * .4) * 3).toFixed(0) + '<small>°C</small>';
+  $('#tPk').textContent = inView; }
+  if (hudNow || moving) { updateTags(); updateCuts(vw); updateRet(); } if ((track || sel) && hudNow) renderCard();
+  composer.render(dt);
+  /* auto-resolution: counts frames that missed their slot (was: compared avg fps to the 60 cap even while parked at 30, so it only ever went down, to 0.6) */
+  perfN++; perfT += realDt; if (realDt > 1.6 / (capNow || 50)) perfS++;
+  if (perfT > 2.5 && FILM.clean) { perfT = perfN = perfS = 0; }
+  if (perfT > 2.5) { const sf = perfS / perfN; if (sf > .4 && dprNow > dprFloor + .01) setDpr(Math.max(dprFloor, dprNow - .1)); else if (sf < .06 && dprNow < dprCeil - .01) setDpr(Math.min(dprCeil, dprNow + .1)); perfT = perfN = perfS = 0; }
+  fpsN++; fpsT += realDt; if (fpsT > .5) { $('#fps').textContent = (fpsN / fpsT).toFixed(0) + ' FPS' + (capNow ? ' / CAP ' + capNow : '') + ' · ' + Math.round(innerWidth * dprNow) + '×' + Math.round(innerHeight * dprNow) + ' · ' + gN + ' GLYPHS'; fpsN = 0; fpsT = 0; }
+}
+boot('100%');
+setTimeout(() => { const b = $('#boot'); if (b) b.remove(); }, 120);
+requestAnimationFrame(t => { last = t; frame(t); });
+window.__pe = {FILM, filmPlay, filmClean, SHOTS, HIDE, HGRP, snap: () => { SNAP = 3; }, cam, COMPS, flyTo, setXray, setTherm, setTags, PATHS, PK, SIM, startTrack, home, coolFade, LAYERS, viewWidth, worldBox, isTracking: () => !!track};
+</script>
+</body>
+</html>

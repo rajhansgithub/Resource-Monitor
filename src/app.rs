@@ -816,7 +816,7 @@ impl App {
             // Disk counters are cheap; Insights needs them for disk incidents and the idle baseline.
             disk: sh(Metric::DiskRead) || sh(Metric::DiskWrite) || sh(Metric::DiskActive) || self.detail_warm() || self.ins.enabled(),
             // Insights asks for process lists only while an incident or awake burst needs a culprit.
-            procs: sh(Metric::TopProc) || self.detail_warm() || self.ins.wants_procs(),
+            procs: sh(Metric::TopProc) || self.detail_warm() || self.ins.wants_procs() || crate::gods_eye::feeding(),
             // The Monitor page is on screen, or was within the last minute: it stays warm so
             // coming back shows live numbers and unbroken charts at once (no extra timer).
             detail: page || hover.detail,
@@ -947,6 +947,7 @@ impl App {
         self.check_alerts();
         self.insights_sample(opts.procs);
         crate::shots::tick(self);
+        crate::gods_eye::tick(&self.m);
         if self.m.s.achievements {
             self.ach_sample(opts.gpu);
         } else {
@@ -1475,6 +1476,7 @@ impl App {
             if s.achievements {
                 add(hm, ID_ACHIEVE, "Achievements\u{2026}", false);
             }
+            add(hm, ID_GODS_EYE, "God's Eye View", false);
             add(hm, ID_TASKMGR, "Task Manager", false);
             add(hm, ID_UPDATE_NOW, "Check for updates", false);
             sep(hm);
@@ -1496,6 +1498,11 @@ impl App {
         }
     }
 
+    /// God's Eye View: the 3D world of the PC (tray menu entry, or `--gods-eye` on the command line).
+    pub fn open_gods_eye(&mut self) {
+        crate::gods_eye::open(&self.m);
+    }
+
     /// The Achievements page of the main window (tray menu entry, or `--achievements` on the command line).
     pub fn open_achievements(&mut self) {
         self.command(ID_ACHIEVE);
@@ -1507,6 +1514,7 @@ impl App {
             ID_SETTINGS => crate::settings_ui::open_settings(self),
             ID_ACHIEVE => crate::settings_ui::open(self, crate::nav::Page::Achievements),
             ID_TASKMGR => shell_open("taskmgr.exe", None),
+            ID_GODS_EYE => self.open_gods_eye(),
             ID_UPDATE_NOW => self.run(Cmd::CheckUpdates),
             ID_EXIT => unsafe {
                 DestroyWindow(self.hwnd);
@@ -1771,6 +1779,7 @@ const ID_EXIT: usize = 705;
 const ID_SETTINGS: usize = 706;
 const ID_WEBSITE: usize = 707;
 const ID_UPDATE_NOW: usize = 708;
+const ID_GODS_EYE: usize = 709;
 const ID_ACHIEVE: usize = 799;
 /// + `Look::idx`: the tray menu's Look submenu.
 const ID_LOOK: usize = 760;
@@ -1886,6 +1895,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             }
             if w == 4 {
                 crate::settings_ui::open(a, crate::nav::Page::Monitor);
+                return 0;
+            }
+            if w == 6 {
+                a.open_gods_eye();
                 return 0;
             }
             if w == 5 {
