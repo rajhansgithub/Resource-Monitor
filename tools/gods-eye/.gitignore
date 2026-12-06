@@ -1,0 +1,5 @@
+node_modules/
+entry.js
+plug.js
+bundle.js
+package*.json

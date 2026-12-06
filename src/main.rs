@@ -9,6 +9,7 @@ mod dwtext;
 mod fmt;
 mod flyout;
 mod fonts;
+mod gods_eye;
 mod grid;
 mod icons;
 mod insights;
@@ -90,6 +91,7 @@ fn main() {
         let monitor = std::env::args().any(|a| a.eq_ignore_ascii_case("--monitor"));
         let full_speed = std::env::args().any(|a| a.eq_ignore_ascii_case("--full-speed"));
         let modules = std::env::args().any(|a| a.eq_ignore_ascii_case("--modules"));
+        let gods_eye = std::env::args().any(|a| a.eq_ignore_ascii_case("--gods-eye"));
         // Restarted as administrator from a device page: the old instance is closing.
         let elevated = std::env::args().any(|a| a.eq_ignore_ascii_case("--elevated"));
         // A portable copy runs next to the installed app: its own lock and main window class.
@@ -109,7 +111,7 @@ fn main() {
             if !h.is_null() {
                 // Let the running instance bring its windows to the front.
                 AllowSetForegroundWindow(ASFW_ANY);
-                let w = if modules { 5 } else if monitor { 4 } else if insights { 3 } else if achievements { 2 } else { report as usize };
+                let w = if gods_eye { 6 } else if modules { 5 } else if monitor { 4 } else if insights { 3 } else if achievements { 2 } else { report as usize };
                 PostMessageW(h, app::WM_APP_ACTIVATE, w, 0);
             }
             return;
@@ -153,6 +155,11 @@ fn main() {
         if full_speed {
             if let Some(a) = app::app() {
                 settings_ui::open(a, nav::Page::FullSpeed);
+            }
+        }
+        if gods_eye {
+            if let Some(a) = app::app() {
+                a.open_gods_eye();
             }
         }
         // CI screenshots only (RESMON_SHOTS): open the main window on the page asked for.
