@@ -35,10 +35,12 @@ Add-Type -AssemblyName System.Windows.Forms
 # ---- CI-only data, same as look-shots.ps1
 $dir = "$env:LOCALAPPDATA/ResourceMonitor"
 New-Item -ItemType Directory -Force $dir | Out-Null
+# One coin per tier (Bronze to Emulsion) and everything the counters below have earned already marked as
+# earned, so no unlock toast pops up in the middle of a recording.
 $t = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 3 * 3600000
-$ids = "watch", "heavy", "render", "mover", "bandwidth", "down", "up"
+$ids = "watch", "heavy", "render", "mover", "bandwidth", "down", "up", "taskmaster", "power_on", "first_gb", "running_hot"
 $u = ($ids | ForEach-Object { '"' + $_ + '":' + $t }) -join ","
-Set-Content "$dir/achievements.json" ('{"v":1,"g":1,"u":{' + $u + '},"k":{"watch":1,"heavy":2,"render":3,"mover":4,"bandwidth":5,"down":6,"up":7},"c":{"min":1860,"cpu_min":36,"gpu_min":18,"disk_b":38000000000,"net_b":64000000000,"down_b":52000000000,"up_b":4000000000,"game_min":180,"tasks":2}}')
+Set-Content "$dir/achievements.json" ('{"v":1,"g":1,"u":{' + $u + '},"k":{"watch":1,"heavy":2,"render":3,"mover":4,"bandwidth":5,"down":6,"up":7,"taskmaster":1},"c":{"min":1860,"cpu_min":36,"gpu_min":18,"disk_b":38000000000,"net_b":64000000000,"down_b":52000000000,"up_b":4000000000,"game_min":180,"tasks":2}}')
 $rows = for ($i = 13; $i -ge 1; $i--) {
   $d = (Get-Date).AddDays(-$i).ToString("yyyy-MM-dd")
   $recv = [int64](800MB + ($i * 7919 % 13) * 2.6GB); $sent = [int64]($recv * 0.08)
