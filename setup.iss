@@ -1,6 +1,6 @@
 ; Inno Setup script. Build the exe first: cargo build --release
 #define MyAppName "Resource Monitor"
-#define MyAppVersion "2.36.0"
+#define MyAppVersion "2.37.0"
 #define MyAppPublisher "Emulsion Labs"
 #define MyAppURL "https://github.com/rajhansgithub/Resource-Monitor"
 #define MyAppExeName "ResourceMonitor.exe"

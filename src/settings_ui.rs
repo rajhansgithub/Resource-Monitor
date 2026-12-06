@@ -2129,12 +2129,13 @@ impl Ui {
                     let n = (1..=fit).rev().find(|k| total % k == 0).unwrap_or(1);
                     let cw = (r - l - gap * (n - 1)) / n;
                     let ch = self.sc(if n >= 2 { 236 } else { 200 });
-                    for (i, _) in crate::look::Look::ALL.iter().enumerate() {
+                    for (i, look) in crate::look::Look::MENU.iter().enumerate() {
                         let (col, row) = ((i as i32) % n, (i as i32) / n);
                         let x = l + col * (cw + gap);
                         let t = y + row * (ch + gap);
                         let rect = Rect { l: x, t, r: x + cw, b: t + ch };
-                        controls.push(Control { id: ID_LOOK + i as i32, kind: Kind::Look(i as u8), rect, layer: Layer::Page, enabled: true });
+                        let k = look.idx();
+                        controls.push(Control { id: ID_LOOK + k as i32, kind: Kind::Look(k as u8), rect, layer: Layer::Page, enabled: true });
                     }
                     let rows = (total + n - 1) / n;
                     y += rows * ch + (rows - 1) * gap + self.sc(ROW_GAP);
@@ -3206,6 +3207,13 @@ impl Ui {
             }
         }
         let tk = crate::look::tokens(self.dark);
+        // Default: the Windows 11 pill at the row's left edge, 3 x 16 epx.
+        if tk.look == crate::look::Look::Classic {
+            let (pw, ph) = (self.sc(3).max(2), self.sc(16));
+            let (l, t) = (r.l + self.sc(2), cy - ph / 2);
+            cv.fill_round(Rect { l, t, r: l + pw, b: t + ph }, pw as f32 / 2.0, tk.accent_fill);
+            return;
+        }
         match tk.look.family() {
             // Tactile: a lit orange LED in the key instead of a bar.
             crate::look::Look::Tactile => {

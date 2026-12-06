@@ -650,7 +650,7 @@ pub fn register(hinst: HINSTANCE) {
 /// True when the flyout (not the tray balloon) carries incidents: one of the five 2.32 looks, and
 /// "Use Windows notifications" is off.
 pub fn wanted(a: &App) -> bool {
-    a.m.s.look.unwrap_or(Look::Lime).is_new() && !a.m.s.native_toasts
+    a.m.s.look.unwrap_or(Look::DEFAULT).is_new() && !a.m.s.native_toasts
 }
 
 /// "Use Windows notifications" (Settings > Alerts): the newer looks keep the old toast and balloon.

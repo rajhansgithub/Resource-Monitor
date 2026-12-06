@@ -153,8 +153,10 @@ pub struct Settings {
     pub click_through: bool,
     pub text_scale: u32,
     pub theme: Theme,
-    /// Lime / Tactile / Bento; None until the user picked one (first run shows the picker).
+    /// The look; None until the user picked one (first run shows the picker on Default).
     pub look: Option<crate::look::Look>,
+    /// 1 = the 2.37 switch to the Default look has been made (once; any pick after it stays).
+    pub look_rev: u8,
     /// 0 = invisible, 255 = solid.
     pub bg_opacity: u8,
     pub warn_pct: f32,
@@ -261,6 +263,8 @@ impl Default for Settings {
             text_scale: 100,
             theme: Theme::Dark,
             look: None,
+            // A new install starts on Default already; a settings file without `look_rev` is from before 2.37.
+            look_rev: 1,
             bg_opacity: 0,
             warn_pct: 75.0,
             crit_pct: 90.0,
@@ -481,13 +485,30 @@ impl Settings {
         match std::fs::read(&path) {
             Ok(bytes) => {
                 s.first_run = false;
+                s.look_rev = 0;
                 s.apply(&decode(&bytes));
+                if s.default_look_once() {
+                    s.save();
+                }
             }
             Err(_) if !path.exists() => s.import_legacy(),
             Err(_) => s.first_run = false,
         }
         crate::shots::apply(&mut s);
         s
+    }
+
+    /// 2.37 made the clean early look ("Default") the default: everyone starts on it once after the
+    /// update, then their own pick sticks (`look_rev`). True when the look was switched.
+    pub fn default_look_once(&mut self) -> bool {
+        if self.look_rev >= 1 {
+            return false;
+        }
+        self.look_rev = 1;
+        if self.look.is_some() {
+            self.look = Some(crate::look::Look::DEFAULT);
+        }
+        true
     }
 
     /// Reload from disk on top of `self`; None if unreadable (e.g. mid-save).
@@ -635,6 +656,7 @@ impl Settings {
                     self.text_scale = v.parse().map(|x: u32| x.clamp(70, 200)).unwrap_or(self.text_scale)
                 }
                 "look" => self.look = crate::look::Look::parse(v),
+                "look_rev" => self.look_rev = v.parse().unwrap_or(self.look_rev),
                 "theme" => {
                     self.theme = match v.to_ascii_lowercase().as_str() {
                         "dark" => Theme::Dark,
@@ -814,8 +836,9 @@ impl Settings {
         }
         o.push_str(&format!("\n# Monitor page: 1 = processes grouped by app\nproc_groups = {}\n", b(self.proc_groups)));
         if let Some(l) = self.look {
-            o.push_str(&format!("\n# Look of every window: lime | tactile | bento | lime_up | tactile_up | bento_up | hud | flash\nlook = {}\n", l.key()));
+            o.push_str(&format!("\n# Look of every window: default | lime | tactile | bento | lime_up | tactile_up | bento_up | hud | flash\nlook = {}\n", l.key()));
         }
+        o.push_str(&format!("look_rev = {}\n", self.look_rev));
         o.push_str(&format!(
             "\n# Modules (Settings > Modules): 1 = Bluetooth devices on the Monitor page;\n# 1 = the AirPods and Beats add-on may run once installed\nmod_bluetooth = {}\nmod_bt_extras = {}\n",
             b(self.mod_bluetooth),
@@ -876,7 +899,7 @@ impl Settings {
         if self.bt_layout_set {
             self.bt_layout.min(2)
         } else {
-            self.look.unwrap_or(crate::look::Look::Lime).bt_layout()
+            self.look.unwrap_or(crate::look::Look::DEFAULT).bt_layout()
         }
     }
 
