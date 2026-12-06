@@ -42,6 +42,7 @@ use crate::util::Rect;
 use windows_sys::Win32::Graphics::Gdi::HFONT;
 
 pub mod bento_up;
+pub mod classic;
 pub mod flash;
 pub mod hud;
 pub mod lime_up;
@@ -493,6 +494,8 @@ pub fn kit(look: Look) -> Option<&'static Kit> {
         Look::BentoUp => Some(&bento_up::KIT),
         Look::Hud => Some(&hud::KIT),
         Look::Flash => Some(&flash::KIT),
+        // Default: tokens, faces, transition and sounds of its own; every surface on the old paths.
+        Look::Classic => Some(&classic::KIT),
         Look::Lime | Look::Tactile | Look::Bento => None,
     }
 }
@@ -680,7 +683,7 @@ mod tests {
     #[test]
     fn old_looks_have_no_kit_and_new_ones_do() {
         for l in Look::ALL {
-            assert_eq!(kit(l).is_some(), l.is_new(), "{l:?}");
+            assert_eq!(kit(l).is_some(), l.is_new() || l == Look::Classic, "{l:?}");
         }
     }
 

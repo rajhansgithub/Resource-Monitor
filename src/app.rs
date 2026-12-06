@@ -515,7 +515,7 @@ pub fn create(hinst: HINSTANCE, after_update: bool) -> Option<()> {
         }
         let first_run = s.first_run;
         let pick_look = s.look.is_none();
-        crate::look::set(s.look.unwrap_or(crate::look::Look::Lime));
+        crate::look::set(s.look.unwrap_or(crate::look::Look::DEFAULT));
         let dark = effective_dark(s.theme);
         crate::look::set_dark(dark);
         set_accents(&s);
@@ -1228,7 +1228,7 @@ impl App {
 
     fn apply_settings(&mut self) {
         let before = crate::look::current();
-        crate::look::set(self.m.s.look.unwrap_or(crate::look::Look::Lime));
+        crate::look::set(self.m.s.look.unwrap_or(crate::look::Look::DEFAULT));
         if crate::look::current() != before || self.m.s.native_toasts {
             crate::flyout::close();
         }
@@ -1459,10 +1459,10 @@ impl App {
             SetMenuDefaultItem(hm, ID_WEBSITE as u32, 0);
             sep(hm);
             add(hm, ID_VISIBLE, "Show widget", s.visible);
-            // Look: the eight looks, then light / dark. Live, no restart.
+            // Look: the nine looks (Default first), then light / dark. Live, no restart.
             let lm = CreatePopupMenu();
-            let cur = s.look.unwrap_or(crate::look::Look::Lime);
-            for l in crate::look::Look::ALL {
+            let cur = s.look.unwrap_or(crate::look::Look::DEFAULT);
+            for l in crate::look::Look::MENU {
                 add(lm, ID_LOOK + l.idx(), l.name(), l == cur);
             }
             sep(lm);

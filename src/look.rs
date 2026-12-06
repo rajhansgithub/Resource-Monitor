@@ -1,7 +1,9 @@
-//! The eight looks: Lime Terminal, Tactile Hardware and Warm Bento (the first
-//! three, never changed), and the five that came with 2.32: Lime Terminal
+//! The nine looks: Lime Terminal, Tactile Hardware and Warm Bento (the first
+//! three, never changed), the five that came with 2.32: Lime Terminal
 //! Upgraded, Tactile Hardware Upgraded, Warm Bento Upgraded, Signal HUD and
-//! Flash Protocol (`crate::looks`, one file each).
+//! Flash Protocol (`crate::looks`, one file each), and Default (2.37): the
+//! clean Windows 11 look the app had before the looks, brought back and made
+//! the default (`looks::classic`).
 //!
 //! A look is more than a colour theme: it sets the colours (each look has a
 //! light and a dark pair), the typefaces, the corner radii, how bars and big
@@ -34,11 +36,22 @@ pub enum Look {
     Hud,
     /// 2.32: Flash Protocol (`looks::flash`).
     Flash,
+    /// 2.37: "Default", the pre-2.22 Windows 11 look (`looks::classic`). It takes the original
+    /// looks' code paths (family Bento: plain numbers, pills, smooth rings) with its own tokens,
+    /// faces, page transition and sounds.
+    Classic,
 }
 
 impl Look {
     /// Every look, in menu / card order. Indexes 0..=2 are the original three and never change.
-    pub const ALL: [Look; 8] = [Look::Lime, Look::Tactile, Look::Bento, Look::LimeUp, Look::TactileUp, Look::BentoUp, Look::Hud, Look::Flash];
+    pub const ALL: [Look; 9] = [Look::Lime, Look::Tactile, Look::Bento, Look::LimeUp, Look::TactileUp, Look::BentoUp, Look::Hud, Look::Flash, Look::Classic];
+
+    /// Order of the look cards and the tray Look menu: Default first, then the others as before.
+    /// (`ALL` keeps the index order: `idx` / `from_idx` and saved ids depend on it.)
+    pub const MENU: [Look; 9] = [Look::Classic, Look::Lime, Look::Tactile, Look::Bento, Look::LimeUp, Look::TactileUp, Look::BentoUp, Look::Hud, Look::Flash];
+
+    /// The look of a new install and of everyone once after 2.37 (`Settings::look_rev`).
+    pub const DEFAULT: Look = Look::Classic;
 
     pub fn key(self) -> &'static str {
         match self {
@@ -50,6 +63,7 @@ impl Look {
             Look::BentoUp => "bento_up",
             Look::Hud => "hud",
             Look::Flash => "flash",
+            Look::Classic => "default",
         }
     }
 
@@ -60,13 +74,13 @@ impl Look {
         match self {
             Look::Lime | Look::LimeUp | Look::Hud | Look::Flash => Look::Lime,
             Look::Tactile | Look::TactileUp => Look::Tactile,
-            Look::Bento | Look::BentoUp => Look::Bento,
+            Look::Bento | Look::BentoUp | Look::Classic => Look::Bento,
         }
     }
 
-    /// One of the five looks added in 2.32 (the old three route to their original code).
+    /// One of the five looks added in 2.32 (the old three and Default route to their original code).
     pub fn is_new(self) -> bool {
-        self.idx() >= 3
+        self.idx() >= 3 && self != Look::Classic
     }
 
     pub fn parse(s: &str) -> Option<Look> {
@@ -79,6 +93,7 @@ impl Look {
             "bento_up" | "warm_bento_upgraded" | "bento_upgraded" => Some(Look::BentoUp),
             "hud" | "signal_hud" => Some(Look::Hud),
             "flash" | "flash_protocol" => Some(Look::Flash),
+            "default" | "classic" | "fluent" => Some(Look::Classic),
             _ => None,
         }
     }
@@ -93,6 +108,7 @@ impl Look {
             Look::BentoUp => "Warm Bento Upgraded",
             Look::Hud => "Signal HUD",
             Look::Flash => "Flash Protocol",
+            Look::Classic => "Default",
         }
     }
 
@@ -107,6 +123,7 @@ impl Look {
             Look::BentoUp => "Squishy tiles, compartments, springy pop",
             Look::Hud => "Reticle brackets, crosshairs, signal orange",
             Look::Flash => "Stepped pixels, giant echo words, one flooding hue per page",
+            Look::Classic => "Clean Windows 11: soft cards, ring gauges, Segoe UI",
         }
     }
 
@@ -127,6 +144,7 @@ impl Look {
             Look::LimeUp | Look::Hud | Look::Flash => 0,
             Look::TactileUp => 1,
             Look::BentoUp => 2,
+            Look::Classic => 0,
         }
     }
 
@@ -158,6 +176,8 @@ pub enum Transition {
     BentoUp,
     Hud,
     Flash,
+    /// Default: the new page fades in and settles up into place (Windows 11 page entrance).
+    Classic,
 }
 
 impl Transition {
@@ -169,6 +189,7 @@ impl Transition {
             Transition::BentoUp => Some(Look::BentoUp),
             Transition::Hud => Some(Look::Hud),
             Transition::Flash => Some(Look::Flash),
+            Transition::Classic => Some(Look::Classic),
             Transition::Boot | Transition::Flap | Transition::Splash => None,
         }
     }
@@ -178,7 +199,7 @@ impl Transition {
         match self {
             Transition::Boot | Transition::LimeUp | Transition::Hud | Transition::Flash => Transition::Boot,
             Transition::Flap | Transition::TactileUp => Transition::Flap,
-            Transition::Splash | Transition::BentoUp => Transition::Splash,
+            Transition::Splash | Transition::BentoUp | Transition::Classic => Transition::Splash,
         }
     }
 }
@@ -746,7 +767,7 @@ pub fn faces_for(look: Look) -> Faces {
 }
 
 /// `Some(name)` when the system has that font.
-fn has_face(want: &'static str) -> Option<&'static str> {
+pub(crate) fn has_face(want: &'static str) -> Option<&'static str> {
     #[cfg(windows)]
     unsafe {
         use crate::render::create_font;
@@ -786,6 +807,14 @@ pub fn label(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_lists_every_look_once_default_first() {
+        assert_eq!(Look::MENU[0], Look::DEFAULT);
+        for l in Look::ALL {
+            assert_eq!(Look::MENU.iter().filter(|m| **m == l).count(), 1, "{l:?}");
+        }
+    }
 
     #[test]
     fn keys_round_trip() {
