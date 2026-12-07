@@ -80,8 +80,7 @@ pub fn set_accents(s: &Settings) {
 }
 
 /// Built-in colour for a metric (ignores overrides). Before the looks every
-/// metric had its own colour; kept for reports and tests.
-#[allow(dead_code)]
+/// metric had its own colour; the Default look (`Look::Classic`) still uses them.
 pub fn default_accent(m: Metric) -> Rgba {
     match m {
         Metric::Cpu => Rgba::rgb(79, 195, 247),
@@ -101,6 +100,9 @@ pub fn accent(m: Metric, dark: bool) -> Rgba {
     let o = ACCENT_OVERRIDE[m.idx()].load(std::sync::atomic::Ordering::Relaxed);
     let c = if o != 0 {
         Rgba::rgb((o >> 16) as u8, (o >> 8) as u8, o as u8)
+    } else if crate::look::current() == crate::look::Look::Classic {
+        // Default (the early look): every metric in its own colour, as before the looks.
+        default_accent(m)
     } else {
         // No colour of its own: every metric wears the look's one accent,
         // already tuned for light and dark.
