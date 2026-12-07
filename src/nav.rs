@@ -19,6 +19,8 @@ pub enum Page {
     /// Placeholder page that opens the Achievements window. Kept as its own
     /// page so an in-window renderer can replace it without touching the nav.
     Achievements,
+    /// The live board plan and the button that opens the 3D God's Eye View.
+    GodsEye,
     Incidents,
     Sleep,
     HeldBack,
@@ -45,11 +47,12 @@ pub enum Entry {
 }
 
 /// The scrolling part of the pane (the footer is `FOOTER`).
-pub const MENU: [Entry; 19] = [
+pub const MENU: [Entry; 20] = [
     Entry::Item(Page::Overview),
     Entry::Item(Page::Monitor),
     Entry::Item(Page::FullSpeed),
     Entry::Item(Page::Achievements),
+    Entry::Item(Page::GodsEye),
     Entry::Header("INSIGHTS"),
     Entry::Item(Page::Incidents),
     Entry::Item(Page::Sleep),
@@ -72,11 +75,12 @@ pub const FOOTER: [Page; 1] = [Page::About];
 
 impl Page {
     /// Every page in navigation order (menu, then footer). Ctrl+Tab walks this.
-    pub const ALL: [Page; 17] = [
+    pub const ALL: [Page; 18] = [
         Page::Overview,
         Page::Monitor,
         Page::FullSpeed,
         Page::Achievements,
+        Page::GodsEye,
         Page::Incidents,
         Page::Sleep,
         Page::HeldBack,
@@ -102,6 +106,7 @@ impl Page {
             Page::Monitor => "Monitor",
             Page::FullSpeed => "Full speed",
             Page::Achievements => "Achievements",
+            Page::GodsEye => "God's Eye View",
             Page::Incidents => "Incident Cards",
             Page::Sleep => "Sleep Verdict",
             Page::HeldBack => "Held Back",
@@ -125,6 +130,7 @@ impl Page {
             Page::Monitor => '\u{E9D2}',      // area chart
             Page::FullSpeed => '\u{EA80}',    // light bulb (hints)
             Page::Achievements => '\u{E734}', // star
+            Page::GodsEye => '\u{E7B3}',      // red eye
             Page::Incidents => '\u{E945}',    // lightning bolt
             Page::Sleep => '\u{E708}',        // moon
             Page::HeldBack => '\u{EC4A}',     // speedometer
@@ -148,6 +154,7 @@ impl Page {
             Page::Monitor => "monitor",
             Page::FullSpeed => "fullspeed",
             Page::Achievements => "achievements",
+            Page::GodsEye => "godseye",
             Page::Incidents => "incidents",
             Page::Sleep => "sleep",
             Page::HeldBack => "heldback",
@@ -350,7 +357,8 @@ mod tests {
         assert_eq!(MENU[1], Entry::Item(Page::Monitor));
         assert_eq!(MENU[2], Entry::Item(Page::FullSpeed));
         assert_eq!(MENU[3], Entry::Item(Page::Achievements));
-        assert_eq!(MENU[4], Entry::Header("INSIGHTS"));
+        assert_eq!(MENU[4], Entry::Item(Page::GodsEye), "God's Eye View right after Achievements");
+        assert_eq!(MENU[5], Entry::Header("INSIGHTS"));
         let sep = MENU.iter().position(|e| *e == Entry::Separator).unwrap();
         assert_eq!(MENU[sep + 1], Entry::Header("SETTINGS"));
         assert_eq!(MENU[sep + 2], Entry::Item(Page::Appearance));
@@ -393,6 +401,8 @@ mod tests {
         assert!(Page::Modules.is_settings() && !Page::Modules.shows_insights() && Page::Modules.panel().is_none());
         assert_eq!(Page::from_key("modules"), Some(Page::Modules));
         assert_eq!(Page::Modules.perf_key(), "draw_modules");
+        assert_eq!(Page::from_key("godseye"), Some(Page::GodsEye));
+        assert!(!Page::GodsEye.is_settings() && !Page::GodsEye.shows_insights() && Page::GodsEye.panel().is_none());
     }
 
     #[test]
@@ -400,6 +410,8 @@ mod tests {
         assert_eq!(Page::Overview.step(1), Page::Monitor);
         assert_eq!(Page::Monitor.step(1), Page::FullSpeed);
         assert_eq!(Page::FullSpeed.step(1), Page::Achievements);
+        assert_eq!(Page::Achievements.step(1), Page::GodsEye);
+        assert_eq!(Page::GodsEye.step(1), Page::Incidents);
         assert_eq!(Page::About.step(1), Page::Overview);
         assert_eq!(Page::Overview.step(-1), Page::About);
         assert_eq!(Page::Ghost.step(1), Page::Appearance);

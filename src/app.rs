@@ -1545,6 +1545,7 @@ impl App {
     pub fn run(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Website => return shell_open(WEBSITE, None),
+            Cmd::GodsEye => return self.open_gods_eye(),
             Cmd::Report => return report::open(self),
             Cmd::CheckUpdates => {
                 crate::update_ui::show(self, "Checking GitHub for a newer version\u{2026}", Some(0.0), true);
@@ -1772,6 +1773,8 @@ pub enum Cmd {
     Dock,
     Float,
     ResetPosition,
+    /// Open the 3D God's Eye View.
+    GodsEye,
 }
 
 // Tray menu items.

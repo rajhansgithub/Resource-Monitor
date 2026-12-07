@@ -9,6 +9,7 @@ mod dwtext;
 mod fmt;
 mod flyout;
 mod fonts;
+mod gev_card;
 mod gods_eye;
 mod grid;
 mod icons;
