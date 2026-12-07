@@ -130,6 +130,11 @@ fn all() -> impl Iterator<Item = &'static (&'static str, i32, &'static str, &'st
     FACES.iter().chain(EXTRA.iter())
 }
 
+/// The bundled files of `family` as (weight, bytes), for pages that load them themselves (God's Eye View).
+pub fn family_files(family: &str) -> Vec<(i32, &'static [u8])> {
+    all().filter(|f| f.0.eq_ignore_ascii_case(family)).map(|f| (f.1, f.3)).collect()
+}
+
 fn is_extra(family: &str) -> bool {
     EXTRA.iter().any(|&(fam, ..)| fam.eq_ignore_ascii_case(family))
 }
