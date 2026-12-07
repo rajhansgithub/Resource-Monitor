@@ -12,86 +12,99 @@
   --bg:#050505;--ink:#F2F2F2;--dim:#8f8f8f;--mute:#5a5a5a;--line:rgba(242,242,242,.16);
   --acid:#8CFF2A;--acid2:#6EE600;--acidd:#102000;--red:#E61E3C;--paper:#d9d8d2;
   --mono:'JetBrains Mono',ui-monospace,Consolas,monospace;--cond:'Barlow Condensed','Arial Narrow',sans-serif;
+  /* the app's look (gods-eye-theme.js) overrides these; the defaults are Flash Protocol */
+  --panel:#050505;--acidt:var(--acid);--onacid:#050505;--good:var(--acid);--warn:#FFB000;--num:var(--cond);
+  --ui:var(--mono);--cw:800;--nw:800;--r:0px;--rc:0px;--tt:uppercase;--glow:0 0 12px rgba(140,255,42,.45);
 }
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{height:100%;background:var(--bg);color:var(--ink);overflow:hidden;font-family:var(--mono);-webkit-font-smoothing:antialiased}
+html,body{height:100%;background:var(--bg);color:var(--ink);overflow:hidden;font-family:var(--ui);-webkit-font-smoothing:antialiased}
 canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
 #hud{position:fixed;inset:0;pointer-events:none;font-size:11px;letter-spacing:.04em}
 #hud .pe{pointer-events:auto}
 .brand{position:absolute;left:16px;top:16px;display:flex;gap:10px;align-items:stretch}
-.brand .bar{width:26px;background:var(--acid);color:#050505;font-family:var(--cond);font-weight:800;font-size:15px;writing-mode:vertical-rl;transform:rotate(180deg);text-align:right;padding:6px 0;letter-spacing:.08em;line-height:26px}
-.brand h1{font-family:var(--cond);font-weight:800;font-size:34px;line-height:.9;letter-spacing:.01em;text-transform:uppercase}
-.brand .sub{color:var(--dim);margin-top:6px;font-size:10px;line-height:1.5;text-transform:uppercase}
+.brand .bar{width:26px;background:var(--acid);color:var(--onacid);font-family:var(--cond);font-weight:var(--cw);border-radius:var(--rc);font-size:15px;writing-mode:vertical-rl;transform:rotate(180deg);text-align:right;padding:6px 0;letter-spacing:.08em;line-height:26px}
+.brand h1{font-family:var(--cond);font-weight:var(--cw);font-size:34px;line-height:.9;letter-spacing:.01em;text-transform:var(--tt)}
+.brand .sub{color:var(--dim);margin-top:6px;font-size:10px;line-height:1.5;text-transform:var(--tt)}
 .brand .sub b{color:var(--ink);font-weight:600}
-.clock{position:absolute;right:16px;top:16px;text-align:right;text-transform:uppercase;line-height:1.55;color:var(--dim)}
+.clock{position:absolute;right:16px;top:16px;text-align:right;text-transform:var(--tt);line-height:1.55;color:var(--dim)}
 .clock .rec{color:var(--red);font-weight:700}
-.clock .big{font-family:var(--cond);font-size:26px;font-weight:700;color:var(--ink);letter-spacing:.02em}
-.tele{position:absolute;right:16px;top:104px;width:238px;border-top:1px solid var(--line);background:rgba(5,5,5,.62);backdrop-filter:blur(5px);padding:0 8px}
+.clock .big{font-family:var(--num);font-size:26px;font-weight:var(--nw);color:var(--ink);letter-spacing:.02em}
+.tele{position:absolute;right:16px;top:104px;width:238px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel) 72%,transparent);backdrop-filter:blur(5px);padding:0 8px;border-radius:var(--r)}
 .tele .row{display:grid;grid-template-columns:1fr auto;gap:6px;padding:6px 0;border-bottom:1px solid var(--line);align-items:baseline}
-.tele .k{color:var(--dim);text-transform:uppercase;font-size:10px}
-.tele .v{font-family:var(--cond);font-size:19px;font-weight:700;text-align:right;letter-spacing:.02em}
+.tele .k{color:var(--dim);text-transform:var(--tt);font-size:10px}
+.tele .v{font-family:var(--num);font-size:19px;font-weight:var(--nw);text-align:right;letter-spacing:.02em}
 .tele .v small{font-family:var(--mono);font-size:9px;color:var(--dim);font-weight:400;margin-left:4px}
-.tag{display:inline-block;font-size:8px;font-weight:700;padding:1px 3px;margin-left:5px;vertical-align:2px;letter-spacing:.06em}
-.t-live{background:var(--acid);color:#050505}.t-pc{background:var(--ink);color:#050505}.t-app{border:1px solid var(--ink);color:var(--ink);padding:0 2px}.t-sim{border:1px solid var(--mute);color:var(--dim);padding:0 2px}
-.apps{padding:6px 0;border-bottom:1px solid var(--line);color:var(--dim);font-size:10px;line-height:1.7;text-transform:uppercase}
+.tag{display:inline-block;border-radius:var(--rc);font-size:8px;font-weight:700;padding:1px 3px;margin-left:5px;vertical-align:2px;letter-spacing:.06em}
+.t-live{background:var(--acid);color:var(--onacid)}.t-pc{background:var(--ink);color:var(--bg)}.t-app{border:1px solid var(--ink);color:var(--ink);padding:0 2px}.t-sim{border:1px solid var(--mute);color:var(--dim);padding:0 2px}
+.apps{padding:6px 0;border-bottom:1px solid var(--line);color:var(--dim);font-size:10px;line-height:1.7;text-transform:var(--tt)}
 .apps i{font-style:normal;color:var(--ink)}
 .dock{position:absolute;left:16px;right:16px;bottom:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
 .grp{display:flex;flex-direction:column;gap:4px}
-.grp>.lab{color:var(--mute);font-size:9px;text-transform:uppercase;letter-spacing:.12em}
+.grp>.lab{color:var(--mute);font-size:9px;text-transform:var(--tt);letter-spacing:.12em}
 .grp>.btns{display:flex;flex-wrap:wrap;gap:3px}
-button{font:inherit;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink);background:rgba(5,5,5,.72);border:1px solid var(--line);padding:7px 9px;cursor:pointer;backdrop-filter:blur(4px)}
+button{font:inherit;font-size:10px;letter-spacing:.08em;text-transform:var(--tt);color:var(--ink);background:color-mix(in srgb,var(--panel) 78%,transparent);border:1px solid var(--line);padding:7px 9px;cursor:pointer;backdrop-filter:blur(4px);border-radius:var(--rc)}
 button:hover{border-color:var(--ink)}
-button.on{background:var(--ink);color:#050505;border-color:var(--ink)}
-button.xr{font-family:var(--cond);font-size:22px;font-weight:800;letter-spacing:.06em;padding:8px 18px 7px;border:1px solid var(--acid);color:var(--acid)}
-button.xr.on{background:var(--acid);color:#050505}
-button.th.on{background:#ff7a1a;border-color:#ff7a1a;color:#050505}
+button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.xr{font-family:var(--cond);font-size:22px;font-weight:var(--cw);letter-spacing:.06em;padding:8px 18px 7px;border:1px solid var(--acidt);color:var(--acidt)}
+button.xr.on{background:var(--acid);border-color:var(--acid);color:var(--onacid)}
+button.th.on{background:var(--warn);border-color:var(--warn);color:var(--bg)}
 button.off{text-decoration:line-through;color:var(--mute);border-style:dashed}
-button.lay.on{background:transparent;color:var(--acid);border-color:var(--acid)}
-.scale{position:absolute;left:16px;top:200px;color:var(--dim);text-transform:uppercase;font-size:10px;background:rgba(5,5,5,.55);backdrop-filter:blur(5px);padding:6px 8px 6px 0}
-.scale .num{font-family:var(--cond);font-weight:800;font-size:64px;line-height:.85;color:var(--ink);letter-spacing:-.01em}
+button.lay.on{background:transparent;color:var(--acidt);border-color:var(--acidt)}
+.scale{position:absolute;left:16px;top:200px;color:var(--dim);text-transform:var(--tt);font-size:10px;background:color-mix(in srgb,var(--panel) 62%,transparent);backdrop-filter:blur(5px);padding:6px 8px 6px 0;border-radius:var(--r)}
+.scale .num{font-family:var(--num);font-weight:var(--nw);font-size:64px;line-height:.85;color:var(--ink);letter-spacing:-.01em}
 .scale .num small{font-size:20px;margin-left:4px;color:var(--dim);font-weight:600}
 .scale .rule{margin-top:8px;height:8px;border-left:1px solid var(--ink);border-right:1px solid var(--ink);border-bottom:1px solid var(--ink);width:120px;position:relative}
-.scale .lvl{margin-top:6px;color:var(--acid)}
+.scale .lvl{margin-top:6px;color:var(--acidt)}
 #tags{position:absolute;inset:0}
 #ret{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;display:none;pointer-events:none}
-#ret::before,#ret::after{content:"";position:absolute;background:var(--acid)}
+#ret::before,#ret::after{content:"";position:absolute;background:var(--acidt)}
 #ret::before{left:16px;top:0;width:1px;height:34px}#ret::after{top:16px;left:0;height:1px;width:34px}
-#ret b{position:absolute;left:26px;top:24px;white-space:nowrap;font-size:10px;line-height:14px;color:#050505;background:var(--acid);padding:1px 5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+#ret b{position:absolute;left:26px;top:24px;white-space:nowrap;font-size:10px;line-height:14px;color:var(--onacid);background:var(--acid);border-radius:var(--rc);padding:1px 5px;font-weight:700;letter-spacing:.05em;text-transform:var(--tt)}
 #ret b em{font-style:normal;font-weight:400;margin-left:6px}
-.legend{display:flex;gap:10px;font-size:10px;text-transform:uppercase;letter-spacing:.08em;padding:7px 0}
-.legend .d{color:var(--acid)}.legend .u{color:var(--red)}
-.cut{position:absolute;pointer-events:none;transform:translate(-50%,-140%);white-space:nowrap;font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink);border:1px solid var(--ink);padding:1px 5px;background:rgba(5,5,5,.7)}
-.cut b{color:var(--acid);font-weight:700}.cut i{color:var(--red);font-style:normal;font-weight:700}
+.legend{display:flex;gap:10px;font-size:10px;text-transform:var(--tt);letter-spacing:.08em;padding:7px 0}
+.legend .d{color:var(--good)}.legend .u{color:var(--red)}
+.cut{position:absolute;pointer-events:none;transform:translate(-50%,-140%);white-space:nowrap;font-size:9px;letter-spacing:.1em;text-transform:var(--tt);color:var(--ink);border:1px solid var(--ink);padding:1px 5px;background:color-mix(in srgb,var(--panel) 75%,transparent);border-radius:var(--rc)}
+.cut b{color:var(--good);font-weight:700}.cut i{color:var(--red);font-style:normal;font-weight:700}
 .det{position:absolute;pointer-events:none}
-.det::before,.det::after,.det i::before,.det i::after{content:"";position:absolute;width:9px;height:9px;border-color:var(--acid);border-style:solid}
+.det::before,.det::after,.det i::before,.det i::after{content:"";position:absolute;width:9px;height:9px;border-color:var(--acidt);border-style:solid}
 .det::before{left:0;top:0;border-width:1px 0 0 1px}.det::after{right:0;top:0;border-width:1px 1px 0 0}
 .det i::before{left:0;bottom:0;border-width:0 0 1px 1px}.det i::after{right:0;bottom:0;border-width:0 1px 1px 0}
-.det span{position:absolute;left:0;top:-15px;white-space:nowrap;font-size:9px;line-height:13px;color:#050505;background:var(--acid);padding:0 4px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+.det span{position:absolute;left:0;top:-15px;white-space:nowrap;font-size:9px;line-height:13px;color:var(--onacid);background:var(--acid);border-radius:var(--rc);padding:0 4px;font-weight:700;letter-spacing:.05em;text-transform:var(--tt)}
 .det span em{font-style:normal;font-weight:400;margin-left:6px}
 .det.hot::before,.det.hot::after,.det.hot i::before,.det.hot i::after{border-color:var(--ink)}
-.det.hot span{background:var(--ink)}
+.det.hot span{background:var(--ink);color:var(--bg)}
 .pile{position:absolute;pointer-events:none;transform:translate(-50%,-100%);text-align:center;white-space:nowrap}
-.pile .n{font-family:var(--cond);font-weight:800;font-size:30px;line-height:.9;color:var(--acid);text-shadow:0 0 12px rgba(140,255,42,.45)}
+.pile .n{font-family:var(--num);font-weight:var(--nw);font-size:30px;line-height:.9;color:var(--acidt);text-shadow:var(--glow)}
 .pile .n small{font-size:14px;margin-left:2px}
-.pile .k{font-size:9px;color:var(--ink);text-transform:uppercase;letter-spacing:.12em;margin-top:2px}
-#card{position:absolute;left:16px;top:300px;width:280px;border:1px solid var(--acid);background:rgba(5,5,5,.86);display:none;backdrop-filter:blur(6px)}
-#card .hd{background:var(--acid);color:#050505;font-family:var(--cond);font-weight:800;font-size:20px;padding:4px 8px;display:flex;justify-content:space-between;align-items:center}
-#card .hd button{background:#050505;color:var(--acid);border:0;padding:3px 7px;font-size:9px}
-#card .bd{padding:8px;line-height:1.65;font-size:10px;text-transform:uppercase}
+.pile .k{font-size:9px;color:var(--ink);text-transform:var(--tt);letter-spacing:.12em;margin-top:2px}
+#card{position:absolute;left:16px;top:300px;width:280px;border:1px solid var(--acid);background:color-mix(in srgb,var(--panel) 88%,transparent);display:none;backdrop-filter:blur(6px);border-radius:var(--r);overflow:hidden}
+#card .hd{background:var(--acid);color:var(--onacid);font-family:var(--cond);font-weight:var(--cw);font-size:20px;padding:4px 8px;display:flex;justify-content:space-between;align-items:center}
+#card .hd button{background:var(--onacid);color:var(--acid);border:0;padding:3px 7px;font-size:9px}
+#card .bd{padding:8px;line-height:1.65;font-size:10px;text-transform:var(--tt)}
 #card .bd .r{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line)}
 #card .bd .r b{font-weight:600;color:var(--ink);text-align:right}
 #card .bd .r span{color:var(--dim)}
 #card .hops{margin-top:8px;display:flex;flex-direction:column;gap:2px}
-#card .hop{color:var(--mute)}#card .hop.done{color:var(--dim)}#card .hop.now{color:var(--acid)}
-.hint{position:absolute;left:300px;right:330px;top:16px;text-align:center;color:var(--mute);font-size:9px;line-height:1.7;text-transform:uppercase;letter-spacing:.14em;pointer-events:none}@media(max-width:1100px){.hint{display:none}}
+#card .hop{color:var(--mute)}#card .hop.done{color:var(--dim)}#card .hop.now{color:var(--acidt)}
+.hint{position:absolute;left:300px;right:330px;top:16px;text-align:center;color:var(--mute);font-size:9px;line-height:1.7;text-transform:var(--tt);letter-spacing:.14em;pointer-events:none}@media(max-width:1100px){.hint{display:none}}
 #fps{position:absolute;right:16px;bottom:16px;color:var(--mute);font-size:9px}
-#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--cond);font-size:28px;font-weight:800;color:var(--acid);letter-spacing:.1em;background:#050505;z-index:5;text-transform:uppercase}
+#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--cond);font-size:28px;font-weight:var(--cw);color:var(--acidt);letter-spacing:.1em;background:var(--bg);z-index:5;text-transform:var(--tt)}
 @media (max-width:760px){
   .brand h1{font-size:24px}.tele{display:none}.scale{top:118px}.scale .num{font-size:40px}
   .hint{display:none}.clock .big{font-size:18px}#card{top:auto;bottom:190px;left:16px;right:16px;width:auto}
   button{padding:6px 7px}button.xr{font-size:18px;padding:7px 12px}
 }
 </style>
+<script>/* the app writes gods-eye-theme.js beside this page: the current look's colours and faces. A new look reloads. */
+window.gevTheme = function (t) { var o = window.GEV_T; if (!o) { window.GEV_T = t; return; } if (t && t.id !== o.id) location.reload(); };
+</script>
+<script src="gods-eye-theme.js"></script>
+<script>(function () { var t = window.GEV_T; if (!t || t.flash) return; var r = document.documentElement.style;
+  var v = {bg: t.bg, panel: t.panel, ink: t.ink, dim: t.dim, mute: t.mute, line: t.line, acid: t.acid, acidt: t.acidText, onacid: t.onAcid, red: t.crit, good: t.good, warn: t.warn,
+    ui: t.ui, mono: t.mono, cond: t.cond, num: t.num, cw: t.cw, nw: t.nw, r: t.r + 'px', rc: t.rc + 'px', tt: t.caps ? 'uppercase' : 'none', glow: t.dark ? '0 0 12px color-mix(in srgb,' + t.acidText + ' 40%,transparent)' : 'none'};
+  for (var k in v) if (v[k] != null) r.setProperty('--' + k, v[k]);
+  if (t.faces && t.faces.length) { var st = document.createElement('style'); st.textContent = t.faces.map(function (f) { return "@font-face{font-family:'" + f.f + "';font-weight:" + f.w + ";src:url('" + f.u + "') format('truetype');font-display:block}"; }).join(''); document.head.appendChild(st); }
+})();</script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
 <body>
@@ -100,7 +113,7 @@ button.lay.on{background:transparent;color:var(--acid);border-color:var(--acid)}
 <div id="hud">
   <div id="tags"></div>
   <div class="brand">
-    <div class="bar">FLASH PROTOCOL</div>
+    <div class="bar" id="lookName">FLASH PROTOCOL</div>
     <div>
       <h1>God's Eye<br>View</h1>
       <div class="sub">Strix Halo Mini-ITX <b>// bare board</b><br><span id="gpuName">Radeon 8060S</span><span class="tag t-pc">PC</span></div>
@@ -152,7 +165,18 @@ import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 
 const V3 = THREE.Vector3;
 const $ = s => document.querySelector(s);
-try { await Promise.race([Promise.all(['800 40px "Barlow Condensed"', '700 40px "Barlow Condensed"', '600 20px "JetBrains Mono"', '700 20px "JetBrains Mono"', '500 20px "JetBrains Mono"'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 2500))]); } catch (e) {}
+/* ───────────── LOOK: the app's current look (gods-eye-theme.js); without it, Flash Protocol ───────────── */
+const TH = Object.assign({id: 'flash', name: 'Flash Protocol', flash: 1, dark: 1, bg: '#050505', panel: '#050505', ink: '#F2F2F2', dim: '#8f8f8f', mute: '#5a5a5a',
+  acid: '#8CFF2A', acidText: '#8CFF2A', onAcid: '#050505', good: '#8CFF2A', crit: '#E61E3C', warn: '#FFB000', shell: '#cac9c2',
+  mono: "'JetBrains Mono'", cond: "'Barlow Condensed'", num: "'Barlow Condensed'", cw: 800, nw: 800}, window.GEV_T || {});
+const HEX = c => new THREE.Color(c).getHex();
+/* a colour as a GLSL vec3 in the working (linear) space, times k */
+const GL = (c, k = 1) => { const q = new THREE.Color(c); return `vec3(${(q.r * k).toFixed(3)},${(q.g * k).toFixed(3)},${(q.b * k).toFixed(3)})`; };
+/* Flash keeps the hand-tuned constants; every other look uses its own good / warn / crit */
+const SH = (flash, other) => TH.flash ? flash : other;
+/* the look's name on the brand bar, shrunk until it fits beside the title */
+if (!TH.flash) { const ln = $('#lookName'); if (ln) { ln.textContent = TH.name.replace(/ Upgraded$/, '+'); let fs = 15; while (ln.scrollHeight > ln.parentElement.clientHeight + 1 && fs > 9) ln.style.fontSize = --fs + 'px'; } }
+try { await Promise.race([Promise.all(['800 40px "Barlow Condensed"', '700 40px "Barlow Condensed"', '600 20px "JetBrains Mono"', '700 20px "JetBrains Mono"', '500 20px "JetBrains Mono"', `${TH.cw} 40px ${TH.cond}`, `${TH.nw} 40px ${TH.num}`, `400 20px ${TH.mono}`, `700 20px ${TH.mono}`].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 2500))]); } catch (e) {}
 const boot = (p) => { const b = $('#boot'); if (b) b.textContent = 'BOOTING BOARD // ' + p; };
 let SEED = 90210;
 const rnd = () => { SEED = (SEED * 16807) % 2147483647; return (SEED - 1) / 2147483646; };
@@ -184,8 +208,20 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 const ANISO = renderer.capabilities.getMaxAnisotropy();
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x06080a);
-scene.fog = new THREE.FogExp2(0x06080a, 0.00085);
+/* The page's base is the look's background. The frame is tone mapped (ACES) after it is drawn, so the colour
+   that lands on screen as the look's bg is solved for here (Flash keeps its own near-black). */
+const SKY = (() => {
+  if (TH.flash) return new THREE.Color(0x06080a);
+  const t = new THREE.Color(TH.bg), ex = 1.12 / .6;
+  const fit = v => (v * (v + .0245786) - .000090537) / (v * (.983729 * v + .432951) + .238081);
+  const aces = c => { const i = [.59719 * c[0] + .35458 * c[1] + .04823 * c[2], .076 * c[0] + .90834 * c[1] + .01566 * c[2], .0284 * c[0] + .13383 * c[1] + .83777 * c[2]].map(v => fit(v * ex));
+    return [1.60475 * i[0] - .53108 * i[1] - .07367 * i[2], -.10208 * i[0] + 1.10813 * i[1] - .00605 * i[2], -.00327 * i[0] - .07276 * i[1] + 1.07602 * i[2]].map(v => clamp(v, 0, 1)); };
+  const want = [t.r, t.g, t.b]; let x = want.slice();
+  for (let n = 0; n < 60; n++) { const f = aces(x); x = x.map((v, i) => Math.max(0, v + (want[i] - f[i]) * 1.2)); }
+  return new THREE.Color(x[0], x[1], x[2]);
+})();
+scene.background = SKY;
+scene.fog = new THREE.FogExp2(SKY.getHex(), TH.flash ? 0.00085 : 0.00055);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = null;
 
@@ -297,7 +333,7 @@ const RBOX = new RoundedBoxGeometry(1, 1, 1, 2, .12);
 /* ───────────── canvas helpers ───────────── */
 function cv(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
 function tex(c, srgb = true) { const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO; t.needsUpdate = true; return t; }
-const COND = "'Barlow Condensed','Arial Narrow',sans-serif", MONO = "'JetBrains Mono',Consolas,monospace";
+const COND = TH.cond + ",'Barlow Condensed','Arial Narrow',sans-serif", MONO = TH.mono + ",'JetBrains Mono',Consolas,monospace";
 
 /* ───────────── LAYOUT (mm, board centre = origin, rear I/O at z=-85) ───────────── */
 const COMPS = [];
@@ -510,7 +546,7 @@ const mAlu = std(0xb3b7bb, .36, 1, {});
 const mTin = std(0x5a5e63, .35, .9, {}); mTin.color.setRGB(.085, .09, .1); /* matte tin, set after the albedo lift: mid-dark grey, still separates from body + board */
 const mCer = std(0xb79466, .62, 0, {});
 const mRes = std(0x151515, .5, 0, {}); mRes.color.setRGB(.04, .042, .046); /* thick-film resistor body: near black, a step above the board */
-const mRed = std(0xe61e3c, .45, 0, {});
+const mRed = std(HEX(TH.crit), .45, 0, {});
 const mBlue = std(0x2346c8, .45, 0, {});
 const mEm = new THREE.MeshBasicMaterial({color: 0xffffff, toneMapped: false});
 
@@ -550,7 +586,7 @@ const floorDecal = decal(2048, 1480, (g, W, H) => {
   g.font = `800 260px ${COND}`; g.fillStyle = 'rgba(242,242,242,.09)'; g.fillText('01', 60, H - 60);
   g.font = `700 34px ${MONO}`; g.fillStyle = 'rgba(140,255,42,.9)'; g.fillText('BAY 01 // MAINBOARD // STRIX HALO', 60, 120);
   g.fillStyle = 'rgba(242,242,242,.5)'; g.font = `600 26px ${MONO}`; g.fillText('↑ REAR I/O · EXHAUST', W - 520, 120);
-  g.fillStyle = '#8CFF2A'; g.fillRect(W - 300, H - 120, 240, 60); g.fillStyle = '#050505'; g.font = `800 44px ${COND}`; g.fillText('INTAKE →', W - 290, H - 74);
+  g.fillStyle = TH.acid; g.fillRect(W - 300, H - 120, 240, 60); g.fillStyle = TH.onAcid; g.font = `800 44px ${COND}`; g.fillText('INTAKE →', W - 290, H - 74);
   barcode(g, 60, H - 340, 360, 50, 'rgba(242,242,242,.4)');
 });
 const fd = new THREE.Mesh(new THREE.PlaneGeometry(280, 202), patch(new THREE.MeshStandardMaterial({map: floorDecal, transparent: true, roughness: .6, depthWrite: false}), {decal: 1}));
@@ -611,7 +647,7 @@ for (let i = 0; i < 90; i++) { const x = rr(-82, 82), z = rr(-82, 82); if (!free
 [pBody, pRes, pTerm, pBig, pSmall, pLeg].forEach(i => i.done());
 /* LEDs */
 const ledI = new Inst(BOX, new THREE.MeshBasicMaterial({color: 0xffffff, toneMapped: false}), 12, {cast: false});
-const LEDS = [{x: 64, z: -72, c: 0x8cff2a}, {x: 66.5, z: -72, c: 0xe61e3c}, {x: 69, z: -72, c: 0xffb000}, {x: 71.5, z: -72, c: 0xffffff}];
+const LEDS = [{x: 64, z: -72, c: HEX(TH.good)}, {x: 66.5, z: -72, c: HEX(TH.crit)}, {x: 69, z: -72, c: HEX(TH.warn)}, {x: 71.5, z: -72, c: 0xffffff}];
 LEDS.forEach(l => { l.i = ledI.add(l.x, .35, l.z, 1.6, .7, .8, l.c, 40); }); ledI.done();
 
 boot('55%');
@@ -730,7 +766,7 @@ void main(){
       float ol = smoothstep(lw, 0., abs(d));
       float act = step(.93, fract(sin(uTime*(1.5 + h21(vec2(cx*997., cy*991.))*5.) + h21(vec2(cy*131., cx*71.))*40.)*.5 + .5));
       col = mix(col, vec3(.05,.07,.08), smoothstep(lw, 0., d)*.55*l2);
-      col += mix(vec3(.42,.5,.52), vec3(.5,1.4,.2), act) * ol * l2;
+      col += mix(vec3(.42,.5,.52), ${SH('vec3(.5,1.4,.2)', GL(TH.good, 1.4))}, act) * ol * l2;
       glow += act*ol*l2*.6;
     }
   } else if (ty > .4) {
@@ -747,13 +783,13 @@ void main(){
   } else if (ty > .15) {
     vec2 g = fract(mm/.04) - .5; float bump = smoothstep(.32, .28, length(g));
     float fl = step(.9, h21(floor(mm/.04) + floor(uTime*5.)));
-    col = mix(col, mix(vec3(.55,.56,.55), vec3(.5,1.3,.2), fl), bump*l1);
+    col = mix(col, mix(vec3(.55,.56,.55), ${SH('vec3(.5,1.3,.2)', GL(TH.good, 1.3))}, fl), bump*l1);
     glow += fl*bump*l1*.4;
   } else {
     vec2 g = fract(mm/.003); col = mix(col, vec3(.08,.1,.12), step(.6, g.x)*step(.6, g.y)*l1*.7);
   }
   col *= mix(1., .62, l2);
-  col += vec3(.33, 1., .05) * glow * mix(1.6, 1.0, l2);
+  col += ${SH('vec3(.33, 1., .05)', GL(TH.good))} * glow * mix(1.6, 1.0, l2);
   gl_FragColor = vec4(col, uVis);
 }`;
 const DIEVIS = {value: 0};
@@ -852,33 +888,33 @@ const nandBase = new Inst(BOX, std(0x1f2a24, .6, 0, {}), 4, {pick: 1}); nandBase
 const ssdLabT = decal(2048, 560, (g, W, H) => {
   g.fillStyle = '#cfcec7'; g.fillRect(0, 0, W, H);
   g.fillStyle = '#050505'; g.font = `800 250px ${COND}`; g.fillText('2TB', 70, 270);
-  g.fillStyle = '#8CFF2A'; g.fillRect(560, 40, 360, 130); g.fillStyle = '#050505'; g.font = `800 92px ${COND}`; g.fillText('NVMe', 590, 142);
+  g.fillStyle = TH.acid; g.fillRect(560, 40, 360, 130); g.fillStyle = TH.onAcid; g.font = `800 92px ${COND}`; g.fillText('NVMe', 590, 142);
   g.fillStyle = '#050505'; g.font = `700 40px ${MONO}`; g.fillText('PCIe 4.0 ×4  //  M.2 2280  //  TLC', 560, 240);
   g.font = `500 30px ${MONO}`; g.fillText('S/N 7E1-0429-BC  ·  FW 2.1.0  ·  3.3V ⎓ 2.5A', 70, 360);
   ticks(g, 70, 400, 1100, 55, 18, 40, '#050505'); barcode(g, 1300, 300, 640, 150, '#050505');
-  g.fillStyle = '#E61E3C'; g.fillRect(W - 210, 40, 140, 140); g.fillStyle = '#d9d8d2'; g.font = `800 110px ${COND}`; g.fillText('01', W - 196, 152);
+  g.fillStyle = TH.crit; g.fillRect(W - 210, 40, 140, 140); g.fillStyle = '#d9d8d2'; g.font = `800 110px ${COND}`; g.fillText('01', W - 196, 152);
   g.fillStyle = '#050505'; g.font = `700 34px ${MONO}`; g.fillText('DATA LANDS HERE ↓', 70, 520);
 });
 const labMat = patch(new THREE.MeshStandardMaterial({map: ssdLabT, roughness: .6, transparent: true}), {shell: 1, temp: 50});
 const ssdLab1T = decal(1024, 1016, (g, W, H) => {
   g.fillStyle = '#cfcec7'; g.fillRect(0, 0, W, H);
   g.fillStyle = '#050505'; g.font = `800 250px ${COND}`; g.fillText('2TB', 50, 250);
-  g.fillStyle = '#8CFF2A'; g.fillRect(560, 70, 400, 140); g.fillStyle = '#050505'; g.font = `800 100px ${COND}`; g.fillText('NVMe', 590, 178);
+  g.fillStyle = TH.acid; g.fillRect(560, 70, 400, 140); g.fillStyle = TH.onAcid; g.font = `800 100px ${COND}`; g.fillText('NVMe', 590, 178);
   g.fillStyle = '#050505'; g.font = `700 40px ${MONO}`; g.fillText('PCIe 4.0 ×4 // M.2 2280', 50, 340); g.fillText('TLC · 236L', 50, 395);
   g.font = `500 28px ${MONO}`; g.fillText('S/N 7E1-0429-BC · FW 2.1.0', 50, 460);
   ticks(g, 50, 500, 920, 55, 18, 40, '#050505'); barcode(g, 50, 600, 640, 170, '#050505');
-  g.fillStyle = '#E61E3C'; g.fillRect(W - 230, 610, 170, 160); g.fillStyle = '#d9d8d2'; g.font = `800 120px ${COND}`; g.fillText('01', W - 214, 735);
+  g.fillStyle = TH.crit; g.fillRect(W - 230, 610, 170, 160); g.fillStyle = '#d9d8d2'; g.font = `800 120px ${COND}`; g.fillText('01', W - 214, 735);
   g.fillStyle = '#050505'; g.font = `700 36px ${MONO}`; g.fillText('DATA LANDS IN THE CELLS →', 50, 900);
 });
 const ssdLab1 = new Inst(BOX, patch(new THREE.MeshStandardMaterial({map: ssdLab1T, roughness: .6, transparent: true}), {shell: 1, temp: 50}), 1, {pick: 1}); ssdLab1.box(-53.5, 58, 21, 20.5, .12, 5.35, 0xffffff, 52, 0, SSD1.idx); ssdLab1.done();
 const ssdLab2T = decal(1024, 1016, (g, W, H) => {
   g.fillStyle = '#cfcec7'; g.fillRect(0, 0, W, H);
   g.fillStyle = '#050505'; g.font = `800 250px ${COND}`; g.fillText('1TB', 50, 250);
-  g.fillStyle = '#8CFF2A'; g.fillRect(560, 70, 400, 140); g.fillStyle = '#050505'; g.font = `800 100px ${COND}`; g.fillText('NVMe', 590, 178);
+  g.fillStyle = TH.acid; g.fillRect(560, 70, 400, 140); g.fillStyle = TH.onAcid; g.font = `800 100px ${COND}`; g.fillText('NVMe', 590, 178);
   g.fillStyle = '#050505'; g.font = `700 40px ${MONO}`; g.fillText('PCIe 4.0 ×4 // M.2 2280', 50, 340); g.fillText('TLC', 50, 395);
   g.font = `500 28px ${MONO}`; g.fillText('S/N 7E2-1180-AF · FW 1.4.2', 50, 460);
   ticks(g, 50, 500, 920, 55, 18, 40, '#050505'); barcode(g, 50, 600, 640, 170, '#050505');
-  g.fillStyle = '#E61E3C'; g.fillRect(W - 230, 610, 170, 160); g.fillStyle = '#d9d8d2'; g.font = `800 120px ${COND}`; g.fillText('02', W - 214, 735);
+  g.fillStyle = TH.crit; g.fillRect(W - 230, 610, 170, 160); g.fillStyle = '#d9d8d2'; g.font = `800 120px ${COND}`; g.fillText('02', W - 214, 735);
   g.fillStyle = '#050505'; g.font = `700 36px ${MONO}`; g.fillText('DATA LANDS IN THE CELLS ↓', 50, 900);
 });
 const ssdLab = new Inst(BOX, patch(new THREE.MeshStandardMaterial({map: ssdLab2T, roughness: .6, transparent: true}), {shell: 1, temp: 50}), 1, {pick: 1}); ssdLab.box(57, 16.5, 21, 20.5, .12, 5.35, 0xffffff, 47, -Math.PI / 2, SSD2.idx); ssdLab.done();
@@ -903,7 +939,7 @@ const tongueC = new Inst(BOX, mRed, 8, {cast: false});
 const contacts = new Inst(BOX, mGold, 200, {cast: false});
 const cShell = new Inst(BOX, mMetal, 40, {pick: 1});
 const jacks = new Inst(CYL, std(0x0f0f10, .5, 0, {}), 6, {pick: 1});
-const jackRing = new Inst(CYL, std(0x8cff2a, .45, 0, {}), 6, {cast: false});
+const jackRing = new Inst(CYL, std(HEX(TH.acid), .45, 0, {}), 6, {cast: false});
 const RJLED = [];
 PORTS.forEach(p => {
   const fz = p.z - p.d / 2; /* front face z */
@@ -932,7 +968,7 @@ PORTS.forEach(p => {
     hollow(shell, p.x, p.h / 2, p.z, p.w, p.h, p.d, 11.8, 8.4, 6.2, p.temp, p.idx, .6);
     dark.add(p.x, 6.2, p.z + p.d / 2 - .7, 11.8, 8.4, .2, 0xffffff, 30);
     for (let i = 0; i < 8; i++) contacts.add(p.x - 3.6 + i * 1.02, 9.6, fz + 4, .4, .3, 6, 0xffffff, 30);
-    RJLED.push({x: p.x - 5.4, y: 12, z: fz - .1, c: 0x8cff2a}, {x: p.x + 5.4, y: 12, z: fz - .1, c: 0xffb000});
+    RJLED.push({x: p.x - 5.4, y: 12, z: fz - .1, c: HEX(TH.good)}, {x: p.x + 5.4, y: 12, z: fz - .1, c: HEX(TH.warn)});
   } else if (p.kind === 'audio') {
     hdrDark.box(p.x, p.z, p.w, p.d, p.h, 0, 0xffffff, 30, 0, p.idx);
     jacks.add(p.x, 3.5, fz - .6, 6.4, 1.2, 6.4, 0xffffff, 30, 0, Math.PI / 2, 0, p.idx); jackRing.add(p.x, 3.5, fz - 1.25, 4.2, .1, 4.2, 0xffffff, 30, 0, Math.PI / 2);
@@ -1029,7 +1065,7 @@ function tubeAlong(pts, r, mat, seg = 120, temp = 28) {
   const m = new THREE.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true; scene.add(m); return [m, curve];
 }
 const mCable = std(0x16181a, .78, 0, {shell: 1, temp: 29});
-const mCableW = std(0xcac9c2, .7, 0, {shell: 1, temp: 29});
+const mCableW = std(HEX(TH.shell), .7, 0, {shell: 1, temp: 29});
 function cableMat(bg, ink, text, circ) {
   const [c, g] = cv(2048, Math.round(2048 * circ / 50)); g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
   for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(255,255,255,${rnd() * .035})`; g.fillRect(rnd() * c.width, rnd() * c.height, 3, 1); }
@@ -1067,11 +1103,11 @@ wiresIn(ethCurve, pairSet([[0xf08a1c, 0xf4dcc0], [0x2fa84a, 0xcfe9d2], [0x2b6fd6
 /* RJ45 plug: clear housing + acid boot (Marathon accent) */
 const plugClear = patch(new THREE.MeshStandardMaterial({color: 0xdfe8ea, roughness: .1, metalness: .1, transparent: true, opacity: .38, depthWrite: false}), {shell: 1}); /* no transmission: it forced a second full-scene pass every frame */
 const plug = new Inst(BOX, plugClear, 1, {cast: false}); plug.add(RJ45.x, 6.3, RJF - 2, 11.6, 8.2, 16, 0xffffff, 30); plug.done();
-const boot2 = new Inst(RBOX, std(0x8cff2a, .55, 0, {shell: 1, temp: 30}), 1); boot2.add(RJ45.x, 6.3, RJF - 14, 13, 10, 12, 0xffffff, 30); boot2.done();
+const boot2 = new Inst(RBOX, std(HEX(TH.acid), .55, 0, {shell: 1, temp: 30}), 1); boot2.add(RJ45.x, 6.3, RJF - 14, 13, 10, 12, 0xffffff, 30); boot2.done();
 for (let i = 0; i < 8; i++) contacts.add(RJ45.x - 3.6 + i * 1.02, 9.9, RJF - 3, .35, .5, 3, 0xffffff, 30);
 const USBF = USB4.z - USB4.d / 2;
 const USB_PTS = [[USB4.x, 2.2, USBF - 9], [USB4.x, 2.2, USBF - 34], [USB4.x - 4, -1.5, USBF - 70], [USB4.x - 9, -8, USBF - 104]];
-const [usbMesh, usbCurve] = tubeAlong(USB_PTS, 2.0, cableMat('#cac9c2', '#6d6f72', 'USB4 40Gbps 240W  E-MARKER  20V 5A  AWM 20276 80°C', 12.6), 60, 30);
+const [usbMesh, usbCurve] = tubeAlong(USB_PTS, 2.0, cableMat(TH.shell, '#6d6f72', 'USB4 40Gbps 240W  E-MARKER  20V 5A  AWM 20276 80°C', 12.6), 60, 30);
 wiresIn(usbCurve, [0xd8222b, 0x111111, 0xf2f2f2, 0x2fa84a, 0x2b6fd6, 0xf2d21b, 0x8a8a8a].map((col, k) => ({col, a: k / 7 * 6.283, pr: k === 6 ? 0 : .95, r: .34})), .05);
 const usbPlug = new Inst(RBOX, std(0x2a2c2f, .4, .6, {shell: 1}), 1); usbPlug.add(USB4.x, 2.2, USBF - 6, 12, 6.5, 16, 0xffffff, 30); usbPlug.done();
 const DPF = DP.z - DP.d / 2;
@@ -1128,7 +1164,7 @@ function capCable(curve, r, kind, jacket, label) {
   CUTS.push({p: p.clone().add(new V3(0, r + 1, 0)), label});
 }
 capCable(ethCurve, 3.1, 'eth', '#16181a', '<b>↓</b> <i>↑</i> to router · cut');
-capCable(usbCurve, 2.0, 'usb', '#cac9c2', '<b>↓</b> <i>↑</i> to ext. drive · cut');
+capCable(usbCurve, 2.0, 'usb', TH.shell, '<b>↓</b> <i>↑</i> to ext. drive · cut');
 capCable(dpCurve, 2.8, 'dp', '#16181a', '<b>↓</b> to monitor · cut');
 capCable(cordCurve, 3.4, 'cord', '#16181a', 'to wall 230 V · cut');
 
@@ -1139,12 +1175,12 @@ const psuTop = decal(1024, 1872, (g, W, H) => {
   g.fillStyle = '#c9c8c1'; for (let y = 120; y < 820; y += 26) for (let x = 90 + ((y / 26) % 2) * 13; x < W - 90; x += 26) { g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill(); }
   g.fillStyle = '#111'; for (let y = 120; y < 820; y += 26) for (let x = 90 + ((y / 26) % 2) * 13; x < W - 90; x += 26) { g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill(); }
   g.fillStyle = '#050505'; g.font = `800 300px ${COND}`; g.fillText('400', 70, 1180); g.font = `800 120px ${COND}`; g.fillText('W', 560, 1180);
-  g.fillStyle = '#8CFF2A'; g.fillRect(70, 1240, W - 140, 120); g.fillStyle = '#050505'; g.font = `800 82px ${COND}`; g.fillText('FLEX-ATX // PS1', 100, 1328);
+  g.fillStyle = TH.acid; g.fillRect(70, 1240, W - 140, 120); g.fillStyle = TH.onAcid; g.font = `800 82px ${COND}`; g.fillText('FLEX-ATX // PS1', 100, 1328);
   g.font = `600 30px ${MONO}`; g.fillText('100-240V~ 6A 50/60Hz', 70, 1440); g.fillText('+12V ⎓ 33A  +5VSB ⎓ 2.5A', 70, 1486); g.fillText('80 PLUS GOLD · ACTIVE PFC', 70, 1532);
   ticks(g, 70, 1580, W - 140, 40, 20, 46, '#050505'); barcode(g, 70, 1680, 520, 120, '#050505');
-  g.fillStyle = '#E61E3C'; g.beginPath(); g.moveTo(W - 230, 1800); g.lineTo(W - 70, 1800); g.lineTo(W - 150, 1650); g.fill(); g.fillStyle = '#d9d8d2'; g.font = `800 100px ${COND}`; g.fillText('!', W - 162, 1790);
+  g.fillStyle = TH.crit; g.beginPath(); g.moveTo(W - 230, 1800); g.lineTo(W - 70, 1800); g.lineTo(W - 150, 1650); g.fill(); g.fillStyle = '#d9d8d2'; g.font = `800 100px ${COND}`; g.fillText('!', W - 162, 1790);
 });
-const psuMat = [std(0xcac9c2, .5, 0, {shell: 1, temp: 44}), std(0xcac9c2, .5, 0, {shell: 1, temp: 44}), patch(new THREE.MeshStandardMaterial({map: psuTop, roughness: .5, transparent: true}), {shell: 1, temp: 46}), std(0xcac9c2, .5, 0, {shell: 1}), std(0x1a1b1d, .5, .4, {shell: 1, temp: 44}), std(0x1a1b1d, .5, .4, {shell: 1, temp: 42})];
+const psuMat = [std(HEX(TH.shell), .5, 0, {shell: 1, temp: 44}), std(HEX(TH.shell), .5, 0, {shell: 1, temp: 44}), patch(new THREE.MeshStandardMaterial({map: psuTop, roughness: .5, transparent: true}), {shell: 1, temp: 46}), std(HEX(TH.shell), .5, 0, {shell: 1}), std(0x1a1b1d, .5, .4, {shell: 1, temp: 44}), std(0x1a1b1d, .5, .4, {shell: 1, temp: 42})];
 const psuI = new Inst(BOX, psuMat, 1, {pick: 1}); psuI.box(PSU.x, PSU.z, PSU.w, PSU.d, PSU.h, PSU.y0, 0xffffff, 44, 0, PSU.idx); psuI.done();
 /* PSU internals (seen in X-RAY) */
 const psuIn = new Inst(BOX, std(0x30343a, .5, .5, {temp: 50}), 20);
@@ -1170,14 +1206,14 @@ const hole = new THREE.Path(); hole.absarc(0, 0, 57, 0, Math.PI * 2, true); fanF
 const ffG = new THREE.ExtrudeGeometry(fanFrameShape, {depth: 25, bevelEnabled: true, bevelThickness: .8, bevelSize: .8, bevelSegments: 2, curveSegments: 64});
 ffG.rotateX(-Math.PI / 2); ffG.translate(0, 41, 0);
 ffG.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(ffG.attributes.position.count).fill(36), 1));
-const fanFrame = new THREE.Mesh(ffG, std(0xcac9c2, .5, 0, cOpt(36))); fanFrame.castShadow = true; fanFrame.receiveShadow = true; scene.add(fanFrame);
+const fanFrame = new THREE.Mesh(ffG, std(HEX(TH.shell), .5, 0, cOpt(36))); fanFrame.castShadow = true; fanFrame.receiveShadow = true; scene.add(fanFrame);
 const fanRot = new THREE.Group(); fanRot.position.set(0, 53.5, 0); scene.add(fanRot);
 const bladeShape = new THREE.Shape(); bladeShape.moveTo(10, -6); bladeShape.bezierCurveTo(30, -12, 50, -8, 56, 6); bladeShape.bezierCurveTo(46, 14, 28, 14, 10, 8); bladeShape.lineTo(10, -6);
 const bladeG = new THREE.ExtrudeGeometry(bladeShape, {depth: 1.2, bevelEnabled: false, curveSegments: 18}); bladeG.rotateX(-Math.PI / 2);
 bladeG.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(bladeG.attributes.position.count).fill(34), 1));
 const bladeM = std(0x2a2c2f, .45, 0, cOpt(34));
 for (let i = 0; i < 9; i++) { const b = new THREE.Mesh(bladeG, bladeM); b.rotation.y = i * Math.PI * 2 / 9; b.rotation.z = .0; const pivot = new THREE.Group(); pivot.rotation.y = i * Math.PI * 2 / 9; b.rotation.set(0, 0, .32); pivot.add(b); b.castShadow = true; fanRot.add(pivot); }
-const hubT = decal(512, 512, (g, W, H) => { g.fillStyle = '#8CFF2A'; g.beginPath(); g.arc(W / 2, H / 2, W / 2, 0, 7); g.fill(); g.fillStyle = '#050505'; g.textAlign = 'center'; g.font = `800 170px ${COND}`; g.fillText('395', W / 2, H / 2 + 40); g.font = `600 30px ${MONO}`; g.fillText('120 MM · 12 V · 0.18 A', W / 2, H / 2 + 110); g.font = `700 34px ${MONO}`; g.fillText('STRIX // HALO', W / 2, H / 2 - 110); });
+const hubT = decal(512, 512, (g, W, H) => { g.fillStyle = TH.acid; g.beginPath(); g.arc(W / 2, H / 2, W / 2, 0, 7); g.fill(); g.fillStyle = TH.onAcid; g.textAlign = 'center'; g.font = `800 170px ${COND}`; g.fillText('395', W / 2, H / 2 + 40); g.font = `600 30px ${MONO}`; g.fillText('120 MM · 12 V · 0.18 A', W / 2, H / 2 + 110); g.font = `700 34px ${MONO}`; g.fillText('STRIX // HALO', W / 2, H / 2 - 110); });
 const hubG = new THREE.CylinderGeometry(19, 19, 10, 48); hubG.setAttribute('aTemp', new THREE.BufferAttribute(new Float32Array(hubG.attributes.position.count).fill(34), 1));
 const hub = new THREE.Mesh(hubG, [std(0x2a2c2f, .45, 0, cOpt(34)), patch(new THREE.MeshStandardMaterial({map: hubT, roughness: .5}), cOpt(34)), std(0x2a2c2f, .45, 0, cOpt(34))]);
 hub.position.y = 1; fanRot.add(hub);
@@ -1185,11 +1221,11 @@ hub.position.y = 1; fanRot.add(hub);
 const shroudT = decal(2048, 700, (g, W, H) => {
   g.fillStyle = '#cfcec7'; g.fillRect(0, 0, W, H);
   g.fillStyle = '#050505'; g.font = `800 420px ${COND}`; g.fillText('STRIX', 60, 440);
-  g.fillStyle = '#8CFF2A'; g.fillRect(1120, 70, 860, 180); g.fillStyle = '#050505'; g.font = `800 150px ${COND}`; g.fillText('HALO 01', 1150, 220);
+  g.fillStyle = TH.acid; g.fillRect(1120, 70, 860, 180); g.fillStyle = TH.onAcid; g.font = `800 150px ${COND}`; g.fillText('HALO 01', 1150, 220);
   g.font = `600 40px ${MONO}`; g.fillText('120 W  //  4× Ø6 Cu  //  64 FINS', 1120, 320); g.fillText('TJMAX 100 °C', 1120, 380);
-  ticks(g, 60, 520, 1900, 95, 24, 60, '#050505'); g.fillStyle = '#E61E3C'; g.fillRect(1120, 420, 120, 60);
+  ticks(g, 60, 520, 1900, 95, 24, 60, '#050505'); g.fillStyle = TH.crit; g.fillRect(1120, 420, 120, 60);
 });
-const shroudM = [std(0xcac9c2, .5, 0, cOpt(40)), std(0xcac9c2, .5, 0, cOpt(40)), std(0xcac9c2, .5, 0, cOpt(40)), std(0xcac9c2, .5, 0, cOpt(40)), patch(new THREE.MeshStandardMaterial({map: shroudT, roughness: .5}), cOpt(40)), patch(new THREE.MeshStandardMaterial({map: shroudT, roughness: .5}), cOpt(40))];
+const shroudM = [std(HEX(TH.shell), .5, 0, cOpt(40)), std(HEX(TH.shell), .5, 0, cOpt(40)), std(HEX(TH.shell), .5, 0, cOpt(40)), std(HEX(TH.shell), .5, 0, cOpt(40)), patch(new THREE.MeshStandardMaterial({map: shroudT, roughness: .5}), cOpt(40)), patch(new THREE.MeshStandardMaterial({map: shroudT, roughness: .5}), cOpt(40))];
 const shroud = new Inst(BOX, shroudM, 2, {pick: 1}); shroud.add(-48, 24, 0, 2.2, 33, 120, 0xffffff, 40, Math.PI / 2, 0, 0, COOLER.idx); shroud.add(48, 24, 0, 2.2, 33, 120, 0xffffff, 40, -Math.PI / 2, 0, 0, COOLER.idx); shroud.done();
 const coolerMeshes = [fins.m, baseCu.m, fanFrame, hub, shroud.m, ...PIPES]; fanRot.traverse(o => o.isMesh && coolerMeshes.push(o));
 const FANSET = new Set([fanFrame, hub]); fanRot.traverse(o => o.isMesh && FANSET.add(o));
@@ -1230,12 +1266,12 @@ const gMat = new THREE.ShaderMaterial({
       float g = iDat.x; vec2 cell = vec2(mod(g,16.0), 7.0-floor(g/16.0)); vUv = (cell + uv)/vec2(16.0,8.0); vB = iDat.y; vK = iDat.w; }`,
   fragmentShader: `uniform sampler2D uAtlas; uniform float uXr,uTh; varying vec2 vUv; varying float vB; varying float vK;
     void main(){ float a = texture2D(uAtlas, vUv).a; if(a < .04) discard;
-      vec3 green = vec3(.33,1.0,.05), deep = vec3(.03,.32,.02), head = vec3(.82,1.0,.72);
-      vec3 col = vK < .5 ? mix(deep, green, smoothstep(.15,.75,vB)) : (vK < 1.5 ? mix(vec3(.55,.28,.0), vec3(1.0,.66,.1), smoothstep(.15,.75,vB)) : mix(vec3(.32,.01,.04), vec3(1.0,.1,.2), smoothstep(.15,.75,vB)));
-      col = mix(col, vK > 1.5 ? vec3(1.0,.72,.76) : head, smoothstep(.9,1.0,vB));
+      vec3 green = ${SH('vec3(.33,1.0,.05)', GL(TH.good, 1.25))}, deep = ${SH('vec3(.03,.32,.02)', GL(TH.good, .14))}, head = ${SH('vec3(.82,1.0,.72)', 'mix(' + GL(TH.good, 1.25) + ',vec3(1.),.55)')};
+      vec3 col = vK < .5 ? mix(deep, green, smoothstep(.15,.75,vB)) : (vK < 1.5 ? mix(${SH('vec3(.55,.28,.0)', GL(TH.warn, .5))}, ${SH('vec3(1.0,.66,.1)', GL(TH.warn, 1.2))}, smoothstep(.15,.75,vB)) : mix(${SH('vec3(.32,.01,.04)', GL(TH.crit, .3))}, ${SH('vec3(1.0,.1,.2)', GL(TH.crit, 1.25))}, smoothstep(.15,.75,vB)));
+      col = mix(col, vK > 1.5 ? ${SH('vec3(1.0,.72,.76)', 'mix(' + GL(TH.crit, 1.25) + ',vec3(1.),.55)')} : head, smoothstep(.9,1.0,vB));
       float k = vB*(1.6 + uXr*1.4) * (1.0 - uTh*.6);
-      gl_FragColor = vec4(col*k*a, a*clamp(vB*1.4,0.,1.)); }`,
-  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+      gl_FragColor = ${TH.dark ? 'vec4(col*k*a, a*clamp(vB*1.4,0.,1.))' : 'vec4(col*(1.0 - uTh*.6), a*clamp(vB*1.6,0.,1.))'}; }`,
+  transparent: true, depthWrite: false, blending: TH.dark ? THREE.AdditiveBlending : THREE.NormalBlending
 });
 const glyphs = new THREE.Mesh(gGeo, gMat); glyphs.frustumCulled = false; glyphs.renderOrder = 10; scene.add(glyphs);
 let gN = 0;
@@ -1356,7 +1392,8 @@ trace([[BAT.x, BAT.z - 10.6], [30, 51], [34.9, 51]], .3, '#3e5149'); /* VBAT: co
 pcbTex.needsUpdate = true; copperTex.needsUpdate = true;
 /* lane ribbons: the actual traces light up in X-RAY (and on the die when you are close) */
 const ribMat = (col, which) => new THREE.MeshBasicMaterial({color: col, transparent: true, opacity: 0, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3});
-const RIB = {bd: ribMat(0x3fae14), bu: ribMat(0xb0152c), dd: ribMat(0x56e01a), du: ribMat(0xd01a36), bp: ribMat(0xc98600)};
+const RIB = TH.flash ? {bd: ribMat(0x3fae14), bu: ribMat(0xb0152c), dd: ribMat(0x56e01a), du: ribMat(0xd01a36), bp: ribMat(0xc98600)}
+  : {bd: ribMat(new THREE.Color(TH.good).multiplyScalar(.75)), bu: ribMat(new THREE.Color(TH.crit).multiplyScalar(.75)), dd: ribMat(HEX(TH.good)), du: ribMat(HEX(TH.crit)), bp: ribMat(new THREE.Color(TH.warn).multiplyScalar(.8))};
 (() => {
   const buf = {bd: [], bu: [], dd: [], du: [], bp: []};
   ALLP.forEach(p => {
@@ -1388,6 +1425,7 @@ window.gevFeed = d => { if (!d) return; FEED.d = d; FEED.fresh = 1;
   if (d.apps && d.apps.length) { PC.apps = d.apps; const e = document.getElementById('tApps'); if (e) e.innerHTML = 'Top talkers <span class="tag t-live">LIVE</span><br>' + d.apps.slice(0, 6).map(a => '<i>' + String(a[0]).replace(/[<&]/g, '') + '</i>').join(' · '); }
   if (d.peak) { const e = document.getElementById('tPeak'); if (e) e.innerHTML = (d.peak[0] / 1e9).toFixed(2) + '<small>GB · ' + String(d.peak[1]).replace(/[<&]/g, '') + '</small>'; }
   if (d.gpu) { const e = document.getElementById('gpuName'); if (e) e.textContent = String(d.gpu); } };
+if (location.protocol === 'file:') setInterval(() => { const sc = document.createElement('script'); sc.src = 'gods-eye-theme.js?t=' + Date.now(); sc.onload = sc.onerror = () => sc.remove(); document.head.appendChild(sc); }, 2000);
 if (location.protocol === 'file:') { const poll = () => { const sc = document.createElement('script'); sc.src = 'gods-eye-data.js?t=' + Date.now(); sc.onload = sc.onerror = () => sc.remove(); document.head.appendChild(sc); }; poll(); setInterval(poll, 1000); }
 const SIM = {speed: 1, down: 0, today: PC.todayDown, up: PC.todayUp, t: 0, written: 0, ram: 52, disk: [PC.todayDown * .85, PC.todayDown * .15]}; /* per-drive split is not measured: 85/15 assumed */
 const appPick = () => { const tot = PC.apps.reduce((a, b) => a + b[1], 0); let r = rnd() * tot; for (const [n, w] of PC.apps) { if ((r -= w) <= 0) return n; } return 'system'; };
@@ -1415,14 +1453,14 @@ const towers = new THREE.InstancedMesh(twGeo, new THREE.ShaderMaterial({uniforms
     void main(){ float l = floor(vY*uL); float f = fract(vY*uL); float win = step(.22,f)*step(f,.86);
       vec3 c = vec3(.11,.12,.13);
       if (l < vU) c = mix(c, vec3(.42,.46,.5), win);
-      else if (l < vU+vN) { c = mix(c, vec3(.36,1.0,.08), win); if (l > vU+vN-1.5) c = mix(c, vec3(.92,1.0,.86), win*vF); }
-      if (abs(vNo.y) > .5) c = vN > .5 ? vec3(.22,.5,.08) + vec3(.7,.5,.7)*vF : vec3(.2,.22,.23);
+      else if (l < vU+vN) { c = mix(c, ${SH('vec3(.36,1.0,.08)', GL(TH.good))}, win); if (l > vU+vN-1.5) c = mix(c, vec3(.92,1.0,.86), win*vF); }
+      if (abs(vNo.y) > .5) c = vN > .5 ? ${SH('vec3(.22,.5,.08)', GL(TH.good, .5))} + vec3(.7,.5,.7)*vF : vec3(.2,.22,.23);
       c *= abs(vNo.x) > .5 ? 1.0 : .78; gl_FragColor = vec4(c,1.0); }`}), TW.N);
 const TWP = []; /* tower centres */
 NANDS.forEach((n, c) => { for (let a = 0; a < TW.NX; a++) for (let b = 0; b < TW.NZ; b++) { const q = TWP.length; let x, z, sx; if (n.r) { x = n.x - 5.3 + (b + .5) * 10.6 / TW.NZ; z = n.z - 7.3 + (a + .5) * 14.6 / TW.NX; sx = 10.6 / TW.NZ; } else { x = n.x - 7.3 + (a + .5) * 14.6 / TW.NX; z = n.z - 5.3 + (b + .5) * 10.6 / TW.NZ; sx = 14.6 / TW.NX; } TWP.push({x, z, c, sx}); _m.makeTranslation(x, TW.y0, z); towers.setMatrixAt(q, _m); aTU.array[q] = Math.floor(TW.L * (n.r ? .3 + rnd() * .28 : .42 + rnd() * .3)); } });
 towers.frustumCulled = false; scene.add(towers);
 /* glass package outline: the real package is opened up so you see the cells */
-const nandGlass = []; NANDS.forEach(n => { const gm = new THREE.Mesh(new THREE.BoxGeometry(n.r ? 12 : 16, 3.5, n.r ? 16 : 12), new THREE.MeshBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .035, depthWrite: false})); gm.position.set(n.x, 4.0 + 1.75, n.z); gm.add(new THREE.LineSegments(new THREE.EdgesGeometry(gm.geometry), new THREE.LineBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .4}))); scene.add(gm); nandGlass.push(gm); });
+const nandGlass = []; NANDS.forEach(n => { const gm = new THREE.Mesh(new THREE.BoxGeometry(n.r ? 12 : 16, 3.5, n.r ? 16 : 12), new THREE.MeshBasicMaterial({color: HEX(TH.acid), transparent: true, opacity: .035, depthWrite: false})); gm.position.set(n.x, 4.0 + 1.75, n.z); gm.add(new THREE.LineSegments(new THREE.EdgesGeometry(gm.geometry), new THREE.LineBasicMaterial({color: HEX(TH.acid), transparent: true, opacity: .4}))); scene.add(gm); nandGlass.push(gm); });
 /* 4 flash channels: controller z-edge → bus beside DRAM → into each package */
 const NCH = [], chCu = new Inst(BOX, std(0x3a5a40, .5, 0, {}), 400, {cast: false});
 for (let k = 0; k < 4; k++) {
@@ -1473,10 +1511,10 @@ const ramCells = new THREE.InstancedMesh(rcGeo, new THREE.ShaderMaterial({unifor
       gl_Position = projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0); }`,
   fragmentShader: `varying float vC,vU,vF,vK,vY,vS; varying vec3 vNo;
     void main(){ vec3 c = vec3(.11,.12,.13);
-      if (vU > 1.5) c = mix(vec3(.1,.15,.1), vec3(.36,1.0,.08), vC);
+      if (vU > 1.5) c = mix(vec3(.1,.15,.1), ${SH('vec3(.36,1.0,.08)', GL(TH.good))}, vC);
       else if (vU > .5) c = mix(vec3(.15,.16,.17), vec3(.5,.55,.6), vC*.8);
       c += vec3(.85,1.0,.8)*vS*.3*step(.5,vU);
-      c = mix(c, vK > .5 ? vec3(1.0,.15,.25) : vec3(.95,1.0,.9), vF);
+      c = mix(c, vK > .5 ? ${SH('vec3(1.0,.15,.25)', GL(TH.crit, 1.2))} : vec3(.95,1.0,.9), vF);
       if (vNo.y > .5) c *= 1.2; else c *= .7 + .3*vY;
       gl_FragColor = vec4(c,1.0); }`}), RC.N);
 const RCP = []; const rcWire = [];
@@ -1488,7 +1526,7 @@ MEM.forEach((m, mi) => { const x0 = m.x - (m.w - 1.6) / 2, z0 = m.z - (m.d - 1.6
 ramCells.frustumCulled = false; scene.add(ramCells);
 const rcWires = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(rcWire), new THREE.LineBasicMaterial({color: 0xb08a3a, transparent: true, opacity: .55})); scene.add(rcWires);
 const ramBase = new Inst(BOX, std(0x1e2a24, .8, 0, {}), 8, {pick: 1}); MEM.forEach(m => ramBase.box(m.x, m.z, m.w, m.d, RC.y0, 0, 0xffffff, m.temp, 0, m.idx)); ramBase.done(); ramBase.m.material.color.setRGB(.035, .05, .042);
-const ramGlass = MEM.map(m => { const gm = new THREE.Mesh(new THREE.BoxGeometry(m.w, 2.1, m.d), new THREE.MeshBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .03, depthWrite: false})); gm.position.set(m.x, 1.05, m.z); gm.add(new THREE.LineSegments(new THREE.EdgesGeometry(gm.geometry), new THREE.LineBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .38}))); scene.add(gm); return gm; });
+const ramGlass = MEM.map(m => { const gm = new THREE.Mesh(new THREE.BoxGeometry(m.w, 2.1, m.d), new THREE.MeshBasicMaterial({color: HEX(TH.acid), transparent: true, opacity: .03, depthWrite: false})); gm.position.set(m.x, 1.05, m.z); gm.add(new THREE.LineSegments(new THREE.EdgesGeometry(gm.geometry), new THREE.LineBasicMaterial({color: HEX(TH.acid), transparent: true, opacity: .38}))); scene.add(gm); return gm; });
 const rcHot = [];
 function rcPick(mi) { for (let k = 0; k < 30; k++) { const q = mi * RC.NX * RC.NZ + (rnd() * RC.NX * RC.NZ | 0); if (aCR.array[q] < RCU.uUse.value) return q; } return mi * RC.NX * RC.NZ + (rnd() * RC.NX * RC.NZ | 0); }
 function rcFlash(q, red) { aCF.array[q] = 1; aCK.array[q] = red ? 1 : 0; rcHot.push(q); }
@@ -1530,8 +1568,8 @@ function updatePhases(dt) {
   if ((vrLab += dt) < .25) return; vrLab = 0;
   for (let k = 0; k < 14; k++) { const st = VORD[k], L2 = chLab[st], on = k < nA, a = VR.ph[k], key = on ? a.toFixed(1) : 'shed'; if (key === L2.last) continue; L2.last = key; const g = L2.g;
     g.fillStyle = '#2c2e30'; g.fillRect(0, 0, 128, 128); g.fillStyle = '#8f8f8f'; g.font = `700 16px ${MONO}`; g.fillText('R15 · 0.15µH', 8, 20);
-    g.fillStyle = on ? '#FFB000' : '#5a5a5a'; g.font = `800 28px ${COND}`; g.fillText('Φ' + (k + 1), 8, 50); g.fillStyle = on ? '#F2F2F2' : '#5a5a5a'; g.font = `700 32px ${MONO}`; g.fillText(on ? a.toFixed(1) : 'SHED', 8, 90);
-    g.fillStyle = '#8f8f8f'; g.font = `600 15px ${MONO}`; g.fillText(on ? 'A' : 'OFF', 8, 114); g.fillStyle = '#111'; g.fillRect(104, 28, 14, 92); if (on) { g.fillStyle = '#FFB000'; const h = clamp(a / 12, 0, 1) * 92; g.fillRect(104, 120 - h, 14, h); } L2.t.needsUpdate = true; }
+    g.fillStyle = on ? TH.warn : '#5a5a5a'; g.font = `800 28px ${COND}`; g.fillText('Φ' + (k + 1), 8, 50); g.fillStyle = on ? '#F2F2F2' : '#5a5a5a'; g.font = `700 32px ${MONO}`; g.fillText(on ? a.toFixed(1) : 'SHED', 8, 90);
+    g.fillStyle = '#8f8f8f'; g.font = `600 15px ${MONO}`; g.fillText(on ? 'A' : 'OFF', 8, 114); g.fillStyle = '#111'; g.fillRect(104, 28, 14, 92); if (on) { g.fillStyle = TH.warn; const h = clamp(a / 12, 0, 1) * 92; g.fillRect(104, 120 - h, 14, h); } L2.t.needsUpdate = true; }
 }
 
 /* WI-FI RADIO, OPENED (MT7925 · Wi-Fi 7 · 2×2 · max 160 MHz = 8 × 20 MHz sub-channels).
@@ -1554,8 +1592,8 @@ const wrCells = new THREE.InstancedMesh(wrGeo, new THREE.ShaderMaterial({
 for (let r = 0; r < WR.NZ; r++) for (let a = 0; a < WR.NX; a++) { _m.makeTranslation(WR.x0 + a * WR.dx, WR.y0, WR.z0 + r * WR.dz); wrCells.setMatrixAt(r * WR.NX + a, _m); }
 wrCells.frustumCulled = false; scene.add(wrCells);
 /* the lifted shield: fence + glass, so you still read it as the can it is */
-const wrGlass = new THREE.Mesh(new THREE.BoxGeometry(18, 1.6, 20), new THREE.MeshBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .03, depthWrite: false}));
-wrGlass.position.set(WIFI.x, 3.4 + .8, WIFI.z + 3); wrGlass.add(new THREE.LineSegments(new THREE.EdgesGeometry(wrGlass.geometry), new THREE.LineBasicMaterial({color: 0x8cff2a, transparent: true, opacity: .4}))); scene.add(wrGlass);
+const wrGlass = new THREE.Mesh(new THREE.BoxGeometry(18, 1.6, 20), new THREE.MeshBasicMaterial({color: HEX(TH.acid), transparent: true, opacity: .03, depthWrite: false}));
+wrGlass.position.set(WIFI.x, 3.4 + .8, WIFI.z + 3); wrGlass.add(new THREE.LineSegments(new THREE.EdgesGeometry(wrGlass.geometry), new THREE.LineBasicMaterial({color: HEX(TH.acid), transparent: true, opacity: .4}))); scene.add(wrGlass);
 const wrFence = new Inst(BOX, std(0x3a3d40, .6, 0, {}), 4); wrFence.m.material.color.setRGB(.06, .065, .07); wrFence.box(WIFI.x, WIFI.z + 3 - 9.9, 18, .2, .9, 3.4, 0xffffff, 54); wrFence.box(WIFI.x, WIFI.z + 3 + 9.9, 18, .2, .9, 3.4, 0xffffff, 54); wrFence.box(WIFI.x - 8.9, WIFI.z + 3, .2, 20, .9, 3.4, 0xffffff, 54); wrFence.box(WIFI.x + 8.9, WIFI.z + 3, .2, 20, .9, 3.4, 0xffffff, 54); wrFence.done();
 /* sub-channel ruler + readout under the antenna leads */
 const [wrC, wrG] = cv(1024, 160); const wrT = new THREE.CanvasTexture(wrC); wrT.colorSpace = THREE.SRGBColorSpace; wrT.anisotropy = 8;
@@ -1563,7 +1601,7 @@ const wrLab = new THREE.Mesh(new THREE.PlaneGeometry(16, 2.5), new THREE.MeshBas
 function wrLabel() { const g = wrG; g.fillStyle = '#26292b'; g.fillRect(0, 0, 1024, 160);
   for (let a = 0; a < WR.NX; a++) { g.fillStyle = a === WR.prim ? '#d8dcdf' : '#6c7074'; g.fillRect(a * 128 + 8, 0, 112, 14); g.font = `700 22px ${MONO}`; g.fillText(a === WR.prim ? 'PRIMARY 20' : '20 MHz · ' + (a + 1), a * 128 + 10, 40); }
   g.fillStyle = '#F2F2F2'; g.font = `800 40px ${COND}`; g.fillText('MT7925 · WI-FI 7 · 2×2 · 6 GHz · 160 MHz', 10, 92);
-  g.fillStyle = WR.link ? '#8CFF2A' : '#9a9a9a'; g.font = `700 30px ${MONO}`; g.fillText(WR.link ? 'LINKED · ↓ green  ↑ red  · beacons grey' : 'IDLE · beacons only · Ethernet carries your traffic', 10, 140); wrT.needsUpdate = true; }
+  g.fillStyle = WR.link ? TH.acid : '#9a9a9a'; g.font = `700 30px ${MONO}`; g.fillText(WR.link ? 'LINKED · ↓ green  ↑ red  · beacons grey' : 'IDLE · beacons only · Ethernet carries your traffic', 10, 140); wrT.needsUpdate = true; }
 wrLabel();
 const wrRows = Array.from({length: WR.NZ}, () => ({s: new Array(WR.NX).fill(0), h: new Array(WR.NX).fill(0)}));
 let wrNext = {s: new Array(WR.NX).fill(0), h: new Array(WR.NX).fill(0)}, wrAcc = 0, wrBeacon = 0;
@@ -1601,14 +1639,14 @@ bcLayers.add(BAT.x, .15 + BC.y0 / 2, BAT.z, 19.6, BC.y0 + .3, 19.6, 0x9a9da0, 30
 bcLayers.add(BAT.x, .95, BAT.z, 18.6, .9, 18.6, 0x1b1c1d, 30); /* MnO2 cathode pellet */
 bcLayers.add(BAT.x, 1.33, BAT.z, 18.6, .06, 18.6, 0xd8d4c8, 30); /* separator */
 bcLayers.done();
-const bcGlass = new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 3.2, 48, 1, true), new THREE.MeshBasicMaterial({color: 0xffb000, transparent: true, opacity: .03, depthWrite: false, side: THREE.DoubleSide}));
-bcGlass.position.set(BAT.x, 1.6, BAT.z); bcGlass.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.CylinderGeometry(10, 10, 3.2, 48), 10), new THREE.LineBasicMaterial({color: 0xffb000, transparent: true, opacity: .45}))); scene.add(bcGlass);
+const bcGlass = new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 3.2, 48, 1, true), new THREE.MeshBasicMaterial({color: HEX(TH.warn), transparent: true, opacity: .03, depthWrite: false, side: THREE.DoubleSide}));
+bcGlass.position.set(BAT.x, 1.6, BAT.z); bcGlass.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.CylinderGeometry(10, 10, 3.2, 48), 10), new THREE.LineBasicMaterial({color: HEX(TH.warn), transparent: true, opacity: .45}))); scene.add(bcGlass);
 const [bcC, bcG] = cv(256, 256); const bcT = new THREE.CanvasTexture(bcC); bcT.colorSpace = THREE.SRGBColorSpace; bcT.anisotropy = 8;
 const bcLab = new THREE.Mesh(new THREE.CircleGeometry(3.0, 40), new THREE.MeshBasicMaterial({map: bcT, toneMapped: false})); bcLab.rotation.x = -Math.PI / 2; bcLab.position.set(BAT.x, 2.12, BAT.z); scene.add(bcLab);
 let bcSec = -1;
 function bcLabel(d) { const g = bcG; g.fillStyle = '#26292b'; g.fillRect(0, 0, 256, 256); g.textAlign = 'center';
   g.fillStyle = '#8f8f8f'; g.font = `700 22px ${MONO}`; g.fillText('CR2032 · 3.0 V', 128, 58);
-  g.fillStyle = '#FFB000'; g.font = `800 50px ${COND}`; g.fillText('0 µA', 128, 112);
+  g.fillStyle = TH.warn; g.font = `800 50px ${COND}`; g.fillText('0 µA', 128, 112);
   g.fillStyle = '#b5b5b5'; g.font = `600 18px ${MONO}`; g.fillText('PLUGGED IN · NOT DRAWN', 128, 140);
   g.fillStyle = '#F2F2F2'; g.font = `700 34px ${MONO}`; g.fillText(d.toTimeString().slice(0, 8), 128, 192);
   g.fillStyle = '#8f8f8f'; g.font = `600 17px ${MONO}`; g.fillText('RTC TIME IT KEEPS', 128, 218); g.textAlign = 'left'; bcT.needsUpdate = true; }
@@ -1748,7 +1786,7 @@ function renderCard() {
   const isCU = /^cu/.test(p.name), isCore = /^core/.test(p.name), isMem = /^mem/.test(p.name);
   const dirL = isMem ? (pk.dir > 0 ? 'WRITE' : 'READ') : (isCU || isCore) ? (pk.dir > 0 ? 'TO CORE' : 'TO FABRIC') : p.layer === 'POWER' ? '' : (pk.dir > 0 ? '↓ IN' : '↑ OUT');
   $('#cTitle').textContent = 'PKT #' + pk.id + ' · ' + (isCU ? 'GPU' : isCore ? 'CPU' : p.layer) + (dirL ? ' · ' + dirL : '');
-  $('#card').style.borderColor = pk.dir < 0 ? 'var(--red)' : 'var(--acid)'; $('#card .hd').style.background = pk.dir < 0 ? 'var(--red)' : 'var(--acid)';
+  $('#card').style.borderColor = pk.dir < 0 ? 'var(--red)' : 'var(--good)'; $('#card .hd').style.background = TH.flash ? (pk.dir < 0 ? 'var(--red)' : 'var(--acid)') : 'var(--acid)';
   const ms = pk.dir > 0 ? p.marks : p.marks.slice().reverse(); const h = pk.dir > 0 ? h0 : p.marks.length - 1 - h0;
   const me = '192.168.1.24:' + pk.lport, them = pk.ip + ':' + pk.port;
   const rows = p.layer === 'POWER' ? [['Kind', '+12 V current pulse'], ['Rail', 'VDDCR · APU'], ['Phase', p.name.startsWith('vc') ? 'Φ' + (VORD.indexOf(+p.name.slice(2)) + 1) + ' of 14' : '12 V input']] :
@@ -1825,12 +1863,12 @@ try { const gl = renderer.getContext(); const ext = gl.getExtension('WEBGL_debug
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, {type: THREE.HalfFloatType, samples: 4}));
 composer.setPixelRatio(DPR); composer.setSize(innerWidth, innerHeight);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), .7, .45, 1.15); { const bs = bloom.setSize.bind(bloom); bloom.setSize = (w, h) => bs(w >> 1, h >> 1); } composer.addPass(bloom);
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), TH.flash ? .7 : TH.dark ? .55 : .18, .45, TH.dark ? 1.15 : 1.5); { const bs = bloom.setSize.bind(bloom); bloom.setSize = (w, h) => bs(w >> 1, h >> 1); } composer.addPass(bloom);
 composer.addPass(new OutputPass());
 const grade = new ShaderPass({
-  uniforms: {tDiffuse: {value: null}, uTime: {value: 0}, uXr: G.uXr, uTh: G.uTh, uRes: {value: new THREE.Vector2(innerWidth, innerHeight)}, uSh: {value: .1}},
+  uniforms: {tDiffuse: {value: null}, uTime: {value: 0}, uXr: G.uXr, uTh: G.uTh, uRes: {value: new THREE.Vector2(innerWidth, innerHeight)}, uSh: {value: .1}, uVig: {value: TH.flash ? .95 : TH.dark ? .5 : 0}, uTint: {value: TH.flash ? .5 : 0}},
   vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime,uXr,uTh,uSh; uniform vec2 uRes; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime,uXr,uTh,uSh,uVig,uTint; uniform vec2 uRes; varying vec2 vUv;
     void main(){ vec2 d = vUv-.5; float r2 = dot(d,d); vec2 px = 1.0/uRes;
       /* no colour fringe in normal view (it smeared every edge); a faint one only in X-ray */
       vec2 off = d*uXr*.0022;
@@ -1840,8 +1878,8 @@ const grade = new ShaderPass({
       c = max(c + uSh*(4.0*c - nb), 0.0);
       float n = fract(sin(dot(floor(vUv*uRes) + floor(uTime*24.)*vec2(17.,31.), vec2(12.9898,78.233)))*43758.5453);
       c += (n-.5)*(.01 + uXr*.02);
-      c = mix(c, c*vec3(.92,1.0,1.06), .5);
-      c *= 1.0 - r2*.95;
+      c = mix(c, c*vec3(.92,1.0,1.06), uTint);
+      c *= 1.0 - r2*uVig;
       c *= 1.0 - uXr*.07*step(.5, fract(vUv.y*uRes.y*.5));
       gl_FragColor = vec4(c,1.); }`
 });
@@ -1890,9 +1928,9 @@ const fcss = document.createElement('style'); fcss.textContent = `
 body.film #hud{display:none} body.film canvas#gl{cursor:none}
 #filmCap{position:fixed;left:5vw;bottom:7vh;pointer-events:none;opacity:0;transition:opacity .45s;display:none;max-width:70vw}
 body.film #filmCap{display:block} #filmCap.on{opacity:1}
-#filmCap .n{display:inline-block;background:var(--acid);color:#050505;font:700 clamp(11px,1.1vw,18px) var(--mono);padding:.25em .6em;letter-spacing:.08em}
+#filmCap .n{display:inline-block;background:var(--acid);color:var(--onacid);border-radius:var(--rc);font:700 clamp(11px,1.1vw,18px) var(--mono);padding:.25em .6em;letter-spacing:.08em}
 #filmCap .t{font:800 clamp(30px,4.6vw,86px)/.95 var(--cond);letter-spacing:.01em;margin-top:.18em;color:var(--ink);text-shadow:0 2px 18px rgba(0,0,0,.85)}
-#filmCap .s{font:600 clamp(12px,1.25vw,22px) var(--mono);color:var(--acid);margin-top:.5em;text-shadow:0 1px 10px rgba(0,0,0,.9)}`;
+#filmCap .s{font:600 clamp(12px,1.25vw,22px) var(--mono);color:var(--acidt);margin-top:.5em;text-shadow:0 1px 10px rgba(0,0,0,.9)}`;
 document.head.appendChild(fcss);
 function filmClean(v) { FILM.clean = v ? 1 : 0; document.body.classList.toggle('film', !!v); if (v) { release(); setDpr(Math.max(dprCeil, DEVPR)); } else { applyRes(); capEl.classList.remove('on'); } }
 function filmPlay(v, i = 0) { FILM.play = v ? 1 : 0; if (v) { if (!FILM.clean) filmClean(1); FILM.i = i % SHOTS.length; FILM.t0 = performance.now(); FILM.last = -1; } else { capEl.classList.remove('on'); HIDE.cooler = 0; HIDE.fan = 0; setXray(false); } }
@@ -2003,8 +2041,8 @@ function frame(now) {
   /* pile */
   towers.visible = !HIDE.pile; nandGlass.forEach(g => g.visible = !HIDE.pile); ssdNand.m.visible = !!HIDE.pile; updateTowers(dt); updateRam(dt); updatePhases(dt); updateWifiCells(dt); updateCoin(dt);
   /* LEDs on RJ45 blink with traffic */
-  _c.set(Math.sin(SIM.t * (8 + SIM.down / 1e6)) > 0 ? 0x8cff2a : 0x0a2a00); rjLed.m.setColorAt(0, _c); _c.set(0xffb000); rjLed.m.setColorAt(1, _c); rjLed.m.instanceColor.needsUpdate = true;
-  _c.set(Math.sin(SIM.t * 2) > 0 ? 0x8cff2a : 0x153000); ledI.m.setColorAt(0, _c); ledI.m.instanceColor.needsUpdate = true;
+  _c.set(Math.sin(SIM.t * (8 + SIM.down / 1e6)) > 0 ? HEX(TH.good) : 0x0a2a00); rjLed.m.setColorAt(0, _c); _c.set(HEX(TH.warn)); rjLed.m.setColorAt(1, _c); rjLed.m.instanceColor.needsUpdate = true;
+  _c.set(Math.sin(SIM.t * 2) > 0 ? HEX(TH.good) : 0x153000); ledI.m.setColorAt(0, _c); ledI.m.instanceColor.needsUpdate = true;
   if (!HIDE.fan && !HIDE.cooler && coolFade.value > .01) fanRot.rotation.y -= dt * 9;
   /* HUD (DOM writes are throttled; tags follow the camera while it moves) */
   const vw = viewWidth(); hudT += dt; const hudNow = hudT > .12; if (hudNow) { hudT = 0;
