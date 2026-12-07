@@ -199,6 +199,8 @@ const ID_WEBSITE: i32 = 650;
 const ID_UPDATES: i32 = 651;
 const ID_EDITFILE: i32 = 652;
 const ID_DATADIR: i32 = 653;
+/// God's Eye View page: opens the 3D view.
+const ID_GEV: i32 = 654;
 
 // Insights (Overview, Alerts, Sleep Verdict) and Achievements.
 const ID_INSIGHTS: i32 = 900;
@@ -789,12 +791,16 @@ enum Def {
     Looks,
     /// The Modules page (rack, shelf, detail).
     Modules,
+    /// God's Eye View: the live board plan, readings and the open button.
+    Gev,
 }
 
 /// Laid-out non-interactive parts of a page (content coordinates).
 enum Block {
     /// The About card (`Def::Brand`); its website button is a control.
     Brand(Rect),
+    /// The God's Eye View hero (`Def::Gev`); its open button is a control.
+    Gev(Rect, Rect),
     Heading(Rect, &'static str),
     Note(Rect, &'static str),
     Card {
@@ -1080,6 +1086,10 @@ struct Ui {
     brand_on: bool,
     /// Clock for the About logo's trace.
     brand_t0: Instant,
+    /// God's Eye View page: latest readings, laid out, and its ~30 fps frame clock.
+    gev: crate::gev_card::Gev,
+    gev_on: bool,
+    gev_acc: f32,
     // ---- Monitor
     mon: Monitor,
     /// The Monitor page is laid out on the current page.
@@ -1179,6 +1189,9 @@ impl Ui {
             room_on: false,
             brand_on: false,
             brand_t0: Instant::now(),
+            gev: Default::default(),
+            gev_on: false,
+            gev_acc: 0.0,
             mon,
             mon_on: false,
             modp,
@@ -1768,6 +1781,7 @@ impl Ui {
             Page::Achievements => self.achievements_defs(),
             Page::Monitor | Page::FullSpeed => vec![Def::Monitor],
             Page::Modules => vec![Def::Modules],
+            Page::GodsEye => self.gev_defs(),
             p if p.panel().is_some() => self.insight_defs(p),
             p => self.settings_defs(p),
         }
@@ -1796,6 +1810,18 @@ impl Ui {
             vec![Cell::Ctl { id: ID_INS_CLEAR, kind: Kind::Button("Clear", false), w: BTN_W, enabled: self.draft.insights }],
         ));
         v
+    }
+
+    /// The God's Eye View page: the live plan of the board with the open button, then what it shows.
+    fn gev_defs(&self) -> Vec<Def> {
+        vec![
+            Def::Gev,
+            Def::Heading("In the 3D view"),
+            card("Live from this PC", "Network, today's data, RAM, disks and the busiest apps", vec![]),
+            card("Simulated", "Power, VRM phases and temperatures, until a sensor reads them", vec![]),
+            card("Film mode", "C clean frame, P play the tour, 1-9 jump to a shot", vec![]),
+            card("Offline and private", "Opens in its own window. Nothing leaves this PC", vec![]),
+        ]
     }
 
     /// The Achievements page: the Server Room, all of it in this window (racks, tray, live coin).
@@ -2012,6 +2038,7 @@ impl Ui {
         self.pview.clear();
         let mut room_on = false;
         let mut brand_on = false;
+        let mut gev_on = false;
         let mut mon_on = false;
         let mut mon_anim = false;
         let mut mods_on = false;
@@ -2059,6 +2086,23 @@ impl Ui {
                     controls.push(Control { id: ID_WEBSITE, kind, rect: btn, layer: Layer::Page, enabled: true });
                     blocks.push(Block::Brand(rect));
                     brand_on = true;
+                    y += h + self.sc(ROW_GAP);
+                }
+                Def::Gev => {
+                    if let Some(a) = app() {
+                        self.gev.feed(&a.m);
+                    }
+                    let s = self.dpi as f32 / 96.0;
+                    let (vt, vb) = self.view();
+                    let h = crate::gev_card::hero_h(r - l, vb - vt, s);
+                    let rect = Rect { l, t: y, r, b: y + h };
+                    let (_, stats) = crate::gev_card::split(rect, s);
+                    let kind = Kind::Button("Open God's Eye View", true);
+                    let (bw, ch) = (self.ctl_width(kind, 0).max(self.sc(200)), self.sc(CTL_H) + self.sc(8));
+                    let btn = Rect { l: stats.l, t: stats.b - ch, r: (stats.l + bw).min(stats.r), b: stats.b };
+                    controls.push(Control { id: ID_GEV, kind, rect: btn, layer: Layer::Page, enabled: true });
+                    blocks.push(Block::Gev(rect, btn));
+                    gev_on = true;
                     y += h + self.sc(ROW_GAP);
                 }
                 Def::Room => {
@@ -2172,6 +2216,10 @@ impl Ui {
         self.room_on = room_on;
         self.brand_on = brand_on;
         if brand_on && self.animate && !self.hwnd.is_null() {
+            self.kick();
+        }
+        self.gev_on = gev_on;
+        if gev_on && self.animate && !self.hwnd.is_null() {
             self.kick();
         }
         self.mon_on = mon_on;
@@ -2495,6 +2543,15 @@ impl Ui {
         if self.brand_on && self.animate {
             other = true;
         }
+        // God's Eye View: packets move every frame of a ~30 fps clock (a full frame each).
+        let gev_live = self.gev_on && self.animate && !self.minimized;
+        if gev_live {
+            self.gev_acc += dt;
+            if self.gev_acc >= 1.0 / 30.0 - 0.004 {
+                self.gev_acc = 0.0;
+                other = true;
+            }
+        }
         if self.mon_on && self.mon.animating() {
             other = true;
             // Full speed: pick up a finished scan or driver step without waiting for the tick.
@@ -2527,7 +2584,7 @@ impl Ui {
                 icons = true;
             }
         }
-        if !(scrolling || other || icons_live) {
+        if !(scrolling || other || icons_live || gev_live) {
             self.stop_timer();
         }
         let hover = (self.hover, self.chart_hover);
@@ -2714,7 +2771,7 @@ impl Ui {
         let mut v: Vec<Rect> = Vec::new();
         for b in &self.blocks {
             match b {
-                Block::Card { rect, .. } | Block::Brand(rect) => v.push(shift(*rect, dy)),
+                Block::Card { rect, .. } | Block::Brand(rect) | Block::Gev(rect, _) => v.push(shift(*rect, dy)),
                 _ => {}
             }
         }
@@ -3015,6 +3072,22 @@ impl Ui {
                     let line = concat!("Version ", env!("CARGO_PKG_VERSION"), " \u{00B7} by Emulsion Labs");
                     let line = cv.ellipsize(f.body, line, r.r - tx - self.sc(12));
                     cv.text(f.body, &line, tx, ty + th, p.dim);
+                }
+                Block::Gev(rect, btn) => {
+                    let r = shift(*rect, dy);
+                    if r.b < vt || r.t > vb {
+                        continue;
+                    }
+                    cv.fill_round(r, rad, p.card);
+                    cv.stroke_round(r, rad, p.card_border);
+                    let s = self.dpi as f32 / 96.0;
+                    if own.look.is_new() {
+                        let ctx = crate::looks::DecorCtx { zone: crate::looks::Zone::Card, rect: r, tk: &own, scale: s, t: 0.0, reduced: true };
+                        crate::looks::decor(cv, own.look, &ctx);
+                    }
+                    let t = if self.animate { self.brand_t0.elapsed().as_secs_f32() } else { 0.0 };
+                    let gf = crate::gev_card::Fonts { num: f.num, num_sm: f.num_sm, cap: f.cap, body: f.body, small: f.small, tiny: f.tiny };
+                    self.gev.draw(cv, r, shift(*btn, dy), &own, &gf, s, t);
                 }
                 Block::Note(r, t) => {
                     let r = shift(*r, dy);
@@ -4557,6 +4630,7 @@ fn activate(hwnd: HWND, id: i32) {
             }
             ID_REPORT => run(Cmd::Report),
             ID_WEBSITE => run(Cmd::Website),
+            ID_GEV => run(Cmd::GodsEye),
             ID_UPDATES => run(Cmd::CheckUpdates),
             ID_RECHECK => run(Cmd::RecheckIcons),
             ID_RESETPOS => run(Cmd::ResetPosition),
@@ -5327,6 +5401,13 @@ pub fn insights_tick(a: &crate::app::App) {
         return;
     }
     u.mon_hidden(a);
+    if u.page == Page::GodsEye {
+        u.gev.feed(&a.m);
+        if !u.anim.timer {
+            invalidate(u.hwnd);
+        }
+        return;
+    }
     if u.page == Page::Modules {
         let (bt, ex) = (u.draft.mod_bluetooth, u.draft.mod_bt_extras);
         if u.modp.refresh(Some(a), bt, ex, u.draft.addons) {
