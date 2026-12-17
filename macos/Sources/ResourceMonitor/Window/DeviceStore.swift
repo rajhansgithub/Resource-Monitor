@@ -71,7 +71,7 @@ final class DeviceStore: ObservableObject {
     @Published var driveRates: [String: DriveRate] = [:]
     var driveHistory: [String: (read: [Float], write: [Float])] = [:]
     @Published var screens: [ScreenFacts] = []
-    @Published var power: PowerInfo?
+    @Published var power: PowerSupplyInfo?
     var wattsHistory: [Float] = []
     @Published var bluetooth: [BTDevice] = []
     @Published var bluetoothUpdated: Date?
@@ -503,7 +503,7 @@ final class DeviceStore: ObservableObject {
     }
 
     /// What the Full speed checks look at, from whatever has been read (shared with --self-test).
-    nonisolated static func speedFacts(drives: [DriveInfo], screens: [ScreenFacts], ports: [PortInfo], wifi: WiFiInfo?, power: PowerInfo?,
+    nonisolated static func speedFacts(drives: [DriveInfo], screens: [ScreenFacts], ports: [PortInfo], wifi: WiFiInfo?, power: PowerSupplyInfo?,
                                        chip: ChipInfo?, machine: MachineInfo?, snap: Snapshot?, swapGrowth: Int64?) -> SpeedFacts {
         var f = SpeedFacts()
         f.displays = screens.map { s in

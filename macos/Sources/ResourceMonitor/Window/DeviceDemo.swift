@@ -63,7 +63,7 @@ extension DeviceStore {
                 pointWidth: 2560, pointHeight: 1440)),
         ]
 
-        var p = PowerInfo()
+        var p = PowerSupplyInfo()
         p.hasBattery = true
         p.percent = 76
         p.charging = true

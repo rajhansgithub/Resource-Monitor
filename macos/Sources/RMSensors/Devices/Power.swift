@@ -37,8 +37,8 @@ public final class PowerReader: @unchecked Sendable {
         return false
     }
 
-    public func read() -> PowerInfo {
-        var p = PowerInfo()
+    public func read() -> PowerSupplyInfo {
+        var p = PowerSupplyInfo()
         p.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         p.adapter = PowerReader.adapter()
 

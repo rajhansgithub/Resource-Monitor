@@ -42,7 +42,7 @@ struct PowerPage: View {
 
     // MARK: verdict
 
-    private func batterySymbol(_ p: PowerInfo) -> String {
+    private func batterySymbol(_ p: PowerSupplyInfo) -> String {
         if p.charging { return "battery.100.bolt" }
         let pct = p.percent ?? 100
         switch pct {
@@ -54,20 +54,20 @@ struct PowerPage: View {
         }
     }
 
-    private func chargeTint(_ p: PowerInfo) -> Color {
+    private func chargeTint(_ p: PowerSupplyInfo) -> Color {
         if p.charging || p.onAC { return DevTone.good }
         return DevTone.level(Double(p.percent ?? 100) / 100)
     }
 
-    private func verdictSymbol(_ p: PowerInfo) -> String {
+    private func verdictSymbol(_ p: PowerSupplyInfo) -> String {
         p.hasBattery ? batterySymbol(p) : "powerplug.fill"
     }
 
-    private func verdictTint(_ p: PowerInfo) -> Color {
+    private func verdictTint(_ p: PowerSupplyInfo) -> Color {
         p.hasBattery ? chargeTint(p) : DevTone.good
     }
 
-    private func verdictTitle(_ p: PowerInfo) -> String {
+    private func verdictTitle(_ p: PowerSupplyInfo) -> String {
         guard p.hasBattery else { return p.adapter?.name ?? "Powered by an adapter" }
         let pct = p.percent.map { " · \($0)%" } ?? ""
         if p.charging { return "Charging" + pct }
@@ -79,7 +79,7 @@ struct PowerPage: View {
         return "On battery" + pct
     }
 
-    private func verdictDetail(_ p: PowerInfo) -> String? {
+    private func verdictDetail(_ p: PowerSupplyInfo) -> String? {
         guard p.hasBattery else { return p.adapter?.watts.map { "\($0) W" } }
         if p.charging, let m = p.minutesToFull, m > 0 { return "Full in about \(DevFmt.minutes(m))" }
         if p.onAC, p.chargingOnHold == true { return "macOS holds the charge to protect the battery." }
@@ -89,7 +89,7 @@ struct PowerPage: View {
 
     // MARK: cards
 
-    private func chargeCard(_ p: PowerInfo) -> some View {
+    private func chargeCard(_ p: PowerSupplyInfo) -> some View {
         let pct = p.percent ?? 0
         let tint = chargeTint(p)
         let state = p.charging ? "Charging" : (p.onAC ? "Plugged in" : "On battery")
@@ -113,7 +113,7 @@ struct PowerPage: View {
         return h >= 80 ? DevTone.good : DevTone.warn
     }
 
-    private func healthCard(_ p: PowerInfo) -> some View {
+    private func healthCard(_ p: PowerSupplyInfo) -> some View {
         let condition = BatteryWords.condition(health: p.healthWord, condition: p.condition, maxCapacity: p.health)
         let tint = healthTint(p.health, condition)
         return DeviceCard(title: "Health", subtitle: "Capacity against new", symbol: "heart.fill", tint: tint,
@@ -145,7 +145,7 @@ struct PowerPage: View {
         }
     }
 
-    private func flowCard(_ p: PowerInfo) -> some View {
+    private func flowCard(_ p: PowerSupplyInfo) -> some View {
         let main = p.systemWatts ?? p.batteryWatts.map { abs($0) }
         return DeviceCard(title: "Power now", subtitle: p.systemWatts != nil ? "What the whole Mac draws" : "Into or out of the battery",
                           symbol: "bolt.fill", tint: .orange) {
@@ -165,7 +165,7 @@ struct PowerPage: View {
         }
     }
 
-    private func chargerCard(_ p: PowerInfo) -> some View {
+    private func chargerCard(_ p: PowerSupplyInfo) -> some View {
         let typical = typicalWatts
         let watts = p.adapter?.watts
         let weak = watts.flatMap { w in typical.map { Double(w) < Double($0) * ChargerGuide.weakShare } } ?? false
@@ -202,7 +202,7 @@ struct PowerPage: View {
         }
     }
 
-    private func modesCard(_ p: PowerInfo) -> some View {
+    private func modesCard(_ p: PowerSupplyInfo) -> some View {
         let low = p.lowPowerMode ?? ProcessInfo.processInfo.isLowPowerModeEnabled
         return DeviceCard(title: "Modes", subtitle: "Battery settings", symbol: "gearshape.fill", tint: .gray) {
             HStack {

@@ -174,7 +174,7 @@ public struct AdapterInfo: Sendable, Equatable {
     }
 }
 
-public struct PowerInfo: Sendable, Equatable {
+public struct PowerSupplyInfo: Sendable, Equatable {
     public var hasBattery = false
     public var percent: Int?
     public var charging = false
