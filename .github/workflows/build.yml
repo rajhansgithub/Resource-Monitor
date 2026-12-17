@@ -6,7 +6,10 @@ on:
     # which creates the tag; a tag build here would replace those files 25 min later.
     # A CI-built release is still possible by hand: workflow_dispatch with a tag.
     branches: ["**"]
+    # The Mac app has its own workflow (macos.yml).
+    paths-ignore: ["macos/**", ".github/workflows/macos.yml"]
   pull_request:
+    paths-ignore: ["macos/**", ".github/workflows/macos.yml"]
   workflow_dispatch:
     inputs:
       tag:

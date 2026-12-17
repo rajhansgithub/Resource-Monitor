@@ -130,4 +130,4 @@ The .NET/WPF app was rewritten from scratch. Fixed along the way:
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+All rights reserved. Free to download and use; no copying, changing or redistributing. See [LICENSE](LICENSE).

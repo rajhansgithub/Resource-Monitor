@@ -1,0 +1,87 @@
+name: macos
+
+# The native Mac app (macos/). Builds a universal (Apple silicon + Intel) app,
+# runs the unit tests and the on-device sensor self-test on a real Mac, and
+# uploads the .app zip + DMG. Windows CI is build.yml and is not affected.
+on:
+  push:
+    branches: ["**"]
+    paths: ["macos/**", ".github/workflows/macos.yml", "Cargo.toml", "res/fonts/**", "res/gods-eye/**", "docs/brand/**"]
+  # Every published release (the Windows release flow) gets the Mac app attached too,
+  # so the Mac app's self-update always finds its asset on the latest release.
+  release:
+    types: [published]
+  pull_request:
+    paths: ["macos/**", ".github/workflows/macos.yml"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach the Mac app to (e.g. v2.40.0). Empty = build only."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: macos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
+      - uses: actions/cache@v4
+        with:
+          path: macos/.build
+          key: spm-${{ runner.os }}-${{ hashFiles('macos/Package.swift', 'macos/Package.resolved') }}-${{ github.sha }}
+          restore-keys: spm-${{ runner.os }}-${{ hashFiles('macos/Package.swift', 'macos/Package.resolved') }}-
+      - name: Unit tests
+        run: |
+          swift test > test.log 2>&1 || { grep -E "error:" test.log | grep -v "error: fatalError" | sort -u | head -60; tail -n 40 test.log; exit 1; }; tail -n 80 test.log
+      - name: Build universal app
+        run: scripts/bundle.sh --dmg
+      - name: Sensor self-test on this Mac
+        run: |
+          "build/Resource Monitor.app/Contents/MacOS/ResourceMonitor" --self-test
+      - name: Launch the app and keep it running
+        run: |
+          "build/Resource Monitor.app/Contents/MacOS/ResourceMonitor" --smoke 8
+      - name: Render UI snapshots
+        timeout-minutes: 3
+        run: |
+          "build/Resource Monitor.app/Contents/MacOS/ResourceMonitor" --render "$PWD/build/snapshots"
+          ls build/snapshots
+          # Artifacts can't always be downloaded where the UI is reviewed; the log can.
+          for f in build/snapshots/*.png; do echo "PNG-BEGIN $(basename "$f")"; base64 -i "$f" -b 76; echo "PNG-END"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-snapshots
+          path: macos/build/snapshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ResourceMonitor-mac
+          path: |
+            macos/build/ResourceMonitor-mac.dmg
+            macos/build/ResourceMonitor-mac.zip
+      - name: Attach to release
+        if: ${{ github.event_name == 'release' || github.event.inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+        run: |
+          gh release upload "$TAG" build/ResourceMonitor-mac.dmg build/ResourceMonitor-mac.zip --clobber
