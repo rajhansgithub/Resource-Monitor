@@ -61,6 +61,8 @@ jobs:
         run: |
           "build/Resource Monitor.app/Contents/MacOS/ResourceMonitor" --render "$PWD/build/snapshots"
           ls build/snapshots
+          # Artifacts can't always be downloaded where the UI is reviewed; the log can.
+          for f in build/snapshots/*.png; do echo "PNG-BEGIN $(basename "$f")"; base64 -i "$f" -b 76; echo "PNG-END"; done
       - uses: actions/upload-artifact@v4
         with:
           name: ui-snapshots

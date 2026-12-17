@@ -54,7 +54,7 @@ enum Snapshots {
                 let nav = Navigation()
                 nav.page = page
                 let host = NSHostingView(rootView: MainView(model: model, nav: nav, updater: updater))
-                save(host, appearance: ap, scale: 2, size: NSSize(width: 1040, height: 720),
+                save(host, appearance: ap, scale: 1, size: NSSize(width: 1040, height: 720),
                      to: out.appendingPathComponent("window-\(page.rawValue)-\(name).png"))
             }
         }
