@@ -39,6 +39,12 @@ struct GeneralPage: View {
             Section("Apps list") {
                 Toggle("Group processes by app", isOn: $model.settings.procGroups)
             }
+            Section("Insights") {
+                Toggle("Insights", isOn: $model.settings.insights)
+                Toggle("Notify me about incidents and sleep", isOn: $model.settings.insightToasts)
+                    .disabled(!model.settings.insights)
+                Text("Bag Guard lives on the Sleep Verdict page.").font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .onAppear { login = LoginItem.enabled }

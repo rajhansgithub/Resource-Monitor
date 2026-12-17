@@ -413,6 +413,19 @@ private struct KindBars: View {
     }
 }
 
+private struct VisualView: View {
+    let visual: InsightVisual
+
+    var body: some View {
+        switch visual {
+        case let .gauge(g): GaugeView(g: g)
+        case let .split(parts, unit): SplitView(parts: parts, unit: unit)
+        case let .night(n): NightView(n: n)
+        case let .compare(rows): CompareView(rows: rows)
+        }
+    }
+}
+
 /// Held Back: CPU in use against the speed limit, the heat level, Low Power Mode and power.
 private struct GaugeView: View {
     let g: InsightVisual.Gauge
