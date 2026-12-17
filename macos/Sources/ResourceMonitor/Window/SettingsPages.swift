@@ -179,7 +179,7 @@ struct DataPage: View {
             }
             Section("Monthly cap") {
                 LabeledContent("Cap") {
-                    TextField("GB", value: $model.settings.dataCapGB, format: .number).frame(width: 80).multilineTextAlignment(.trailing)
+                    TextField("", value: $model.settings.dataCapGB, format: .number).labelsHidden().frame(width: 80).multilineTextAlignment(.trailing)
                     Text("GB (0 = off)").foregroundStyle(.secondary)
                 }
                 Picker("Resets on day", selection: $model.settings.capResetDay) {

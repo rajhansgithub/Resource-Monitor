@@ -190,10 +190,15 @@ struct MonitorPage: View {
 
     // MARK: Processes
     private func processTable(_ s: Snapshot) -> some View {
-        let rows = s.processes.filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) || String($0.pid) == filter }
+        let all = model.settings.procGroups ? ProcessGroups.group(s.processes) : s.processes
+        let rows = all.filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) || String($0.pid) == filter }
             .sorted(using: sort)
         return Card(title: "Processes", trailing: "\(s.processCount)") {
-            TextField("Filter by name or PID", text: $filter).textFieldStyle(.roundedBorder).frame(maxWidth: 280)
+            HStack {
+                TextField("Filter by name or PID", text: $filter).textFieldStyle(.roundedBorder).frame(maxWidth: 280)
+                Spacer()
+                Toggle("Group by app", isOn: $model.settings.procGroups).toggleStyle(.switch).controlSize(.small)
+            }
             Table(rows, selection: $selection, sortOrder: $sort) {
                 TableColumn("Name", value: \.name) { p in
                     HStack(spacing: 6) {
