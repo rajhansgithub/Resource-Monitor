@@ -73,9 +73,9 @@ public enum Metric: String, CaseIterable, Codable, Sendable, Identifiable {
     public var template: String {
         switch self {
         case .cpu, .ram, .gpu, .diskActive, .diskFree, .battery: return "100%"
-        case .vram, .todayUp, .todayDown: return "888 MB"
+        case .vram, .todayUp, .todayDown: return "8.88 MB"
         case .gpuTemp, .cpuTemp: return "188°C"
-        case .diskRead, .diskWrite, .up, .down: return "888 KB/s"
+        case .diskRead, .diskWrite, .up, .down: return "8.88 KB/s"
         case .topProcess: return "WindowServer"
         case .fan: return "8888 rpm"
         }
