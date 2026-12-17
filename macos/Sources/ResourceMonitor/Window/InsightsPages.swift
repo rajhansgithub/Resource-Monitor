@@ -73,6 +73,10 @@ private struct InsightsContent: View {
 
     @ViewBuilder
     private func topPanels(fill: Bool) -> some View {
+        if page == .incidents && !panel.items.isEmpty {
+            InsightCard(title: "What happened, last 7 days", fill: fill) { KindBars(items: panel.items) }
+                .frame(minWidth: 340, idealWidth: 340, maxWidth: .infinity)
+        }
         if let v = panel.visual {
             InsightCard(title: v.title(page: page), fill: fill) { VisualView(visual: v) }
                 .frame(minWidth: 340, idealWidth: 340, maxWidth: .infinity)
@@ -226,7 +230,7 @@ private struct ItemsCard: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                     ForEach(Array(items.prefix(Self.shown).enumerated()), id: \.offset) { _, item in
-                        ItemRow(item: item, now: now)
+                        ItemRow(item: item, now: now, dayOnly: page == .beforeAfter)
                     }
                 }
                 if items.count > Self.shown {
@@ -240,6 +244,14 @@ private struct ItemsCard: View {
 private struct ItemRow: View {
     let item: InsightItem
     let now: Double
+    /// Before / After changes are known by the day, not the minute.
+    var dayOnly = false
+
+    private var when: String {
+        guard dayOnly else { return InsightTime.when(item.t, now: now) }
+        let d = InsightTime.day(item.t), today = InsightTime.day(now)
+        return d == today ? "Today" : d == today - 1 ? "Yesterday" : InsightTime.dayLabel(d)
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -251,7 +263,7 @@ private struct ItemRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(item.title).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Text(InsightTime.when(item.t, now: now)).font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    Text(when).font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
                 if !item.detail.isEmpty {
                     Text(item.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -322,14 +334,16 @@ private struct BagGuardCard: View {
 
     var body: some View {
         InsightCard(title: "Bag Guard") {
-            Toggle(isOn: Binding(get: { hub.bagGuardOn }, set: { hub.set(bagGuard: $0) })) {
+            HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Put the Mac back to sleep in a bag")
                     Text("If it stays awake with the lid closed and the battery drops fast, Bag Guard sends it back to sleep.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 8)
+                Toggle("Bag Guard", isOn: Binding(get: { hub.bagGuardOn }, set: { hub.set(bagGuard: $0) }))
+                    .toggleStyle(.switch).labelsHidden()
             }
-            .toggleStyle(.switch)
             if hub.bagGuardOn && bag.deep != .unsupported {
                 Divider()
                 HStack(alignment: .center, spacing: 10) {
@@ -352,15 +366,49 @@ private struct BagGuardCard: View {
 
 // MARK: - visuals
 
-private struct VisualView: View {
-    let visual: InsightVisual
+/// Incident Cards: how many of each kind, as bars.
+private struct KindBars: View {
+    let items: [InsightItem]
+    static let order: [(InsightGlyph, String)] = [(.cpu, "CPU"), (.memory, "Memory"), (.disk, "Disk"), (.heat, "Heat"), (.fan, "Fans"),
+                                                   (.crash, "Crashes"), (.hang, "Hangs"), (.panic, "Restarts")]
+
+    struct Row {
+        var glyph: InsightGlyph
+        var name: String
+        var count: Int
+        var tone: InsightTone
+    }
+
+    var rows: [Row] {
+        var out: [Row] = []
+        for (g, name) in Self.order {
+            let mine = items.filter { $0.glyph == g }
+            if mine.isEmpty { continue }
+            out.append(Row(glyph: g, name: name, count: mine.count, tone: mine.reduce(InsightTone.good) { $0.worse($1.tone) }))
+        }
+        let known = Set(Self.order.map { $0.0.rawValue })
+        let others = items.filter { !known.contains($0.glyph.rawValue) }.count
+        if others > 0 { out.append(Row(glyph: .info, name: "Other", count: others, tone: .info)) }
+        return out
+    }
 
     var body: some View {
-        switch visual {
-        case let .gauge(g): GaugeView(g: g)
-        case let .split(parts, unit): SplitView(parts: parts, unit: unit)
-        case let .night(n): NightView(n: n)
-        case let .compare(rows): CompareView(rows: rows)
+        let rows = self.rows
+        let top = max(rows.map { $0.count }.max() ?? 1, 1)
+        VStack(alignment: .leading, spacing: 9) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                HStack(spacing: 10) {
+                    Image(systemName: r.glyph.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(r.tone.color).frame(width: 18)
+                    Text(r.name).font(.callout).frame(width: 70, alignment: .leading)
+                    GeometryReader { geo in
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(r.tone.color.opacity(0.8))
+                            .frame(width: max(geo.size.width * CGFloat(r.count) / CGFloat(top), 6))
+                    }
+                    .frame(height: 10)
+                    Text("\(r.count)").font(.callout.weight(.semibold)).monospacedDigit().frame(width: 28, alignment: .trailing)
+                }
+            }
         }
     }
 }
@@ -470,7 +518,7 @@ private struct SplitView: View {
                 }
             }
             .frame(height: 22)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 18)], alignment: .leading, spacing: 8) {
                 ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
                     HStack(spacing: 6) {
                         RoundedRectangle(cornerRadius: 2).fill(p.role.color).frame(width: 10, height: 10)
@@ -640,7 +688,7 @@ struct InsightChartView: View {
         let c = chart
         let top: CGFloat = c.markers.isEmpty ? 6 : 18
         let stripH: CGFloat = c.strip.isEmpty ? 0 : 12
-        let plot = CGRect(x: Self.axisWidth, y: top, width: max(size.width - Self.axisWidth, 1), height: max(size.height - top - stripH - 1, 1))
+        let plot = CGRect(x: Self.axisWidth, y: top, width: max(size.width - Self.axisWidth, 1), height: max(size.height - top - stripH - 7, 1))
         let maxV = c.axisMax
         let accent = Color(nsColor: .systemBlue)
 

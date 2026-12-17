@@ -84,6 +84,17 @@ enum Snapshots {
                 save(host, appearance: ap, scale: 1, size: size, to: out.appendingPathComponent("window-\(page.rawValue)-\(tag).png"))
             }
         }
+        // Bag Guard switched on, deep sleep on battery still waiting for the password.
+        model.settings.theme = .light
+        model.settings.bagGuard = true
+        model.insights.bag.showDemoDeclined()
+        let bagNav = Navigation()
+        bagNav.page = .sleep
+        let bagHost = NSHostingView(rootView: MainView(model: model, nav: bagNav, updater: updater)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        save(bagHost, appearance: NSAppearance(named: .aqua)!, scale: 1, size: NSSize(width: 1040, height: 1100),
+             to: out.appendingPathComponent("window-sleep-bagguard-light.png"))
+        model.settings.bagGuard = false
         // A Mac without a battery: Sleep Verdict and Held Back drop the battery wording.
         let laptop = model.insights
         model.insights = InsightsHub(demo: .desktop)
