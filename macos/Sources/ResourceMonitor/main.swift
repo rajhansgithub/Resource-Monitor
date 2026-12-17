@@ -18,14 +18,6 @@ if let id = Bundle.main.bundleIdentifier {
     }
 }
 
-// `--smoke N`: run normally for N seconds, then quit with 0 (CI: the app starts and stays up).
-if let i = args.firstIndex(of: "--smoke"), i + 1 < args.count, let secs = Double(args[i + 1]) {
-    DispatchQueue.main.asyncAfter(deadline: .now() + secs) {
-        print("smoke: still running after \(secs) s")
-        exit(0)
-    }
-}
-
 let app = NSApplication.shared
 
 // `--render DIR`: write PNGs of every surface (CI checks the UI with them), then quit.
@@ -37,5 +29,15 @@ if let i = args.firstIndex(of: "--render"), i + 1 < args.count {
 
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
+
+// `--smoke N`: run normally for N seconds, then quit: 0 when samples reached the UI.
+if let i = args.firstIndex(of: "--smoke"), i + 1 < args.count, let secs = Double(args[i + 1]) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + secs) {
+        MainActor.assumeIsolated {
+            print("smoke: still running after \(secs) s; \(delegate.smokeReport)")
+            exit(delegate.smokeSamples >= Int(secs / 2) ? 0 : 1)
+        }
+    }
+}
 app.setActivationPolicy(.accessory)
 app.run()

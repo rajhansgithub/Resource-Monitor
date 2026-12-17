@@ -17,6 +17,7 @@ enum Snapshots {
         model.monitorOpen = true
         let engine = Engine(model: model)
         Self.engine = engine
+        engine.start()
         let updater = Updater()
         Engines.current = engine
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) {

@@ -10,6 +10,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: WindowController!
     private let updater = Updater()
     private let notifier = Notifier()
+    /// Samples delivered so far and the latest CPU/memory (the CI smoke run checks data flows).
+    var smokeReport: String {
+        guard let m = model else { return "no model" }
+        return "samples=\(m.samples) cpu=\(Fmt.percent(m.snap.cpu.total)) mem=\(Fmt.bytes(m.snap.memory.used)) menubar=\(m.menuBarMetrics.map(\.rawValue).joined(separator: \",\"))"
+    }
+    var smokeSamples: Int { model?.samples ?? 0 }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.write("start v\(AppInfo.version) on \(ProcessInfo.processInfo.operatingSystemVersionString)")
