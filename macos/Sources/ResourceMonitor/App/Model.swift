@@ -25,6 +25,8 @@ final class Model: ObservableObject {
     /// Who is looking: these decide what the next sample collects.
     var panelOpen = false
     var monitorOpen = false
+    /// The Network device page is open: the sample also lists interfaces.
+    var networkPageOpen = false
 
     init() {
         store = SettingsStore()

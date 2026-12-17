@@ -8,6 +8,8 @@ import SwiftUI
 /// While this page is on screen the sampler also collects every process and interface.
 struct MonitorPage: View {
     @ObservedObject var model: Model
+    /// Set by the main window: cards link to their device pages.
+    var nav: Navigation? = nil
     @State private var span: Span = .minute
     @State private var sort = [KeyPathComparator(\ProcStat.cpu, order: .reverse)]
     @State private var filter = ""
@@ -76,6 +78,7 @@ struct MonitorPage: View {
             } else {
                 Fact(label: "Cores", value: "\(model.machine.physicalCores) cores, \(model.machine.logicalCores) threads")
             }
+            DevDetailsLink(nav: nav, page: .chip)
         }
     }
 
@@ -106,6 +109,7 @@ struct MonitorPage: View {
             }
             Fact(label: "Pressure", value: ["Normal", "Warning", "Critical"][min(max(m.pressure, 0), 2)])
             Fact(label: "Swap used", value: m.swapTotal > 0 ? "\(Fmt.bytes(m.swapUsed)) of \(Fmt.bytes(m.swapTotal))" : "None")
+            DevDetailsLink(nav: nav, page: .memory)
         }
     }
 
@@ -120,6 +124,7 @@ struct MonitorPage: View {
             if let m = g.memoryUsed {
                 Fact(label: g.memoryTotal == nil ? "Memory in use (shared)" : "Memory in use", value: g.memoryTotal.map { "\(Fmt.bytes(m)) of \(Fmt.bytes($0))" } ?? Fmt.bytes(m))
             }
+            DevDetailsLink(nav: nav, page: .chip)
         }
     }
 
@@ -135,6 +140,7 @@ struct MonitorPage: View {
             }
             if t.fans.isEmpty && t.cpu == nil { Text("This Mac reports no temperature sensors to apps.").font(.callout).foregroundStyle(.secondary) }
             if let l = t.cpuSpeedLimit, l < 100 { Fact(label: "CPU speed limit", value: Fmt.percent(l)) }
+            DevDetailsLink(nav: nav, page: .chip)
         }
     }
 
@@ -150,6 +156,7 @@ struct MonitorPage: View {
                 Fact(label: v.name, value: "\(Fmt.bytes(v.available)) free of \(Fmt.bytes(v.total))")
                 ProgressView(value: v.usedPercent, total: 100)
             }
+            DevDetailsLink(nav: nav, page: .drives)
         }
     }
 
@@ -173,6 +180,7 @@ struct MonitorPage: View {
                 }
                 .font(.callout)
             }
+            DevDetailsLink(nav: nav, page: .network)
         }
     }
 
@@ -185,6 +193,7 @@ struct MonitorPage: View {
             if let w = b.watts { Fact(label: "Power", value: String(format: "%.1f W", abs(w))) }
             if let h = b.health { Fact(label: "Maximum capacity", value: Fmt.percent(h)) }
             if let c = b.cycleCount { Fact(label: "Cycle count", value: "\(c)") }
+            DevDetailsLink(nav: nav, page: .power)
         }
     }
 

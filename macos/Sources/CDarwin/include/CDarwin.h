@@ -13,6 +13,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
+// Device pages (NVMe health, interface media): see CDevices.h.
+#include "CDevices.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
