@@ -131,3 +131,19 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(t.intervalMs, 250, "clamped")
     }
 }
+
+final class MenuBarColumnTests: XCTestCase {
+    func testPartnersShareAColumn() {
+        XCTAssertEqual(Metric.stackedColumns([.cpu, .ram, .gpu, .up, .down]), [[.cpu, .ram], [.gpu], [.up, .down]])
+        XCTAssertEqual(Metric.stackedColumns([.cpu, .gpu, .ram]), [[.cpu], [.gpu], [.ram]])
+        XCTAssertEqual(Metric.stackedColumns([.down, .up, .todayDown]), [[.down, .up], [.todayDown]])
+        XCTAssertEqual(Metric.stackedColumns([]), [])
+    }
+
+    func testDefaultMenuBarMatchesTheMacLook() {
+        XCTAssertEqual(Metric.allCases.filter(\.defaultOn), [.cpu, .ram, .gpu, .up, .down].sorted { a, b in
+            Metric.allCases.firstIndex(of: a)! < Metric.allCases.firstIndex(of: b)!
+        })
+    }
+}
+

@@ -42,13 +42,9 @@ final class MeterView: NSView {
         let st = model.settings
         columns = []
         if st.style == .stacked {
-            var i = 0
-            while i < ms.count {
-                // A metric with a sparkline and no partner sits alone above its line.
-                let pairable = i + 1 < ms.count
-                columns.append(pairable ? [ms[i], ms[i + 1]] : [ms[i]])
-                i += pairable ? 2 : 1
-            }
+            // Partners share a column (CPU over Memory, ▲ over ▼); a metric without its
+            // partner next to it sits alone above its sparkline.
+            columns = Metric.stackedColumns(ms)
         } else {
             columns = ms.map { [$0] }
         }
@@ -89,11 +85,13 @@ final class MeterView: NSView {
         for (ci, col) in columns.enumerated() {
             let w = widths[ci]
             if st.style == .stacked {
-                let rows: [CGFloat] = col.count == 2 ? [h / 2 - 1.5, h - 2.5] : [h / 2 - 1.5]
+                // A lone metric with nothing to draw under it is centred instead.
+                let lineUnder = col.count == 1 && st.sparklines && model.series(col[0]) != nil
+                let rows: [CGFloat] = col.count == 2 ? [h / 2 - 1.5, h - 2.5] : [lineUnder ? h / 2 - 1.5 : h / 2 + 3.5]
                 for (ri, m) in col.enumerated() {
                     drawMetric(p, m, x: x, w: w, baseline: rows[ri], dark: dark, dim: dim)
                 }
-                if col.count == 1 {
+                if lineUnder {
                     // Lone metric: its sparkline under the value.
                     let r = CGRect(x: x, y: h / 2 + 1, width: w, height: h / 2 - 4)
                     sparkline(p, col[0], r, dark: dark)

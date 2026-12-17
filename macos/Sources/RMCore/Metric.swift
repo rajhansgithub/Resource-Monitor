@@ -83,9 +83,45 @@ public enum Metric: String, CaseIterable, Codable, Sendable, Identifiable {
 
     public var defaultOn: Bool {
         switch self {
-        case .cpu, .ram, .gpu, .up, .down, .todayDown: return true
+        case .cpu, .ram, .gpu, .up, .down: return true
         default: return false
         }
+    }
+
+    /// The metric that shares a stacked menu bar column with this one (CPU over Memory,
+    /// upload over download, ...). Others stand alone with their sparkline underneath.
+    public var partner: Metric? {
+        switch self {
+        case .cpu: return .ram
+        case .ram: return .cpu
+        case .up: return .down
+        case .down: return .up
+        case .diskRead: return .diskWrite
+        case .diskWrite: return .diskRead
+        case .todayUp: return .todayDown
+        case .todayDown: return .todayUp
+        case .cpuTemp: return .gpuTemp
+        case .gpuTemp: return .cpuTemp
+        case .gpu: return .vram
+        case .vram: return .gpu
+        default: return nil
+        }
+    }
+
+    /// Stacked menu bar columns: neighbours that are partners share a column, in order.
+    public static func stackedColumns(_ ms: [Metric]) -> [[Metric]] {
+        var out: [[Metric]] = []
+        var i = 0
+        while i < ms.count {
+            if i + 1 < ms.count, ms[i].partner == ms[i + 1] {
+                out.append([ms[i], ms[i + 1]])
+                i += 2
+            } else {
+                out.append([ms[i]])
+                i += 1
+            }
+        }
+        return out
     }
 
     /// Built-in colours: the Windows app's Default look, metric by metric.
