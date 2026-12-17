@@ -33,7 +33,7 @@ final class Engine {
             MainActor.assumeIsolated { self?.screensAsleep = false; self?.restart() }
         }
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.usage.save() }
+            MainActor.assumeIsolated { _ = self?.model.usage.save() }
         }
     }
 

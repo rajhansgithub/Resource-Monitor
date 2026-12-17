@@ -6,6 +6,7 @@ public struct Alert: Equatable, Sendable {
     public var kind: Kind
     public var title: String
     public var body: String
+    public init(kind: Kind, title: String, body: String) { self.kind = kind; self.title = title; self.body = body }
 }
 
 /// What the alert rules read each sample.
