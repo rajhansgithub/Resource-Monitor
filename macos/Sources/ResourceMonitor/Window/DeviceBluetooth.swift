@@ -79,11 +79,11 @@ struct BluetoothPage: View {
             if d.batteries.isEmpty {
                 Text("Shares no battery level.").font(.callout).foregroundStyle(.secondary)
             } else {
-                HStack(alignment: .top, spacing: 14) {
+                HStack(alignment: .top, spacing: 10) {
                     ForEach(Array(d.batteries.enumerated()), id: \.offset) { _, b in
                         let tint = DevTone.level(Double(b.percent) / 100)
                         VStack(spacing: 4) {
-                            Ring(fraction: Double(b.percent) / 100, color: tint, value: "\(b.percent)", size: d.batteries.count > 1 ? 62 : 78)
+                            Ring(fraction: Double(b.percent) / 100, color: tint, value: "\(b.percent)", size: d.batteries.count > 1 ? 56 : 78)
                             if !b.label.isEmpty {
                                 Text(b.label).font(.caption).foregroundStyle(.secondary)
                             }
