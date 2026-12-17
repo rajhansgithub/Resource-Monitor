@@ -12,7 +12,7 @@ enum ModuleSelfTest {
         print("\n== modules")
         let s = SettingsStore().load()
         let on = Modules.all.filter { s.moduleOn($0.id) }.map(\.id.rawValue)
-        print("switches     on: \(on.joined(separator: ", ")); fitted add-ons: \(Modules.addOns.filter { s.moduleFitted($0.id) }.count) of \(Modules.addOns.count)")
+        print("switches     on: \(on.joined(separator: ", ")); fitted add-ons: \(Modules.addOns.filter { s.moduleFitted($0) }.count) of \(Modules.addOns.count)")
 
         // USB: one walk of the IOKit tree, the matching notifications the add-on arms instead of polling.
         let usbReader = DeviceUSBReader()
