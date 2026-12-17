@@ -5,9 +5,15 @@ import IOKit
 /// (Apple silicon AGX, AMD, Intel). The accelerator services are found once and re-scanned
 /// every 60 s (GPU switching, eGPUs); a sample is one registry property read per accelerator.
 final class GPUSampler {
-    private struct Accel {
+    private final class Accel {
         let service: io_service_t
         let name: String
+        /// False once a read showed no utilization counter (VM GPUs): not asked again until the next scan.
+        var reportsUtilization = true
+        init(service: io_service_t, name: String) {
+            self.service = service
+            self.name = name
+        }
     }
 
     private static let perfKey = "PerformanceStatistics" as CFString
@@ -40,13 +46,13 @@ final class GPUSampler {
             lastScanNs = nowNs
         }
         var best: GPUInfo? = nil
-        for a in accels {
-            guard let dict = performanceStatistics(a.service) else { continue }
+        for a in accels where a.reportsUtilization {
+            guard let dict = performanceStatistics(a.service) else { a.reportsUtilization = false; continue }
             var util: Double? = nil
             for key in GPUSampler.deviceKeys {
                 if let v = CF.double(dict, key) { util = v; break }
             }
-            guard let device = util else { continue }
+            guard let device = util else { a.reportsUtilization = false; continue }
 
             var g = GPUInfo()
             g.name = a.name

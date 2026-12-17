@@ -301,6 +301,16 @@ final class PureMathTests: XCTestCase {
         var tv = timeval()
         XCTAssertTrue(Sys.read("kern.boottime", into: &tv))
         XCTAssertGreaterThan(tv.tv_sec, 0)
+
+        // A resolved MIB reads the same value as the by-name call.
+        var cpus: Int32 = 0
+        let handle = SysctlHandle("hw.ncpu")
+        XCTAssertNotNil(handle)
+        XCTAssertTrue(handle?.read(into: &cpus) ?? false)
+        XCTAssertEqual(Int64(cpus), Sys.int("hw.ncpu"))
+        XCTAssertNil(SysctlHandle("hw.this.does.not.exist"))
+        var swap = xsw_usage()
+        XCTAssertTrue(SysctlHandle("vm.swapusage")?.read(into: &swap) ?? false)
     }
 
     func testCStringHelpers() {

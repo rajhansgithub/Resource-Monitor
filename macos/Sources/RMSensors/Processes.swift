@@ -57,6 +57,10 @@ final class ProcessSampler {
         var path: String?
     }
 
+    // RUSAGE_INFO_V2 is the oldest flavor that carries everything read here (CPU time, footprint,
+    // start time, disk bytes). Newer flavors make the kernel also walk every thread of the process
+    // for QoS and billing counters, which is the bulk of the cost of the call.
+
     /// How many samples a refused pid is left alone.
     private static let retryAfter = 30
 
@@ -92,7 +96,7 @@ final class ProcessSampler {
 
         var threadSum = 0
         var refused = 0
-        var usage = rusage_info_v4()
+        var usage = rusage_info_v2()
         var task = proc_taskinfo()
         let taskSize = Int32(MemoryLayout<proc_taskinfo>.size)
 
@@ -107,7 +111,7 @@ final class ProcessSampler {
             }
 
             let rc = withUnsafeMutablePointer(to: &usage) { p in
-                p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+                p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
             }
             if rc != 0 {
                 // Gone already: nothing to remember. Anything else (EPERM for other users' and system

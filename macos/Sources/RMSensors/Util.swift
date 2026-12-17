@@ -111,6 +111,26 @@ enum Sys {
     }
 }
 
+/// A sysctl resolved to its numeric MIB once, so reading it every sample is one syscall, not two.
+final class SysctlHandle {
+    private var mib: [Int32]
+
+    init?(_ name: String) {
+        var resolved = [Int32](repeating: 0, count: 12)
+        var length = resolved.count
+        guard sysctlnametomib(name, &resolved, &length) == 0, length > 0 else { return nil }
+        mib = Array(resolved[0..<length])
+    }
+
+    /// Reads the value straight into `value`. False when the call fails or the size differs.
+    func read<T>(into value: inout T) -> Bool {
+        var size = MemoryLayout<T>.size
+        let count = u_int(mib.count)
+        guard sysctl(&mib, count, &value, &size, nil, 0) == 0 else { return false }
+        return size == MemoryLayout<T>.size
+    }
+}
+
 // MARK: - CFDictionary readers (no Swift bridging on the sampling path)
 
 enum CF {

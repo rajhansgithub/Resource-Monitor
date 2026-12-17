@@ -46,6 +46,8 @@ final class MemorySampler {
     private let total: UInt64
     private let pageSize: UInt64
     private var stats = vm_statistics64_data_t()
+    private let swapHandle = SysctlHandle("vm.swapusage")
+    private let pressureHandle = SysctlHandle("kern.memorystatus_vm_pressure_level")
 
     init(total: UInt64) {
         self.total = total
@@ -80,10 +82,13 @@ final class MemorySampler {
         }
 
         var swapUsage = xsw_usage()
-        if Sys.read("vm.swapusage", into: &swapUsage) {
+        if let h = swapHandle, h.read(into: &swapUsage) {
             m.swapUsed = swapUsage.xsu_used
             m.swapTotal = swapUsage.xsu_total
         }
-        m.pressure = memoryPressure(fromSysctl: Sys.int("kern.memorystatus_vm_pressure_level"))
+        var level: Int32 = 0
+        if let h = pressureHandle, h.read(into: &level) {
+            m.pressure = memoryPressure(fromSysctl: Int64(level))
+        }
     }
 }
