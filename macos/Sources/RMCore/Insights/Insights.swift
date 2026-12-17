@@ -74,7 +74,7 @@ public final class Insights {
 
     public var costSummary: String {
         guard costCount > 0 else { return "no samples" }
-        return String(format: "%.1f us avg, %.1f us max over %d samples", Double(costTotalNs) / Double(costCount) / 1000, Double(costMaxNs) / 1000, costCount)
+        return String(format: "%.1f us avg, %.1f us max over %ld samples", Double(costTotalNs) / Double(costCount) / 1000, Double(costMaxNs) / 1000, costCount)
     }
 
     // MARK: events

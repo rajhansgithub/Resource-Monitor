@@ -51,6 +51,10 @@ public struct Settings: Equatable, Sendable {
     public var autoUpdate = true
     public var procGroups = true
     public var insights = true
+    /// Notifications from Insights (incidents, sleep verdicts, ghost memory).
+    public var insightToasts = true
+    /// Bag Guard: put a Mac that stays awake in a bag back to sleep. Off by default.
+    public var bagGuard = false
     public var achievements = true
     public var uiSounds = false
     public var firstRun = true
@@ -116,6 +120,8 @@ public final class SettingsStore {
         bool("auto_update", &s.autoUpdate)
         bool("proc_groups", &s.procGroups)
         bool("insights", &s.insights)
+        bool("insight_toasts", &s.insightToasts)
+        bool("bag_guard", &s.bagGuard)
         bool("achievements", &s.achievements)
         bool("ui_sounds", &s.uiSounds)
         bool("first_run", &s.firstRun)
@@ -152,6 +158,8 @@ public final class SettingsStore {
         d.set(s.autoUpdate, forKey: "auto_update")
         d.set(s.procGroups, forKey: "proc_groups")
         d.set(s.insights, forKey: "insights")
+        d.set(s.insightToasts, forKey: "insight_toasts")
+        d.set(s.bagGuard, forKey: "bag_guard")
         d.set(s.achievements, forKey: "achievements")
         d.set(s.uiSounds, forKey: "ui_sounds")
         d.set(s.firstRun, forKey: "first_run")
@@ -171,6 +179,7 @@ public enum Paths {
         return base.appendingPathComponent("ResourceMonitor", isDirectory: true)
     }
     public static var usage: URL { support.appendingPathComponent("usage.csv") }
+    public static var insights: URL { support.appendingPathComponent("insights.json") }
     public static var logs: URL {
         FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first!
             .appendingPathComponent("Logs/ResourceMonitor", isDirectory: true)

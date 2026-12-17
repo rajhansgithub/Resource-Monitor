@@ -11,6 +11,8 @@ enum Snapshots {
     static func run(dir: String) {
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        // Insights pages are drawn with demo data (a laptop; the desktop variants below).
+        if ProcessInfo.processInfo.environment["RESMON_INSIGHTS_DEMO"] == nil { setenv("RESMON_INSIGHTS_DEMO", "1", 1) }
         let model = Model()
         let saved = model.settings
         model.panelOpen = true
@@ -62,6 +64,25 @@ enum Snapshots {
                      to: out.appendingPathComponent("window-\(page.rawValue)-\(name).png"))
             }
         }
+        // A Mac without a battery: Sleep Verdict and Held Back drop the battery wording.
+        let laptop = model.insights
+        model.insights = InsightsHub(demo: .desktop)
+        model.insights.attach(model)
+        for (theme, name) in [(Theme.light, "light"), (Theme.dark, "dark")] {
+            let ap = NSAppearance(named: theme == .dark ? .darkAqua : .aqua)!
+            model.settings.theme = theme
+            for page in [Page.sleep, .heldBack] {
+                let nav = Navigation()
+                nav.page = page
+                let host = NSHostingView(rootView: MainView(model: model, nav: nav, updater: updater)
+                    .background(Color(nsColor: .windowBackgroundColor)))
+                save(host, appearance: ap, scale: 1, size: NSSize(width: 1040, height: 720),
+                     to: out.appendingPathComponent("window-\(page.rawValue)-desktop-\(name).png"))
+            }
+        }
+        model.insights = laptop
+        let bench = InsightsBench.run()
+        print(String(format: "insights: %.2f us average, %.1f us worst per sample (bench, 7200 samples)", bench.avg / 1000, Double(bench.max) / 1000))
         print("render: wrote PNGs to \(out.path)")
     }
 

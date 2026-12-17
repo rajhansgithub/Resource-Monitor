@@ -62,7 +62,7 @@ final class Engine {
     func sampleNow() {
         n += 1
         var o = SampleOptions()
-        o.processes = model.panelOpen || model.monitorOpen || model.menuBarMetrics.contains(.topProcess)
+        o.processes = model.panelOpen || model.monitorOpen || model.menuBarMetrics.contains(.topProcess) || model.insights.wantsProcs
         o.allProcesses = model.monitorOpen
         o.interfaces = model.monitorOpen
         o.interface = model.settings.interface.isEmpty ? nil : model.settings.interface
@@ -76,6 +76,7 @@ final class Engine {
 
     private func deliver(_ s: Snapshot) {
         model.apply(s)
+        model.insights.feed(s, interval: interval, appleSilicon: model.machine.appleSilicon)
         var input = AlertInput(cpu: s.cpu.total, ram: s.memory.percent)
         if let v = s.bootVolume {
             input.diskUsedPercent = v.usedPercent

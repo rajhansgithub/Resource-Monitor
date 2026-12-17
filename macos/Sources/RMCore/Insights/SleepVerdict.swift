@@ -491,3 +491,24 @@ public enum WakeReason {
         return InsightText.clip(t, 40)
     }
 }
+
+/// `pmset -g custom` output, for Bag Guard's deep sleep on battery: one setting's value in one
+/// power source's section ("Battery Power", "AC Power").
+public enum PMSet {
+    public static func value(_ key: String, section: String, in text: String) -> Int? {
+        var inSection = false
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = String(raw)
+            guard let first = line.first else { continue }
+            if !first.isWhitespace {
+                inSection = line.trimmingCharacters(in: .whitespaces) == section + ":"
+                continue
+            }
+            guard inSection else { continue }
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            guard parts.count >= 2, let v = Int(parts[parts.count - 1]) else { continue }
+            if parts.dropLast().joined(separator: " ") == key { return v }
+        }
+        return nil
+    }
+}

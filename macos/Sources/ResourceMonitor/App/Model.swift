@@ -25,11 +25,15 @@ final class Model: ObservableObject {
     /// Who is looking: these decide what the next sample collects.
     var panelOpen = false
     var monitorOpen = false
+    /// Insights (RESMON_INSIGHTS_DEMO=1 / desktop fills the pages with demo data).
+    var insights: InsightsHub
 
     init() {
         store = SettingsStore()
         settings = store.load()
         usage = UsageStore(url: Paths.usage)
+        insights = InsightsHub(demo: .from(ProcessInfo.processInfo.environment["RESMON_INSIGHTS_DEMO"]))
+        insights.attach(self)
     }
 
     var dark: Bool {

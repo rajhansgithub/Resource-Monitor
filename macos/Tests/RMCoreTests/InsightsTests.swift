@@ -264,6 +264,26 @@ final class IncidentTests: XCTestCase {
 }
 
 final class SleepVerdictTests: XCTestCase {
+    func testPMSetReadsTheBatterySection() {
+        let out = """
+        System-wide power settings:
+        Currently in use:
+        Battery Power:
+         Sleep On Power Button 1
+         standby              1
+         hibernatemode        3
+         sleep                1
+        AC Power:
+         hibernatemode        0
+         sleep                0
+        """
+        XCTAssertEqual(PMSet.value("hibernatemode", section: "Battery Power", in: out), 3)
+        XCTAssertEqual(PMSet.value("hibernatemode", section: "AC Power", in: out), 0)
+        XCTAssertEqual(PMSet.value("Sleep On Power Button", section: "Battery Power", in: out), 1)
+        XCTAssertNil(PMSet.value("hibernatemode", section: "UPS Power", in: out))
+        XCTAssertNil(PMSet.value("hibernatemode", section: "Battery Power", in: "AC Power:\n hibernatemode 0\n"))
+    }
+
     private func night(_ hours: Double, _ p0: Double, _ p1: Double, awakePct: Double) -> SleepVerdict.Night {
         let total = hours * 3600
         return .init(start: T0, end: T0 + total, awake: total * awakePct / 100, battery: true, onAC: false, pct0: p0, pct1: p1)

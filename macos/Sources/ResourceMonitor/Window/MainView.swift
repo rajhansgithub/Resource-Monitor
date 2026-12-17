@@ -6,6 +6,7 @@ import SwiftUI
 /// Pages of the main window, in sidebar order.
 enum Page: String, CaseIterable, Identifiable, Hashable {
     case overview, monitor
+    case incidents, sleep, heldBack, beforeAfter, ghost
     case general, metrics, colours, alerts, data, about
     var id: String { rawValue }
 
@@ -13,6 +14,11 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .overview: return "Overview"
         case .monitor: return "Monitor"
+        case .incidents: return "Incident Cards"
+        case .sleep: return "Sleep Verdict"
+        case .heldBack: return "Held Back"
+        case .beforeAfter: return "Before / After"
+        case .ghost: return "Ghost Memory"
         case .general: return "General"
         case .metrics: return "Menu bar"
         case .colours: return "Colours"
@@ -26,6 +32,11 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .overview: return "house"
         case .monitor: return "waveform.path.ecg.rectangle"
+        case .incidents: return "exclamationmark.bubble"
+        case .sleep: return "moon.zzz"
+        case .heldBack: return "speedometer"
+        case .beforeAfter: return "arrow.left.arrow.right"
+        case .ghost: return "memorychip"
         case .general: return "gearshape"
         case .metrics: return "menubar.rectangle"
         case .colours: return "paintpalette"
@@ -36,6 +47,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     }
 
     static let main: [Page] = [.overview, .monitor]
+    static let insights: [Page] = [.incidents, .sleep, .heldBack, .beforeAfter, .ghost]
     static let settings: [Page] = [.general, .metrics, .colours, .alerts, .data]
 }
 
@@ -53,6 +65,9 @@ struct MainView: View {
         NavigationSplitView {
             List(selection: $nav.page) {
                 ForEach(Page.main) { p in Label(p.title, systemImage: p.symbol).tag(p) }
+                Section("Insights") {
+                    ForEach(Page.insights) { p in Label(p.title, systemImage: p.symbol).tag(p) }
+                }
                 Section("Settings") {
                     ForEach(Page.settings) { p in Label(p.title, systemImage: p.symbol).tag(p) }
                 }
@@ -66,6 +81,8 @@ struct MainView: View {
                 switch nav.page ?? .overview {
                 case .overview: OverviewPage(model: model, nav: nav)
                 case .monitor: MonitorPage(model: model)
+                case .incidents, .sleep, .heldBack, .beforeAfter, .ghost:
+                    InsightsPage(model: model, hub: model.insights, page: nav.page ?? .incidents).id(nav.page)
                 case .general: GeneralPage(model: model)
                 case .metrics: MetricsPage(model: model)
                 case .colours: ColoursPage(model: model)

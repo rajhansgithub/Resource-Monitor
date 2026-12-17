@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var smokeReport: String {
         guard let m = model else { return "no model" }
         let bar = m.menuBarMetrics.map(\.rawValue).joined(separator: ",")
-        return "samples=\(m.samples) cpu=\(Fmt.percent(m.snap.cpu.total)) mem=\(Fmt.bytes(m.snap.memory.used)) menubar=\(bar)"
+        return "samples=\(m.samples) cpu=\(Fmt.percent(m.snap.cpu.total)) mem=\(Fmt.bytes(m.snap.memory.used)) menubar=\(bar) insights=\(m.insights.core.costSummary)"
     }
     var smokeSamples: Int { model?.samples ?? 0 }
 
@@ -31,10 +31,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel = PanelController(model: model, bar: bar)
         windows = WindowController(model: model, updater: updater)
         notifier.setUp()
-        notifier.onClick = { [weak self] in self?.windows.show(.overview) }
+        notifier.onClick = { [weak self] in self?.windows.show(self?.noticePage ?? .overview) }
         engine.onAlert = { [weak self] a in
             Log.write("alert: \(a.title) — \(a.body)")
+            self?.noticePage = nil
             self?.notifier.post(a)
+        }
+        model.insights.onNotice = { [weak self] n in
+            self?.noticePage = Page.forInsight(n.key)
+            self?.notifier.post(Alert(kind: .cpu, title: n.title, body: n.text))
         }
         panel.onOpenWindow = { [weak self] name in self?.windows.show(named: name) }
         panel.onOpened = { [weak self] in self?.engine.sampleNow() }
@@ -63,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var subs: Any?
+    /// The Insights page the latest notification points at (nil: an alert, opens Overview).
+    private var noticePage: Page?
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         windows.show()
@@ -71,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model?.usage.save()
+        model?.insights.flushNow()
         Log.write("exit")
     }
 
