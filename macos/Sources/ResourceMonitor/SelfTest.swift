@@ -53,6 +53,49 @@ enum SelfTest {
         return (Double(wall) / Double(samples) / 1000, Double(cpu) / Double(samples) / 1000)
     }
 
+    // MARK: syscall costs
+
+    /// What the libproc calls behind the process list cost on this machine, per call.
+    private static func syscallCosts() {
+        let me = ProcessInfo.processInfo.processIdentifier
+        func cost(_ label: String, _ iterations: Int, _ body: () -> Void) {
+            let t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            for _ in 0..<iterations { body() }
+            let per = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0) / Double(iterations) / 1000
+            print("  " + label.padding(toLength: 34, withPad: " ", startingAt: 0) + String(format: "%7.2f", per))
+        }
+        var v0 = rusage_info_v0()
+        var v2 = rusage_info_v2()
+        var v4 = rusage_info_v4()
+        var task = proc_taskinfo()
+        var pids = [Int32](repeating: 0, count: 4096)
+        var nameBuf = [CChar](repeating: 0, count: 64)
+        let taskSize = Int32(MemoryLayout<proc_taskinfo>.size)
+        let pidBytes = Int32(pids.count * MemoryLayout<Int32>.stride)
+        print("\nlibproc cost per call (us):")
+        cost("proc_pid_rusage V0, own pid", 2000) {
+            _ = withUnsafeMutablePointer(to: &v0) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(me, RUSAGE_INFO_V0, $0) } }
+        }
+        cost("proc_pid_rusage V2, own pid", 2000) {
+            _ = withUnsafeMutablePointer(to: &v2) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(me, RUSAGE_INFO_V2, $0) } }
+        }
+        cost("proc_pid_rusage V4, own pid", 2000) {
+            _ = withUnsafeMutablePointer(to: &v4) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(me, RUSAGE_INFO_V4, $0) } }
+        }
+        cost("proc_pid_rusage V2, pid 1 (refused)", 2000) {
+            _ = withUnsafeMutablePointer(to: &v2) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(1, RUSAGE_INFO_V2, $0) } }
+        }
+        cost("proc_pidinfo TASKINFO, own pid", 2000) {
+            _ = proc_pidinfo(me, PROC_PIDTASKINFO, 0, &task, taskSize)
+        }
+        cost("proc_name, own pid", 2000) {
+            _ = proc_name(me, &nameBuf, 64)
+        }
+        cost("proc_listallpids", 500) {
+            _ = proc_listallpids(&pids, pidBytes)
+        }
+    }
+
     // MARK: run
 
     static func run() -> Int32 {
@@ -292,6 +335,8 @@ enum SelfTest {
         for sec in sections {
             print("  " + sec.name.padding(toLength: 30, withPad: " ", startingAt: 0) + String(format: "%7.1f", sec.microseconds / 20))
         }
+
+        syscallCosts()
 
         print("")
         for w in warnings { print("WARN: \(w)") }
