@@ -8,7 +8,7 @@ public struct Ring: Sendable {
     public var capacity: Int { buf.count }
 
     public init(capacity: Int) {
-        buf = [Float](repeating: 0, count: max(1, capacity))
+        buf = [Float](repeating: 0, count: Swift.max(1, capacity))
     }
 
     public mutating func push(_ v: Float) {
