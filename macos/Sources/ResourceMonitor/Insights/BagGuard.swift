@@ -16,10 +16,10 @@ final class BagGuard: ObservableObject {
     @Published private(set) var deep: Deep = .unknown
     @Published private(set) var asking = false
 
-    static let wasKey = "bag_guard_hibernate_was"
-    static let deepMode = 25
-    static let onPrompt = "Resource Monitor wants your Mac to hibernate when it sleeps on battery, so it can't drain in a bag."
-    static let offPrompt = "Resource Monitor wants to put battery sleep back the way it was before Bag Guard."
+    nonisolated static let wasKey = "bag_guard_hibernate_was"
+    nonisolated static let deepMode = 25
+    nonisolated static let onPrompt = "Resource Monitor wants your Mac to hibernate when it sleeps on battery, so it can't drain in a bag."
+    nonisolated static let offPrompt = "Resource Monitor wants to put battery sleep back the way it was before Bag Guard."
 
     /// Put the Mac to sleep now (no password needed). Called from Sleep Verdict.
     nonisolated static func sleepNow() -> Bool {
@@ -89,6 +89,9 @@ final class BagGuard: ObservableObject {
             }
         }
     }
+
+    /// Snapshots: the state after the password prompt was cancelled.
+    func showDemoDeclined() { deep = .off }
 
     private func show(_ mode: Int?) {
         deep = mode.map { $0 == Self.deepMode ? .on : .off } ?? .unsupported
