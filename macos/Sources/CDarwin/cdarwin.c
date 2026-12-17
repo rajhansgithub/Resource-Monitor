@@ -107,19 +107,25 @@ static size_t g_ifbuf_cap = 0;
 int32_t rm_netif_list(rm_netif_t *out, int32_t cap) {
     int mib[6] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
     size_t len = 0;
+    // The size query walks the whole interface list too, so it is only made when the buffer from the
+    // previous call is missing or too small (the buffer keeps 25 % + 4 KB of slack).
+    int need_size = (g_ifbuf == NULL);
     for (int attempt = 0; attempt < 4; attempt++) {
-        len = 0;
-        if (sysctl(mib, 6, NULL, &len, NULL, 0) < 0) return -1;
-        size_t need = len + len / 4 + 4096;  // the list can grow between the two calls
-        if (need > g_ifbuf_cap) {
-            uint8_t *nb = (uint8_t *)realloc(g_ifbuf, need);
-            if (nb == NULL) return -1;
-            g_ifbuf = nb;
-            g_ifbuf_cap = need;
+        if (need_size) {
+            len = 0;
+            if (sysctl(mib, 6, NULL, &len, NULL, 0) < 0) return -1;
+            size_t need = len + len / 4 + 4096;
+            if (need > g_ifbuf_cap) {
+                uint8_t *nb = (uint8_t *)realloc(g_ifbuf, need);
+                if (nb == NULL) return -1;
+                g_ifbuf = nb;
+                g_ifbuf_cap = need;
+            }
         }
         len = g_ifbuf_cap;
         if (sysctl(mib, 6, g_ifbuf, &len, NULL, 0) == 0) break;
         if (errno != ENOMEM || attempt == 3) return -1;
+        need_size = 1;
     }
 
     int32_t found = 0;

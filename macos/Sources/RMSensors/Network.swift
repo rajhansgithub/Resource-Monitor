@@ -134,7 +134,8 @@ final class NetworkSampler {
                         upBps: perSecond(dTx, overNs: elapsed),
                         downBps: perSecond(dRx, overNs: elapsed),
                         ipv4: address,
-                        linkBps: baud > 0 ? baud : nil
+                        // 0 and UInt32.max both mean "the driver does not say".
+                        linkBps: (baud > 0 && baud < UInt64(UInt32.max)) ? baud : nil
                     ))
                 }
             }

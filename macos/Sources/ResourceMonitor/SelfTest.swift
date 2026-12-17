@@ -279,6 +279,20 @@ enum SelfTest {
         warn(rBase.wallUs <= 300, "base sample \(Int(rBase.wallUs)) us is over the 300 us goal")
         warn(rTop.wallUs <= 2000, "sample with top-5 processes \(Int(rTop.wallUs)) us is over the 2000 us goal")
 
+        // Where the time goes (base sample, 20 runs, 20 ms apart).
+        print("\nsection costs of a base sample (average us):")
+        var sections: [(name: String, microseconds: Double)] = []
+        for _ in 0..<20 {
+            usleep(20_000)
+            let one = sampler.profile(base, samples: 1)
+            if sections.isEmpty { sections = one } else {
+                for i in 0..<min(sections.count, one.count) { sections[i].microseconds += one[i].microseconds }
+            }
+        }
+        for sec in sections {
+            print("  " + sec.name.padding(toLength: 30, withPad: " ", startingAt: 0) + String(format: "%7.1f", sec.microseconds / 20))
+        }
+
         print("")
         for w in warnings { print("WARN: \(w)") }
         for f in failures { print("FAIL: \(f)") }

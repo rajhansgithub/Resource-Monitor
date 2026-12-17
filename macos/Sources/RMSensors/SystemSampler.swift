@@ -71,6 +71,42 @@ public final class SystemSampler: @unchecked Sendable {
         return lines
     }
 
+    /// Where one sample spends its time, section by section, in microseconds (summed over `samples`
+    /// back-to-back samples). Runs the same sub-samplers as `sample`, so it keeps their deltas moving;
+    /// for `--self-test` and profiling, not for the sampling path.
+    public func profile(_ options: SampleOptions, samples: Int) -> [(name: String, microseconds: Double)] {
+        let names = ["cpu", "memory", "gpu", "disk", "boot volume", "network", "processes", "battery", "thermals", "clock, uptime, thermal state"]
+        var totals = [UInt64](repeating: 0, count: names.count)
+        for _ in 0..<max(samples, 1) {
+            var s = Snapshot()
+            let nowNs = monotonicNs()
+            func lap(_ index: Int, _ body: () -> Void) {
+                let t0 = monotonicNs()
+                body()
+                totals[index] &+= monotonicNs() &- t0
+            }
+            lap(0) { cpu.sample(into: &s.cpu) }
+            lap(1) { memory.sample(into: &s.memory) }
+            lap(2) { s.gpu = gpu.sample(nowNs: nowNs) }
+            lap(3) { s.disk = disk.sample(nowNs: nowNs) }
+            lap(4) { s.bootVolume = volume.read(nowNs: nowNs) }
+            lap(5) { network.sample(nowNs: nowNs, options: options, net: &s.net, rows: &s.interfaces) }
+            lap(6) {
+                if options.processes || options.allProcesses {
+                    processes.sample(nowNs: nowNs, topN: options.processes ? options.topN : 0, all: options.allProcesses, into: &s)
+                }
+            }
+            lap(7) { s.battery = battery.read(nowNs: nowNs) }
+            lap(8) { if options.thermals { thermals.sample(into: &s.thermals, nowNs: nowNs) } }
+            lap(9) {
+                s.time = Date()
+                s.thermals.state = ProcessInfo.processInfo.thermalState.rawValue
+                s.uptime = max(s.time.timeIntervalSince1970 - bootTime, 0)
+            }
+        }
+        return zip(names, totals).map { (name: $0, microseconds: Double($1) / 1000) }
+    }
+
     private static func readBootTime() -> Double {
         var tv = timeval()
         if Sys.read("kern.boottime", into: &tv) {
