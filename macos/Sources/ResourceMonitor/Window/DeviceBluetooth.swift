@@ -19,7 +19,7 @@ struct BluetoothPage: View {
                     DevEmpty(symbol: "dot.radiowaves.left.and.right", title: "No Bluetooth batteries",
                              detail: "Connect AirPods, a Magic Mouse, Keyboard or Trackpad to see their charge here.")
                 } else {
-                    DevGrid(minWidth: 260) {
+                    DevGrid(minWidth: 240) {
                         ForEach(devices) { d in card(d) }
                     }
                 }
@@ -39,7 +39,8 @@ struct BluetoothPage: View {
             title = connected == 1 ? "1 device connected" : "\(connected) devices connected"
         }
         return HStack(alignment: .center) {
-            DevVerdict(symbol: low.isEmpty ? "dot.radiowaves.left.and.right" : "battery.25", tint: low.isEmpty ? DevTone.good : DevTone.warn,
+            DevVerdict(symbol: low.isEmpty ? "dot.radiowaves.left.and.right" : "battery.25",
+                       tint: !low.isEmpty ? DevTone.warn : (devices.isEmpty ? DevTone.muted : DevTone.good),
                        title: title, detail: low.isEmpty ? (devices.isEmpty ? nil : "Batteries look fine") : "Charge it soon")
             VStack(alignment: .trailing, spacing: 4) {
                 Button {

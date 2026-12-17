@@ -93,6 +93,7 @@ extension DeviceStore {
             BTDevice(id: "c", name: "Magic Mouse", kind: "Mouse", connected: true, batteries: [BTBattery(label: "", percent: 18)]),
         ]
         bluetoothUpdated = Date()
+        bluetoothBusy = false
 
         var w = WiFiInfo(interface: "en0")
         w.poweredOn = true

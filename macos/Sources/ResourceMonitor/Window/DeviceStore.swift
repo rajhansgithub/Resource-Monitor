@@ -188,6 +188,8 @@ final class DeviceStore: ObservableObject {
             let chip = r.chip.read()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    defer { done() }
+                    guard !self.demo else { return }
                     self.drives = drives
                     self.driveRates = rates
                     self.setScreens(displays)
@@ -198,7 +200,6 @@ final class DeviceStore: ObservableObject {
                     self.chip = chip
                     self.loaded.formUnion(Page.allCases.filter { $0.isDevice })
                     self.rebuildChecks()
-                    done()
                 }
             }
         }
@@ -206,6 +207,7 @@ final class DeviceStore: ObservableObject {
             let bt = r.bluetooth.read(allowProfiler: true, profilerMaxAge: 0)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    guard !self.demo else { return }
                     self.bluetooth = bt
                     self.bluetoothUpdated = Date()
                 }
@@ -250,6 +252,7 @@ final class DeviceStore: ObservableObject {
                 let d = r.drives.read()
                 let rates = r.drives.sampleIO()
                 DispatchQueue.main.async { MainActor.assumeIsolated {
+                    guard !self.demo else { return }
                     self.drives = d
                     self.driveRates = rates
                     self.finish(page)
@@ -259,6 +262,7 @@ final class DeviceStore: ObservableObject {
             queue.async {
                 let d = r.displays.read()
                 DispatchQueue.main.async { MainActor.assumeIsolated {
+                    guard !self.demo else { return }
                     self.setScreens(d)
                     self.finish(page)
                 } }
@@ -267,6 +271,7 @@ final class DeviceStore: ObservableObject {
             queue.async {
                 let p = r.power.read()
                 DispatchQueue.main.async { MainActor.assumeIsolated {
+                    guard !self.demo else { return }
                     self.power = p
                     self.finish(page)
                 } }
@@ -276,6 +281,7 @@ final class DeviceStore: ObservableObject {
                 let w = r.network.wifi()
                 let p = r.network.ports()
                 DispatchQueue.main.async { MainActor.assumeIsolated {
+                    guard !self.demo else { return }
                     self.wifi = w
                     self.wifiRead = true
                     self.ports = p
@@ -286,6 +292,7 @@ final class DeviceStore: ObservableObject {
             queue.async {
                 let c = r.chip.read()
                 DispatchQueue.main.async { MainActor.assumeIsolated {
+                    guard !self.demo else { return }
                     self.chip = c
                     self.finish(page)
                 } }
@@ -321,6 +328,8 @@ final class DeviceStore: ObservableObject {
         btQueue.async {
             let devices = r.bluetooth.read(allowProfiler: true, profilerMaxAge: maxAge)
             DispatchQueue.main.async { MainActor.assumeIsolated {
+                self.bluetoothBusy = false
+                guard !self.demo else { return }
                 self.bluetooth = devices
                 self.bluetoothUpdated = Date()
                 self.bluetoothBusy = false
@@ -373,20 +382,20 @@ final class DeviceStore: ObservableObject {
         if openPages.contains(.drives) {
             queue.async {
                 let rates = r.drives.sampleIO()
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.pushDriveRates(rates) } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { if !self.demo { self.pushDriveRates(rates) } } }
             }
         }
         if openPages.contains(.power), tick % 2 == 0 {
             queue.async {
                 let live = r.power.live()
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.pushPower(live) } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { if !self.demo { self.pushPower(live) } } }
             }
         }
         if openPages.contains(.power), tick % 10 == 0 { load(.power, page: .power, force: true) }
         if openPages.contains(.network), tick % 3 == 0 {
             queue.async {
                 let w = r.network.wifi()
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.wifi = w } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { if !self.demo { self.wifi = w } } }
             }
         }
         if openPages.contains(.network), tick % 30 == 0 { load(.network, page: .network, force: true) }

@@ -20,9 +20,9 @@ struct PowerPage: View {
                     }
                     flowCard(p)
                     chargerCard(p)
-                    modesCard(p)
                 }
                 DevGrid(minWidth: 520, maxColumns: 1) {
+                    modesCard(p)
                     MetricsCard(store: store)
                 }
             } else if store.loaded.contains(.power) {
@@ -204,23 +204,31 @@ struct PowerPage: View {
 
     private func modesCard(_ p: PowerSupplyInfo) -> some View {
         let low = p.lowPowerMode ?? ProcessInfo.processInfo.isLowPowerModeEnabled
+        let onHold = p.chargingOnHold == true
+        let charging = onHold ? "Paused to protect battery" : (p.charging ? "On" : (p.onAC ? "Not needed" : "Off"))
         return DeviceCard(title: "Modes", subtitle: "Battery settings", symbol: "gearshape.fill", tint: .gray) {
-            HStack {
-                Image(systemName: low ? "tortoise.fill" : "hare.fill").foregroundStyle(low ? DevTone.warn : DevTone.good).frame(width: 20)
-                Fact(label: "Low Power Mode", value: low ? "On" : "Off")
-            }
-            if p.hasBattery {
-                HStack {
-                    Image(systemName: p.chargingOnHold == true ? "pause.circle.fill" : "bolt.circle.fill")
-                        .foregroundStyle(p.chargingOnHold == true ? DevTone.info : DevTone.good).frame(width: 20)
-                    Fact(label: "Charging", value: p.chargingOnHold == true ? "Paused to protect battery" : (p.charging ? "On" : (p.onAC ? "Not needed" : "Off")))
+            HStack(alignment: .center, spacing: 28) {
+                mode(low ? "tortoise.fill" : "hare.fill", low ? DevTone.warn : DevTone.good, "Low Power Mode", low ? "On" : "Off")
+                if p.hasBattery {
+                    mode(onHold ? "pause.circle.fill" : "bolt.circle.fill", onHold ? DevTone.info : DevTone.good, "Charging", charging)
                 }
+                Spacer(minLength: 8)
+                Button(SettingsPane.battery.label) { devOpenSettings(.battery) }
             }
             if low, p.onAC {
                 Text("Low Power Mode slows this Mac even while plugged in.").font(.caption).foregroundStyle(DevTone.warn)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button(SettingsPane.battery.label) { devOpenSettings(.battery) }
+        }
+    }
+
+    private func mode(_ symbol: String, _ tint: Color, _ label: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.title3).foregroundStyle(tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label).font(.caption).foregroundStyle(.secondary)
+                Text(value).font(.callout.weight(.semibold))
+            }
         }
     }
 }

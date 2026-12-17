@@ -367,7 +367,7 @@ struct MemoryPage: View {
         return DeviceCard(title: "Swap", subtitle: "Memory parked on the SSD", symbol: "arrow.left.arrow.right", tint: growing ? DevTone.warn : .teal,
                           badge: growth == nil ? nil : (growing ? "Growing" : "Steady"), badgeTint: growing ? DevTone.warn : DevTone.good) {
             DevBigValue(value: m.swapUsed > 0 ? Fmt.bytes(m.swapUsed) : "None", caption: m.swapTotal > 0 ? "of \(Fmt.bytes(m.swapTotal)) set aside" : "nothing swapped out")
-            if store.swapHistory.count > 1 {
+            if store.swapHistory.count > 1, (store.swapHistory.max() ?? 0) > 0 {
                 Chart(lines: [.init(values: store.swapHistory, color: growing ? DevTone.warn : .teal)], slots: 60).frame(height: 48)
                 Text("Last \(max(store.swapHistory.count / 6, 1)) min").font(.caption2).foregroundStyle(.secondary)
             }
