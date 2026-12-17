@@ -19,6 +19,7 @@ final class MedalStills: ObservableObject {
     /// Drawn and came back empty: not asked for again.
     private var dud = Set<MedalSpec>()
     private var scheduled = false
+    private var flushing = false
     /// The renderer could not start (no Metal, or the shaders failed): views draw a flat stand-in.
     var failed: Bool { !MedalRenderer.shared.available || MedalRenderer.shared.compileError != nil }
 
@@ -38,13 +39,20 @@ final class MedalStills: ObservableObject {
         }
     }
 
+    /// The masks are worked out off the main thread first; then one command buffer draws the batch.
     private func flush() {
         scheduled = false
-        guard !queued.isEmpty else { return }
+        guard !flushing, !queued.isEmpty else { return }
+        flushing = true
         let batch = queued
         queued = []
-        store(batch, MedalRenderer.shared.images(batch))
-        rev &+= 1
+        MedalRenderer.shared.preloadMasks(batch) { [weak self] in
+            guard let self else { return }
+            self.store(batch, MedalRenderer.shared.images(batch))
+            self.flushing = false
+            self.rev &+= 1
+            if !self.queued.isEmpty { self.schedule() }
+        }
     }
 
     private func store(_ specs: [MedalSpec], _ imgs: [CGImage?]) {
@@ -62,7 +70,12 @@ final class MedalStills: ObservableObject {
     /// Draw everything asked for so far now, waiting for the shaders (CI snapshots).
     func drain() {
         guard MedalRenderer.shared.waitReady(timeout: 240) else { return }
-        flush()
+        let deadline = Date().addingTimeInterval(60)
+        while flushing && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        let batch = queued
+        queued = []
+        if !batch.isEmpty { store(batch, MedalRenderer.shared.images(batch)) }
+        rev &+= 1
     }
 
     /// Draw these now and wait (CI snapshots: the page must show its medals in the first frame).
@@ -127,6 +140,7 @@ final class MedalMTKView: MTKView {
     private let born = CACurrentMediaTime()
     private var agePx = 0
     private var frameMs = 0.0
+    private var preloading = false
     private var occlusion: NSObjectProtocol?
 
     init(spec: MedalSpec) {
@@ -275,6 +289,19 @@ final class MedalMTKView: MTKView {
             if idle > 6 && !moving { isPaused = true }
             return
         }
+        if !renderer.masksReady(spec) {
+            // the engraving is worked out off the main thread; draw once it is there
+            if !preloading {
+                preloading = true
+                renderer.preloadMasks([spec]) { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.preloading = false
+                        self?.wake()
+                    }
+                }
+            }
+            return
+        }
         if agePx == 0 { agePx = px }
         var s = spec
         s.size = px
@@ -285,9 +312,13 @@ final class MedalMTKView: MTKView {
         s.time = spec.time + Float(now - born)
         // full quality at rest; fewer samples while it moves if frames are slow
         s.ss = !moving ? 4 : (frameMs > 9 ? 1 : 2)
+        guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
+        // masks and the age layer first (their passes go ahead of the medal's in this command buffer)
         let prepared = renderer.prepare(s, cmd: cmd)
-        guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
-              let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else {
+            cmd.commit()
+            return
+        }
         let x = (Double(drawableSize.width) - Double(px)) / 2, y = (Double(drawableSize.height) - Double(px)) / 2
         renderer.encode(s, prepared, into: enc, x: x.rounded(), y: y.rounded())
         enc.endEncoding()

@@ -85,6 +85,15 @@ final class MedalRenderer: @unchecked Sendable {
     private var backs: [MedalBack: (tex: MTLTexture, stamp: UInt64)] = [:]
     private var ages: [AgeKey: (tex: MTLTexture, stamp: UInt64)] = [:]
     private var frame: UInt64 = 0
+    /// Engraving masks worked out off the main thread, waiting to become textures (guarded by `lock`).
+    private var bytes: [MaskKey: [UInt8]] = [:]
+
+    /// An engraving mask: the icon etched on the die, the tier text round the front, the words on the reverse.
+    enum MaskKey: Hashable {
+        case icon(String)
+        case ring(UInt8)
+        case back(MedalBack)
+    }
 
     private struct AgeKey: Hashable {
         let geo: Int
@@ -225,6 +234,61 @@ final class MedalRenderer: @unchecked Sendable {
         return bubblePipe
     }
 
+    // MARK: - masks
+
+    private func keys(_ s: MedalSpec) -> [MaskKey] {
+        var k: [MaskKey] = []
+        if s.tier <= 4, let i = s.icon { k.append(.icon(i)) }
+        if s.ring { k.append(.ring(s.tier)) }
+        if let b = s.back { k.append(.back(b)) }
+        return k
+    }
+
+    private static func make(_ k: MaskKey) -> [UInt8] {
+        switch k {
+        case .icon(let n): return AchievementIcons.mask(n)
+        case .ring(let t): return MedalMasks.ring(tier: t)
+        case .back(let b): return MedalMasks.back(title: b.title, sub: b.sub)
+        }
+    }
+
+    /// Main thread: is this mask a texture already, or worked out and waiting?
+    private func have(_ k: MaskKey) -> Bool {
+        switch k {
+        case .icon(let n): if icons[n] != nil { return true }
+        case .ring(let t): if rings[t] != nil { return true }
+        case .back(let b): if backs[b] != nil { return true }
+        }
+        lock.lock(); defer { lock.unlock() }
+        return bytes[k] != nil
+    }
+
+    private func takeBytes(_ k: MaskKey) -> [UInt8] {
+        lock.lock()
+        let b = bytes.removeValue(forKey: k)
+        lock.unlock()
+        return b ?? Self.make(k)
+    }
+
+    /// Main thread: every mask this medal needs is ready (drawing it costs no CPU work).
+    func masksReady(_ s: MedalSpec) -> Bool { keys(s).allSatisfy(have) }
+
+    /// Work out the masks these medals still need on other threads (text and distance fields are CPU work), then
+    /// run `then` on the main thread.
+    func preloadMasks(_ specs: [MedalSpec], then: @escaping () -> Void) {
+        let need = Array(Set(specs.flatMap(keys).filter { !have($0) }))
+        if need.isEmpty { then(); return }
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            DispatchQueue.concurrentPerform(iterations: need.count) { i in
+                let m = Self.make(need[i])
+                lock.lock()
+                bytes[need[i]] = m
+                lock.unlock()
+            }
+            DispatchQueue.main.async(execute: then)
+        }
+    }
+
     // MARK: - textures
 
     private func alphaTexture(_ px: [UInt8], n: Int, mips: Bool, cmd: MTLCommandBuffer?) -> MTLTexture? {
@@ -256,14 +320,14 @@ final class MedalRenderer: @unchecked Sendable {
 
     private func iconTexture(_ name: String, cmd: MTLCommandBuffer) -> MTLTexture? {
         if let t = icons[name] { return t }
-        let t = alphaTexture(AchievementIcons.mask(name), n: AchievementIcons.maskN, mips: true, cmd: cmd)
+        let t = alphaTexture(takeBytes(.icon(name)), n: AchievementIcons.maskN, mips: true, cmd: cmd)
         icons[name] = t
         return t
     }
 
     private func ringTexture(_ tier: UInt8, cmd: MTLCommandBuffer) -> MTLTexture? {
         if let t = rings[tier] { return t }
-        let t = alphaTexture(MedalMasks.ring(tier: tier), n: MedalMasks.n, mips: true, cmd: cmd)
+        let t = alphaTexture(takeBytes(.ring(tier)), n: MedalMasks.n, mips: true, cmd: cmd)
         rings[tier] = t
         return t
     }
@@ -273,7 +337,7 @@ final class MedalRenderer: @unchecked Sendable {
             backs[b] = (t.tex, frame)
             return t.tex
         }
-        guard let t = alphaTexture(MedalMasks.back(title: b.title, sub: b.sub), n: MedalMasks.n, mips: true, cmd: cmd) else { return nil }
+        guard let t = alphaTexture(takeBytes(.back(b)), n: MedalMasks.n, mips: true, cmd: cmd) else { return nil }
         if backs.count >= 8, let old = backs.min(by: { $0.value.stamp < $1.value.stamp }) { backs[old.key] = nil }
         backs[b] = (t, frame)
         return t
