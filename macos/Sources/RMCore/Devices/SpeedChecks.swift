@@ -507,7 +507,8 @@ public enum SpeedChecks {
         guard v.total > 0 else { return c }
         let free = min(v.available, v.total)
         let share = Double(free) / Double(v.total)
-        c.now = DevFmt.capacity(free) + " free"
+        // The meter shows how full the volume is; the headline says what is free.
+        c.now = "\(Int(((1 - share) * 100).rounded()))% full"
         c.fraction = 1 - share
         // The startup disk needs room in absolute terms (updates, swap); other volumes only by share.
         let tight = v.boot ? (free < 10_000_000_000 || share < 0.05) : share < 0.05

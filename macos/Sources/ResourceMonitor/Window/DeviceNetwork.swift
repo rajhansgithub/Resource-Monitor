@@ -57,18 +57,21 @@ struct NetworkPage: View {
 
     private func traffic(_ id: String, _ tint: Color) -> some View {
         let h = store.ifaceHistory[id]
-        let now = iface(id)
+        // Rates from the spark's newest point (the same sample); the address only for this Mac, not the demo.
+        let down = h?.down.last.map { Double($0) } ?? iface(id)?.downBps
+        let up = h?.up.last.map { Double($0) } ?? iface(id)?.upBps
+        let ip = store.demo ? nil : iface(id)?.ipv4
         return VStack(alignment: .leading, spacing: 4) {
             if let h = h, h.down.count > 1 {
                 Chart(lines: [.init(values: h.down, color: tint), .init(values: h.up, color: .orange, fill: false)], slots: DeviceStore.sparkLength)
                     .frame(height: 44)
             }
-            if let n = now {
+            if down != nil || ip != nil {
                 HStack(spacing: 12) {
-                    Label(Fmt.rate(n.downBps), systemImage: "arrow.down").foregroundStyle(tint)
-                    Label(Fmt.rate(n.upBps), systemImage: "arrow.up").foregroundStyle(.orange)
+                    if let d = down { Label(Fmt.rate(d), systemImage: "arrow.down").foregroundStyle(tint) }
+                    if let u = up { Label(Fmt.rate(u), systemImage: "arrow.up").foregroundStyle(.orange) }
                     Spacer()
-                    if let ip = n.ipv4 { Text(ip).foregroundStyle(.secondary).textSelection(.enabled) }
+                    if let ip = ip { Text(ip).foregroundStyle(.secondary).textSelection(.enabled) }
                 }
                 .font(.caption).monospacedDigit()
             }

@@ -55,7 +55,7 @@ struct SpeedPage: View {
         case .usb: return "externaldrive.fill"
         case .ethernet: return "cable.connector"
         case .wifi: return "wifi"
-        case .lowPower: return "tortoise.fill"
+        case .lowPower: return "leaf.fill"
         case .charger: return "powerplug.fill"
         case .battery: return "battery.75"
         case .thermal: return "thermometer.medium"

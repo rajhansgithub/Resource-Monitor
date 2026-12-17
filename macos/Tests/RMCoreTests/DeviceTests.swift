@@ -258,6 +258,8 @@ final class SpeedCheckTests: XCTestCase {
         let fine = SpeedChecks.disk(F.Volume(id: "/", name: "Macintosh HD", total: 500 * gb, available: 200 * gb, boot: true))
         XCTAssertEqual(fine.state, .fine)
         XCTAssertEqual(fine.headline, "200 GB free")
+        XCTAssertEqual(fine.now, "60% full")
+        XCTAssertEqual(fine.fraction ?? 0, 0.6, accuracy: 0.001)
         XCTAssertEqual(SpeedChecks.disk(F.Volume(id: "/x", name: "X", total: 0, available: 0, boot: false)).state, .unknown)
         // Small external volumes go by share: a mostly empty 8 GB stick is fine, a full one is not.
         XCTAssertEqual(SpeedChecks.disk(F.Volume(id: "/v", name: "USB", total: 8 * gb, available: 7 * gb, boot: false)).state, .fine)

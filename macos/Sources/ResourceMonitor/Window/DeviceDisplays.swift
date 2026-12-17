@@ -96,7 +96,9 @@ struct DisplaysPage: View {
 
     private func ratesCard(_ s: ScreenFacts) -> some View {
         let now = s.currentHz ?? 0
-        let rates = s.info.ratesHere.isEmpty ? (now > 0 ? [now] : []) : s.info.ratesHere
+        // 59.94 and 60 Hz read the same to people: one chip per whole rate.
+        let raw = s.info.ratesHere.isEmpty ? (now > 0 ? [now] : []) : s.info.ratesHere
+        let rates = Array(Set(raw.map { $0.rounded() })).sorted()
         let slow = below(s)
         return DeviceCard(title: "Refresh rates", subtitle: "At this resolution", symbol: "arrow.triangle.2.circlepath", tint: slow ? DevTone.warn : DevTone.good,
                           badge: slow ? "Below best" : "Best rate", badgeTint: slow ? DevTone.warn : DevTone.good) {
@@ -105,8 +107,8 @@ struct DisplaysPage: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 62), spacing: 6)], alignment: .leading, spacing: 6) {
                     ForEach(rates, id: \.self) { r in
-                        let on = abs(r - now) < 0.05
-                        Text(DevFmt.hz(r) + (r.rounded() != r ? "*" : ""))
+                        let on = abs(r - now.rounded()) < 0.5
+                        Text(DevFmt.hz(r))
                             .font(.callout.weight(on ? .semibold : .regular)).monospacedDigit()
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5)
@@ -157,7 +159,6 @@ struct DisplaysPage: View {
                 DevMeter(fraction: e.edrMax > 1 ? (e.edrNow - 1) / (e.edrMax - 1) : 0, tint: .orange)
                 Text("HDR highlights can be this much brighter than white. Headroom shrinks as you turn brightness up.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if e.edrReference > 1 { Fact(label: "Reference mode", value: String(format: "%.0f×", e.edrReference)) }
             } else {
                 Text("This screen shows standard dynamic range: HDR video plays, without extra-bright highlights.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
