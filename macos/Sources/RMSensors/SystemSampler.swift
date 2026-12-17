@@ -6,7 +6,10 @@ import Foundation
 /// pass is ~1-2 ms, thermals (HID + SMC) are the most expensive part and only run when asked for.
 /// Rates (bytes/s, CPU %) are computed against a monotonic clock that stands still while the Mac
 /// sleeps; `Snapshot.elapsed` is wall-clock time between samples, so a long sleep shows up as a gap.
-public final class SystemSampler {
+///
+/// `@unchecked Sendable` only so the one serial queue that owns the sampler can capture it in a
+/// closure; the sampler itself is not safe to call from two threads at once.
+public final class SystemSampler: @unchecked Sendable {
     public private(set) var machine: MachineInfo
 
     private let cpu: CPUSampler

@@ -29,7 +29,10 @@ final class SamplerTests: XCTestCase {
         XCTAssertGreaterThan(m.memoryTotal, 1 << 28)
         XCTAssertTrue(m.osVersion.hasPrefix("macOS "), m.osVersion)
         if m.appleSilicon {
-            XCTAssertEqual(m.performanceCores + m.efficiencyCores, m.logicalCores)
+            // A VM may not publish its performance levels (both 0); when it does they add up.
+            if m.performanceCores + m.efficiencyCores > 0 {
+                XCTAssertEqual(m.performanceCores + m.efficiencyCores, m.logicalCores)
+            }
         } else {
             XCTAssertEqual(m.performanceCores, 0)
         }
