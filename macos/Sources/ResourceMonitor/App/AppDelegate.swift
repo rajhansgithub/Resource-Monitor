@@ -13,7 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Samples delivered so far and the latest CPU/memory (the CI smoke run checks data flows).
     var smokeReport: String {
         guard let m = model else { return "no model" }
-        return "samples=\(m.samples) cpu=\(Fmt.percent(m.snap.cpu.total)) mem=\(Fmt.bytes(m.snap.memory.used)) menubar=\(m.menuBarMetrics.map(\.rawValue).joined(separator: \",\"))"
+        let bar = m.menuBarMetrics.map(\.rawValue).joined(separator: ",")
+        return "samples=\(m.samples) cpu=\(Fmt.percent(m.snap.cpu.total)) mem=\(Fmt.bytes(m.snap.memory.used)) menubar=\(bar)"
     }
     var smokeSamples: Int { model?.samples ?? 0 }
 
