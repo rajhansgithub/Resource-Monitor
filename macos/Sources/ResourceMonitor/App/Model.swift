@@ -29,13 +29,17 @@ final class Model: ObservableObject {
     var networkPageOpen = false
     /// Insights (RESMON_INSIGHTS_DEMO=1 / desktop fills the pages with demo data).
     var insights: InsightsHub
+    /// Achievements (RESMON_ACHIEVEMENTS_DEMO=1 fills the page with a mid-game demo).
+    let achievements: AchievementHub
 
     init() {
         store = SettingsStore()
         settings = store.load()
         usage = UsageStore(url: Paths.usage)
         insights = InsightsHub(demo: .from(ProcessInfo.processInfo.environment["RESMON_INSIGHTS_DEMO"]))
+        achievements = AchievementHub(demo: AchievementHub.demoFromEnvironment())
         insights.attach(self)
+        achievements.attach(self)
     }
 
     var dark: Bool {

@@ -341,6 +341,9 @@ enum SelfTest {
         // Device pages: what each reader finds here and what it costs.
         DeviceSelfTest.run { warnings.append($0) }
 
+        // Medals: the Metal shaders compile here and every tier draws; the live medal's frame time.
+        MedalSelfTest.run(fail: { failures.append($0) }, warn: { warnings.append($0) })
+
         print("")
         for w in warnings { print("WARN: \(w)") }
         for f in failures { print("FAIL: \(f)") }

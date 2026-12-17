@@ -41,11 +41,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.noticePage = Page.forInsight(n.key)
             self?.notifier.post(Alert(kind: .cpu, title: n.title, body: n.text))
         }
+        model.achievements.onNotice = { [weak self] title, body in
+            Log.write("achievement: \(title)")
+            self?.noticePage = .achievements
+            self?.notifier.post(Alert(kind: .cpu, title: title, body: body))
+        }
         panel.onOpenWindow = { [weak self] name in self?.windows.show(named: name) }
         panel.onOpened = { [weak self] in self?.engine.sampleNow() }
         bar.menu = { [weak self] in self?.statusMenu() ?? NSMenu() }
         NSApp.mainMenu = mainMenu()
         updater.onUpdated = { [weak self] v in
+            self?.model.achievements.updateInstalled()
             self?.notifier.post(Alert(kind: .cpu, title: "Updated to \(v)", body: "Resource Monitor is up to date."))
         }
         updater.announceIfUpdated()
@@ -79,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         model?.usage.save()
         model?.insights.flushNow()
+        model?.achievements.flush()
         Log.write("exit")
     }
 

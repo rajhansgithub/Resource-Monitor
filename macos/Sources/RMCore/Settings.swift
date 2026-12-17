@@ -56,6 +56,8 @@ public struct Settings: Equatable, Sendable {
     /// Bag Guard: put a Mac that stays awake in a bag back to sleep. Off by default.
     public var bagGuard = false
     public var achievements = true
+    /// Notifications when an achievement unlocks.
+    public var achievementToasts = true
     public var uiSounds = false
     public var firstRun = true
     public var lastPage = ""
@@ -123,6 +125,7 @@ public final class SettingsStore {
         bool("insight_toasts", &s.insightToasts)
         bool("bag_guard", &s.bagGuard)
         bool("achievements", &s.achievements)
+        bool("achievement_toasts", &s.achievementToasts)
         bool("ui_sounds", &s.uiSounds)
         bool("first_run", &s.firstRun)
         if let v = d.string(forKey: "window_page") { s.lastPage = v }
@@ -161,6 +164,7 @@ public final class SettingsStore {
         d.set(s.insightToasts, forKey: "insight_toasts")
         d.set(s.bagGuard, forKey: "bag_guard")
         d.set(s.achievements, forKey: "achievements")
+        d.set(s.achievementToasts, forKey: "achievement_toasts")
         d.set(s.uiSounds, forKey: "ui_sounds")
         d.set(s.firstRun, forKey: "first_run")
         d.set(s.lastPage, forKey: "window_page")

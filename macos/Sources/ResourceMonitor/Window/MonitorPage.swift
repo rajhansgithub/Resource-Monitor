@@ -236,12 +236,15 @@ struct MonitorPage: View {
     }
 }
 
+@MainActor
 private func quit(_ pid: pid_t, force: Bool) {
+    let ok: Bool
     if let a = NSRunningApplication(processIdentifier: pid) {
-        _ = force ? a.forceTerminate() : a.terminate()
+        ok = force ? a.forceTerminate() : a.terminate()
     } else {
-        _ = kill(pid, force ? SIGKILL : SIGTERM)
+        ok = kill(pid, force ? SIGKILL : SIGTERM) == 0
     }
+    AchievementHub.current?.taskEnded(ok: ok)
 }
 
 /// The running engine, for pages that want a fresh sample now.

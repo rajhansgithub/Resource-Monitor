@@ -45,6 +45,13 @@ struct GeneralPage: View {
                     .disabled(!model.settings.insights)
                 Text("Bag Guard lives on the Sleep Verdict page.").font(.caption).foregroundStyle(.secondary)
             }
+            Section("Achievements") {
+                Toggle("Achievements", isOn: $model.settings.achievements)
+                Toggle("Notify me when I unlock one", isOn: $model.settings.achievementToasts)
+                    .disabled(!model.settings.achievements)
+                Text("Counted from what the app already samples, on this Mac only. Off keeps your medals and counts nothing.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .onAppear { login = LoginItem.enabled }

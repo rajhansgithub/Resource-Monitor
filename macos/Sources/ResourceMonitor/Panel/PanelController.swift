@@ -193,12 +193,14 @@ final class PanelController: NSObject {
 
     @objc private func quitApp(_ sender: NSMenuItem) {
         guard let pid = sender.representedObject as? Int32 else { return }
-        if let a = NSRunningApplication(processIdentifier: pid) { a.terminate() } else { kill(pid, SIGTERM) }
+        let ok = NSRunningApplication(processIdentifier: pid).map { $0.terminate() } ?? (kill(pid, SIGTERM) == 0)
+        AchievementHub.current?.taskEnded(ok: ok)
     }
 
     @objc private func forceQuit(_ sender: NSMenuItem) {
         guard let pid = sender.representedObject as? Int32 else { return }
-        if let a = NSRunningApplication(processIdentifier: pid) { a.forceTerminate() } else { kill(pid, SIGKILL) }
+        let ok = NSRunningApplication(processIdentifier: pid).map { $0.forceTerminate() } ?? (kill(pid, SIGKILL) == 0)
+        AchievementHub.current?.taskEnded(ok: ok)
     }
 
     @objc private func showInFinder(_ sender: NSMenuItem) {

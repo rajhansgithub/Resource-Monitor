@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Pages of the main window, in sidebar order.
 enum Page: String, CaseIterable, Identifiable, Hashable {
-    case overview, monitor
+    case overview, achievements, monitor
     case incidents, sleep, heldBack, beforeAfter, ghost
     case general, metrics, colours, alerts, data, about
     // Devices section (DevicePages.swift).
@@ -15,6 +15,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .overview: return "Overview"
+        case .achievements: return "Achievements"
         case .monitor: return "Monitor"
         case .incidents: return "Incident Cards"
         case .sleep: return "Sleep Verdict"
@@ -41,6 +42,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     var symbol: String {
         switch self {
         case .overview: return "house"
+        case .achievements: return "medal"
         case .monitor: return "waveform.path.ecg.rectangle"
         case .incidents: return "exclamationmark.bubble"
         case .sleep: return "moon.zzz"
@@ -64,7 +66,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    static let main: [Page] = [.overview, .monitor]
+    static let main: [Page] = [.overview, .achievements, .monitor]
     static let insights: [Page] = [.incidents, .sleep, .heldBack, .beforeAfter, .ghost]
     static let settings: [Page] = [.general, .metrics, .colours, .alerts, .data]
 }
@@ -101,6 +103,7 @@ struct MainView: View {
             Group {
                 switch nav.page ?? .overview {
                 case .overview: OverviewPage(model: model, nav: nav)
+                case .achievements: AchievementsPage(model: model, hub: model.achievements)
                 case .monitor: MonitorPage(model: model, nav: nav)
                 case .incidents, .sleep, .heldBack, .beforeAfter, .ghost:
                     InsightsPage(model: model, hub: model.insights, page: nav.page ?? .incidents).id(nav.page)

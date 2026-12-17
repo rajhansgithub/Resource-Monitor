@@ -68,13 +68,14 @@ final class Engine {
         o.interface = model.settings.interface.isEmpty ? nil : model.settings.interface
         o.thermals = n % 2 == 1 || model.panelOpen || model.monitorOpen
         let sampler = self.sampler
+        let thermals = o.thermals
         queue.async { [weak self] in
             let s = sampler.sample(o)
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.deliver(s) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.deliver(s, thermals: thermals) } }
         }
     }
 
-    private func deliver(_ s: Snapshot) {
+    private func deliver(_ s: Snapshot, thermals: Bool) {
         model.apply(s)
         model.insights.feed(s, interval: interval, appleSilicon: model.machine.appleSilicon)
         var input = AlertInput(cpu: s.cpu.total, ram: s.memory.percent)
@@ -91,9 +92,11 @@ final class Engine {
         input.cap = model.cycle()
         var rules = model.settings.alerts
         rules.capGB = model.settings.dataCapGB
-        for a in alerts.check(input, rules: rules, now: ProcessInfo.processInfo.systemUptime) {
+        let now = ProcessInfo.processInfo.systemUptime
+        for a in alerts.check(input, rules: rules, now: now) {
             onAlert?(a)
         }
+        model.achievements.feed(s, thermals: thermals, alert: input, rules: rules, now: now)
         if Date().timeIntervalSince(lastSave) >= 60 {
             lastSave = Date()
             model.usage.save()
