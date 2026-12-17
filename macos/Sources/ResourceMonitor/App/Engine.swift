@@ -64,7 +64,7 @@ final class Engine {
         var o = SampleOptions()
         o.processes = model.panelOpen || model.monitorOpen || model.menuBarMetrics.contains(.topProcess) || model.insights.wantsProcs
         o.allProcesses = model.monitorOpen
-        o.interfaces = model.monitorOpen
+        o.interfaces = model.monitorOpen || model.networkPageOpen
         o.interface = model.settings.interface.isEmpty ? nil : model.settings.interface
         o.thermals = n % 2 == 1 || model.panelOpen || model.monitorOpen
         let sampler = self.sampler

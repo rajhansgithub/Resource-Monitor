@@ -8,6 +8,8 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     case overview, monitor
     case incidents, sleep, heldBack, beforeAfter, ghost
     case general, metrics, colours, alerts, data, about
+    // Devices section (DevicePages.swift).
+    case chip, memory, drives, displays, power, bluetooth, network, speed
     var id: String { rawValue }
 
     var title: String {
@@ -25,6 +27,14 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .alerts: return "Alerts"
         case .data: return "Data"
         case .about: return "About"
+        case .chip: return "Chip"
+        case .memory: return "Memory"
+        case .drives: return "Drives"
+        case .displays: return "Displays"
+        case .power: return "Battery & power"
+        case .bluetooth: return "Bluetooth"
+        case .network: return "Network"
+        case .speed: return "Full speed"
         }
     }
 
@@ -34,15 +44,23 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .monitor: return "waveform.path.ecg.rectangle"
         case .incidents: return "exclamationmark.bubble"
         case .sleep: return "moon.zzz"
-        case .heldBack: return "speedometer"
+        case .heldBack: return "tortoise"
         case .beforeAfter: return "arrow.left.arrow.right"
-        case .ghost: return "memorychip"
+        case .ghost: return "questionmark.square.dashed"
         case .general: return "gearshape"
         case .metrics: return "menubar.rectangle"
         case .colours: return "paintpalette"
         case .alerts: return "bell.badge"
         case .data: return "arrow.up.arrow.down.circle"
         case .about: return "info.circle"
+        case .chip: return "cpu"
+        case .memory: return "memorychip"
+        case .drives: return "internaldrive"
+        case .displays: return "display"
+        case .power: return "battery.75"
+        case .bluetooth: return "dot.radiowaves.left.and.right"
+        case .network: return "network"
+        case .speed: return "speedometer"
         }
     }
 
@@ -68,6 +86,9 @@ struct MainView: View {
                 Section("Insights") {
                     ForEach(Page.insights) { p in Label(p.title, systemImage: p.symbol).tag(p) }
                 }
+                Section("Devices") {
+                    ForEach(Page.devices) { p in Label(p.title, systemImage: p.symbol).tag(p) }
+                }
                 Section("Settings") {
                     ForEach(Page.settings) { p in Label(p.title, systemImage: p.symbol).tag(p) }
                 }
@@ -80,7 +101,7 @@ struct MainView: View {
             Group {
                 switch nav.page ?? .overview {
                 case .overview: OverviewPage(model: model, nav: nav)
-                case .monitor: MonitorPage(model: model)
+                case .monitor: MonitorPage(model: model, nav: nav)
                 case .incidents, .sleep, .heldBack, .beforeAfter, .ghost:
                     InsightsPage(model: model, hub: model.insights, page: nav.page ?? .incidents).id(nav.page)
                 case .general: GeneralPage(model: model)
@@ -89,6 +110,8 @@ struct MainView: View {
                 case .alerts: AlertsPage(model: model)
                 case .data: DataPage(model: model)
                 case .about: AboutPage(model: model, updater: updater)
+                case .chip, .memory, .drives, .displays, .power, .bluetooth, .network, .speed:
+                    DevicePage(page: nav.page ?? .overview, model: model, nav: nav)
                 }
             }
             .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

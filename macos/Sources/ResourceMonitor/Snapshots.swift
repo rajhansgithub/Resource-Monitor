@@ -22,6 +22,8 @@ enum Snapshots {
         engine.start()
         let updater = Updater()
         Engines.current = engine
+        // Device pages: read drives, displays, power, network and Bluetooth while the engine samples.
+        DeviceStore.shared.loadEverything(model) {}
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
             MainActor.assumeIsolated {
                 render(model: model, updater: updater, out: out)
@@ -60,8 +62,26 @@ enum Snapshots {
                 nav.page = page
                 let host = NSHostingView(rootView: MainView(model: model, nav: nav, updater: updater)
                     .background(Color(nsColor: .windowBackgroundColor)))
-                save(host, appearance: ap, scale: 1, size: NSSize(width: 1040, height: 720),
+                save(host, appearance: ap, scale: 1, size: NSSize(width: 1040, height: page.isDevice ? 960 : 720),
                      to: out.appendingPathComponent("window-\(page.rawValue)-\(name).png"))
+            }
+        }
+        // Device pages again with the demo Mac (M3 MacBook Pro, two screens, USB drive, Wi-Fi), plus wide ones
+        // for the card reflow.
+        DeviceStore.shared.setDemo(true)
+        for (theme, name) in [(Theme.light, "light"), (Theme.dark, "dark")] {
+            let ap = NSAppearance(named: theme == .dark ? .darkAqua : .aqua)!
+            model.settings.theme = theme
+            var shots: [(Page, NSSize, String)] = Page.allCases.filter(\.isDevice).map { ($0, NSSize(width: 1040, height: 960), "demo-\(name)") }
+            if theme == .light {
+                shots += [Page.drives, .speed].map { ($0, NSSize(width: 1600, height: 900), "demo-wide-light") }
+            }
+            for (page, size, tag) in shots {
+                let nav = Navigation()
+                nav.page = page
+                let host = NSHostingView(rootView: MainView(model: model, nav: nav, updater: updater)
+                    .background(Color(nsColor: .windowBackgroundColor)))
+                save(host, appearance: ap, scale: 1, size: size, to: out.appendingPathComponent("window-\(page.rawValue)-\(tag).png"))
             }
         }
         // A Mac without a battery: Sleep Verdict and Held Back drop the battery wording.
