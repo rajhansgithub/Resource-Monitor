@@ -24,12 +24,17 @@ public enum InsightsDemo {
         ins.incidents.load(.init(cards: older, toastDay: today, toastCount: 0), now: now)
 
         // Held Back history.
-        ins.held.load(.init(episodes: laptop ? [
-            .init(start: now - 29 * 3600, dur: 12 * 60, minCeiling: nil, thermal: 2, reason: HeldBack.Reason.hot(2).text),
-            .init(start: now - 5 * 3600, dur: 40 * 60, minCeiling: nil, thermal: 0, reason: HeldBack.Reason.lowPower.text),
-        ] : [
-            .init(start: now - 27 * 3600, dur: 6 * 60, minCeiling: nil, thermal: 2, reason: HeldBack.Reason.hot(2).text),
-        ]), now: now)
+        typealias Ep = HeldBack.Episode
+        let hot: String = HeldBack.Reason.hot(2).text
+        let lowPower: String = HeldBack.Reason.lowPower.text
+        var episodes: [Ep] = []
+        if laptop {
+            episodes.append(Ep(start: now - 29.0 * 3600, dur: 720.0, minCeiling: nil, thermal: 2, reason: hot))
+            episodes.append(Ep(start: now - 5.0 * 3600, dur: 2400.0, minCeiling: nil, thermal: 0, reason: lowPower))
+        } else {
+            episodes.append(Ep(start: now - 27.0 * 3600, dur: 360.0, minCeiling: nil, thermal: 2, reason: hot))
+        }
+        ins.held.load(.init(episodes: episodes), now: now)
 
         // Ghost: five days of uptime, flat at first, then growing about half a GB a day.
         let uptime0 = 5 * 86_400.0 + 3 * 3600
@@ -118,36 +123,53 @@ public enum InsightsDemo {
         }
 
         // Nights, newest last.
-        let mornings = (0..<(laptop ? 14 : 7)).map { k in InsightTime.start(ofDay: today - (laptop ? 13 : 6) + k) + 7 * 3600 + 10 * 60 }
-        let drains = [0.4, 0.3, 1.2, 0.5, 0.6, 2.4, 0.4, 0.5, 0.3, 0.4, 1.1, 0.5, 0.4, 2.6]
-        let awake = [3.0, 2, 4, 2, 61, 3, 4]
+        let nightCount: Int = laptop ? 14 : 7
+        var mornings: [Double] = []
+        for k in 0..<nightCount {
+            let day: Int = today - (nightCount - 1) + k
+            mornings.append(InsightTime.start(ofDay: day) + 7.0 * 3600 + 600)
+        }
+        let drains: [Double] = [0.4, 0.3, 1.2, 0.5, 0.6, 2.4, 0.4, 0.5, 0.3, 0.4, 1.1, 0.5, 0.4, 2.6]
+        let awakeShare: [Double] = [3, 2, 4, 2, 61, 3, 4]
         for (k, end) in mornings.enumerated() {
-            let total = (7.5 + 0.6 * noise(k)) * 3600
+            let total: Double = (7.5 + 0.6 * noise(k)) * 3600
+            let last: Bool = k == mornings.count - 1
+            var night: SleepVerdict.Night
             if laptop {
-                let rate = drains[k]
-                let lost = rate * total / 3600
-                let last = k == mornings.count - 1
-                ins.sleep.add(.init(start: end - total, end: end, awake: total * (last ? 0.34 : 0.03), darkWakes: last ? 9 : 2,
-                                    battery: true, onAC: false, pct0: 92, pct1: 92 - lost,
-                                    culprit: last ? "Microsoft Teams" : nil, culpritCPU: last ? 720 : 0,
-                                    wake: last ? "opening the lid" : (k % 2 == 0 ? "the power button" : "opening the lid")), now: end)
+                let lost: Double = drains[k] * total / 3600
+                let share: Double = last ? 0.34 : 0.03
+                let wake: String = last || k % 2 == 1 ? "opening the lid" : "the power button"
+                night = SleepVerdict.Night(start: end - total, end: end, awake: total * share, battery: true, onAC: false)
+                night.darkWakes = last ? 9 : 2
+                night.pct0 = 92
+                night.pct1 = 92 - lost
+                night.culprit = last ? "Microsoft Teams" : nil
+                night.culpritCPU = last ? 720 : 0
+                night.wake = wake
             } else {
-                let last = k == mornings.count - 1
-                ins.sleep.add(.init(start: end - total, end: end, awake: total * awake[k] / 100, darkWakes: last ? 3 : 1, battery: false, onAC: true,
-                                    culprit: awake[k] > 50 ? "backupd" : nil, culpritCPU: awake[k] > 50 ? 400 : 0,
-                                    wake: last ? "the keyboard" : "the trackpad or mouse"), now: end)
+                let share: Double = awakeShare[k] / 100
+                night = SleepVerdict.Night(start: end - total, end: end, awake: total * share, battery: false, onAC: true)
+                night.darkWakes = last ? 3 : 1
+                night.culprit = share > 0.5 ? "backupd" : nil
+                night.culpritCPU = share > 0.5 ? 400 : 0
+                night.wake = last ? "the keyboard" : "the trackpad or mouse"
             }
+            ins.sleep.add(night, now: end)
         }
 
         // Before / After: 30 days, a macOS update 9 days ago that added memory and processes.
         var rows: [IdleBaseline.DayRow] = []
         for d in (today - 29)...today {
-            let after = d > today - 9
-            let k = d - today + 29
-            rows.append(.init(day: d, mins: d == today ? 37 : 60 + Double(k % 5) * 12, cpu: (after ? 2.2 : 1.8) + 0.3 * noise(k),
-                              ram: UInt64(((after ? 5.6 : 5.1) + 0.08 * noise(k + 5)) * gb), procs: (after ? 534 : 512) + Int(4 * noise(k + 9)),
-                              disk: 60_000 + 20_000 * noise(k), net: 12_000,
-                              top: after ? [.init(n: "mediaanalysisd", v: 1.2), .init(n: "WindowServer", v: 0.8)] : [.init(n: "WindowServer", v: 0.8)]))
+            let after: Bool = d > today - 9
+            let k: Int = d - today + 29
+            let mins: Double = d == today ? 37 : 60 + Double(k % 5) * 12
+            let cpu: Double = (after ? 2.2 : 1.8) + 0.3 * noise(k)
+            let ramGB: Double = (after ? 5.6 : 5.1) + 0.08 * noise(k + 5)
+            let procs: Int = (after ? 534 : 512) + Int(4 * noise(k + 9))
+            let disk: Double = 60_000 + 20_000 * noise(k)
+            var top: [IdleBaseline.DayRow.Top] = [IdleBaseline.DayRow.Top(n: "WindowServer", v: 0.8)]
+            if after { top.insert(IdleBaseline.DayRow.Top(n: "mediaanalysisd", v: 1.2), at: 0) }
+            rows.append(IdleBaseline.DayRow(day: d, mins: mins, cpu: cpu, ram: UInt64(ramGB * gb), procs: procs, disk: disk, net: 12_000, top: top))
         }
         ins.baseline.set(rows: rows, markers: [
             .init(day: today - 24, kind: .apps, label: "Updated Safari, Slack"),
