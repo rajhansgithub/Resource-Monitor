@@ -27,6 +27,14 @@ if let i = args.firstIndex(of: "--smoke"), i + 1 < args.count, let secs = Double
 }
 
 let app = NSApplication.shared
+
+// `--render DIR`: write PNGs of every surface (CI checks the UI with them), then quit.
+if let i = args.firstIndex(of: "--render"), i + 1 < args.count {
+    app.setActivationPolicy(.accessory)
+    MainActor.assumeIsolated { Snapshots.run(dir: args[i + 1]) }
+    app.run()
+}
+
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 app.setActivationPolicy(.accessory)

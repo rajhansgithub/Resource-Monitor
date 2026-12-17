@@ -16,6 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model = Model()
         engine = Engine(model: model)
         Engines.current = engine
+        // A second launch asks this copy to show its window.
+        DistributedNotificationCenter.default().addObserver(forName: .init("in.emulsionlabs.ResourceMonitor.show"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.windows.show() }
+        }
         bar = StatusBarController(model: model)
         panel = PanelController(model: model, bar: bar)
         windows = WindowController(model: model, updater: updater)

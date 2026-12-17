@@ -56,6 +56,15 @@ jobs:
       - name: Launch the app and keep it running
         run: |
           "build/Resource Monitor.app/Contents/MacOS/ResourceMonitor" --smoke 8
+      - name: Render UI snapshots
+        timeout-minutes: 3
+        run: |
+          "build/Resource Monitor.app/Contents/MacOS/ResourceMonitor" --render "$PWD/build/snapshots"
+          ls build/snapshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-snapshots
+          path: macos/build/snapshots
       - uses: actions/upload-artifact@v4
         with:
           name: ResourceMonitor-mac
