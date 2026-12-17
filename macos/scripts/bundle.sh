@@ -32,6 +32,7 @@ strip -x "$APP/Contents/MacOS/ResourceMonitor" 2>/dev/null || true
 
 # Bundled fonts: the same families the Windows looks use (OFL; licences ship alongside).
 cp "$ROOT"/res/fonts/*.ttf "$ROOT"/res/fonts/OFL-*.txt "$APP/Contents/Resources/Fonts/"
+cp "$ROOT"/res/gods-eye/gods-eye-view.html "$APP/Contents/Resources/"
 
 # Metal shaders, compiled to a library when the toolchain has the Metal compiler,
 # else shipped as source and compiled at first use.

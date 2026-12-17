@@ -62,7 +62,7 @@ final class Engine {
     func sampleNow() {
         n += 1
         var o = SampleOptions()
-        o.processes = model.panelOpen || model.monitorOpen || model.menuBarMetrics.contains(.topProcess) || model.insights.wantsProcs
+        o.processes = model.panelOpen || model.monitorOpen || model.godsEyeOpen || model.menuBarMetrics.contains(.topProcess) || model.insights.wantsProcs
         o.allProcesses = model.monitorOpen
         o.interfaces = model.monitorOpen || model.networkPageOpen
         o.interface = model.settings.interface.isEmpty ? nil : model.settings.interface

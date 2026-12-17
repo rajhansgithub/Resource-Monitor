@@ -28,11 +28,20 @@ enum Snapshots {
         Engines.current = engine
         // Device pages: read drives, displays, power, network and Bluetooth while the engine samples.
         DeviceStore.shared.loadEverything(model) {}
+        // God's Eye View: open the 3D page so its WebGL scene can be captured too.
+        GodsEye.shared.open(model: model)
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
             MainActor.assumeIsolated {
-                render(model: model, updater: updater, out: out)
-                model.settings = saved
-                exit(0)
+                var done = false
+                func finish() {
+                    guard !done else { return }
+                    done = true
+                    render(model: model, updater: updater, out: out)
+                    model.settings = saved
+                    exit(0)
+                }
+                GodsEye.shared.snapshot(to: out.appendingPathComponent("godseye-3d.png")) { finish() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 10) { MainActor.assumeIsolated { finish() } }
             }
         }
     }

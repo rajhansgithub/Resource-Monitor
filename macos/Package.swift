@@ -41,6 +41,7 @@ let package = Package(
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("UserNotifications"),
+                .linkedFramework("WebKit"),
             ]
         ),
         .testTarget(name: "RMCoreTests", dependencies: ["RMCore"], path: "Tests/RMCoreTests"),

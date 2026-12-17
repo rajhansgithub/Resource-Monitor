@@ -101,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(.separator())
         add(m, "Open Resource Monitor…", #selector(openOverview), "o")
         add(m, "Monitor", #selector(openMonitor), "")
+        add(m, "God's Eye View", #selector(openGodsEye), "")
         add(m, "Settings…", #selector(openSettings), ",")
         m.addItem(.separator())
         add(m, "Activity Monitor", #selector(openActivityMonitor), "")
@@ -172,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openWebsite() { NSWorkspace.shared.open(AppInfo.website) }
     @objc private func openOverview() { windows.show(.overview) }
     @objc private func openMonitor() { windows.show(.monitor) }
+    @objc private func openGodsEye() { GodsEye.shared.open(model: model) }
     @objc private func openData() { windows.show(.data) }
     @objc private func openSettings() { windows.show(.general) }
     @objc private func openAbout() { windows.show(.about) }

@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Pages of the main window, in sidebar order.
 enum Page: String, CaseIterable, Identifiable, Hashable {
-    case overview, achievements, monitor
+    case overview, achievements, godsEye, monitor
     case incidents, sleep, heldBack, beforeAfter, ghost
     case general, metrics, colours, alerts, data, about
     // Devices section (DevicePages.swift).
@@ -16,6 +16,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .overview: return "Overview"
         case .achievements: return "Achievements"
+        case .godsEye: return "God's Eye View"
         case .monitor: return "Monitor"
         case .incidents: return "Incident Cards"
         case .sleep: return "Sleep Verdict"
@@ -43,6 +44,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .overview: return "house"
         case .achievements: return "medal"
+        case .godsEye: return "cube.transparent"
         case .monitor: return "waveform.path.ecg.rectangle"
         case .incidents: return "exclamationmark.bubble"
         case .sleep: return "moon.zzz"
@@ -66,7 +68,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    static let main: [Page] = [.overview, .achievements, .monitor]
+    static let main: [Page] = [.overview, .achievements, .godsEye, .monitor]
     static let insights: [Page] = [.incidents, .sleep, .heldBack, .beforeAfter, .ghost]
     static let settings: [Page] = [.general, .metrics, .colours, .alerts, .data]
 }
@@ -104,6 +106,7 @@ struct MainView: View {
                 switch nav.page ?? .overview {
                 case .overview: OverviewPage(model: model, nav: nav)
                 case .achievements: AchievementsPage(model: model, hub: model.achievements)
+                case .godsEye: GodsEyePage(model: model)
                 case .monitor: MonitorPage(model: model, nav: nav)
                 case .incidents, .sleep, .heldBack, .beforeAfter, .ghost:
                     InsightsPage(model: model, hub: model.insights, page: nav.page ?? .incidents).id(nav.page)

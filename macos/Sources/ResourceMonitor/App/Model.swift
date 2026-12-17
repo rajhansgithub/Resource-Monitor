@@ -25,6 +25,8 @@ final class Model: ObservableObject {
     /// Who is looking: these decide what the next sample collects.
     var panelOpen = false
     var monitorOpen = false
+    /// God's Eye View window is open (it shows the busiest apps, so processes are sampled).
+    @Published var godsEyeOpen = false
     /// The Network device page is open: the sample also lists interfaces.
     var networkPageOpen = false
     /// Insights (RESMON_INSIGHTS_DEMO=1 / desktop fills the pages with demo data).
