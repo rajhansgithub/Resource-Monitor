@@ -146,10 +146,6 @@ final class MedalMTKView: MTKView {
 
     required init(coder: NSCoder) { fatalError() }
 
-    deinit {
-        if let occlusion { NotificationCenter.default.removeObserver(occlusion) }
-    }
-
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

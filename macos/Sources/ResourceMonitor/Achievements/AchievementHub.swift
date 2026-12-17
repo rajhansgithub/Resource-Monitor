@@ -35,6 +35,8 @@ final class AchievementHub: ObservableObject {
     private var fullscreenAt: Double = -1_000
     private var fullscreen = false
     private var screensAsleep = false
+    /// Displays showing the meters, kept up to date by the screen-change notification (not read per sample).
+    private var menuBarScreens: UInt8 = 1
     /// The time the medals' dust is drawn for: moves on in 10-minute steps so the stills are not redrawn all the time.
     private(set) var wearNow: UInt64
 
@@ -81,6 +83,10 @@ final class AchievementHub: ObservableObject {
         observers.append(ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.flush() }
         })
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.countScreens() }
+        })
+        countScreens()
     }
 
     // MARK: - feeding
@@ -150,8 +156,12 @@ final class AchievementHub: ObservableObject {
     /// Displays whose menu bar shows the meters: every display when each has its own menu bar (Displays have
     /// separate Spaces), else the main one. None while the displays sleep or no meter is shown.
     private func menuBars(_ model: Model) -> UInt8 {
-        if screensAsleep || model.menuBarMetrics.isEmpty { return 0 }
-        return NSScreen.screensHaveSeparateSpaces ? UInt8(clamping: max(NSScreen.screens.count, 1)) : 1
+        if screensAsleep || model.settings.shown.isEmpty { return 0 }
+        return menuBarScreens
+    }
+
+    private func countScreens() {
+        menuBarScreens = NSScreen.screensHaveSeparateSpaces ? UInt8(clamping: max(NSScreen.screens.count, 1)) : 1
     }
 
     /// Seconds since the last keyboard, mouse or trackpad event.

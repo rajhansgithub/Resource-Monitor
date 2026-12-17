@@ -180,7 +180,10 @@ final class AchievementCoreTests: XCTestCase {
         s.ps["rack_watch"] = 2
         s.u["power_on"] = 1
         s.u["watch"] = 1
-        XCTAssertEqual(A.totalXP(s), 10 + 7 + (25 + 50 + 100) + (100 + 200) + 25)
+        let ladder: UInt64 = 25 + 50 + 100
+        let record: UInt64 = 100 + 200
+        let flat: UInt64 = 10 + 7
+        XCTAssertEqual(A.totalXP(s), flat + ladder + record + 25)
     }
 
     func testRecordsFollowTheWeakestPiece() {
