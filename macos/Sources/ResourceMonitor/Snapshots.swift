@@ -143,7 +143,7 @@ enum Snapshots {
         let views: [(NSView, NSSize)] = [
             (achievementsWindow(model, updater), NSSize(width: 1040, height: 2600)),
             (achievementsWindow(model, updater), NSSize(width: 1600, height: 1800)),
-            (achievementsPage(model, inspect: "mover"), NSSize(width: 900, height: 720)),
+            (achievementsPage(model, inspect: "render"), NSSize(width: 900, height: 720)),
             (achievementsPage(model, inspect: "watch"), NSSize(width: 900, height: 720)),
             (achievementsPage(model, selected: 19), NSSize(width: 830, height: 2600)),
         ]
@@ -161,7 +161,7 @@ enum Snapshots {
             model.settings.theme = theme
             save(achievementsWindow(model, updater), appearance: ap, scale: 1, size: NSSize(width: 1040, height: 2600),
                  to: out.appendingPathComponent("achievements-tall-\(name).png"))
-            save(achievementsPage(model, inspect: "mover"), appearance: ap, scale: 1, size: NSSize(width: 900, height: 720),
+            save(achievementsPage(model, inspect: "render"), appearance: ap, scale: 1, size: NSSize(width: 900, height: 720),
                  to: out.appendingPathComponent("achievements-inspector-\(name).png"))
         }
         let light = NSAppearance(named: .aqua)!
@@ -191,6 +191,8 @@ enum Snapshots {
                 if row == 2 {
                     if tier < 7 { s.dust = 0.9; s.web = 1; s.webSeed = Float(t) / 9 + 0.1 }
                     if t == 3 || t == 6 {
+                        s.dust = 0.12
+                        s.web = 0.2
                         s.yaw = 200
                         s.pitch = -10
                         s.back = MedalBack(title: t == 3 ? "Data Mover" : "Bandwidth", sub: "\(Achievements.tierNames[t - 1]) \u{B7} 5 DEC 2026".uppercased())

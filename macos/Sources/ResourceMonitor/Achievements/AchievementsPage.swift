@@ -54,7 +54,7 @@ struct AchievementsPage: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 if let id = inspect {
-                    AchievementInspector(hub: hub, id: id, width: geo.size.width, close: { inspect = nil }, go: { inspect = $0 })
+                    AchievementInspector(hub: hub, id: id, width: geo.size.width, height: geo.size.height, close: { inspect = nil }, go: { inspect = $0 })
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
@@ -549,6 +549,7 @@ private struct AchievementInspector: View {
     @ObservedObject var hub: AchievementHub
     let id: String
     let width: CGFloat
+    let height: CGFloat
     var close: () -> Void
     var go: (String) -> Void
     @Environment(\.colorScheme) private var scheme
@@ -570,12 +571,18 @@ private struct AchievementInspector: View {
                     .disabled(i == nil || i! + 1 >= order.count)
             }
             if let b = Achievements.badge(id) {
-                let big = min(max(width * 0.48, 260), 520)
-                ViewThatFits(in: .horizontal) {
+                if width >= 760 {
+                    // side by side: the coin as large as the room allows, the facts in a 340 pt column
                     HStack(alignment: .center, spacing: 24) {
-                        coin(b, big)
-                        facts(b).frame(minWidth: 260, maxWidth: 420, alignment: .leading)
+                        coin(b, max(min(width - 40 - 24 - 340, height - 100, 560), 240))
+                        ViewThatFits(in: .vertical) {
+                            facts(b)
+                            ScrollView { facts(b) }
+                        }
+                        .frame(width: 340, alignment: .leading)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             coin(b, min(width - 60, 360)).frame(maxWidth: .infinity)
@@ -583,7 +590,6 @@ private struct AchievementInspector: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(20)

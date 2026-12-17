@@ -14,18 +14,18 @@ public enum AchievementDemo {
         // (ladder, tier, counter value, hours since the tier on show was struck)
         let ladders: [(String, UInt8, UInt64, Double)] = [
             ("watch", 7, 12_400 * 60, 30),                          // Emulsion: never ages
-            ("heavy", 6, 1_900 * 60, 210),                          // Ruby, dusty with cobwebs
-            ("render", 5, 980 * 60, 330),                           // Diamond, thick with dust and webs
+            ("heavy", 6, 1_900 * 60, 90),                           // Ruby, dusty, a cobweb starting
+            ("render", 5, 980 * 60, 170),                           // Diamond, dusty with cobwebs
             ("mover", 4, 23_000 * Achievements.GB, 2),             // Platinum, fresh
-            ("bandwidth", 3, 1_340 * Achievements.GB, 120),         // Gold, dusty, a web starting
-            ("down", 3, 1_020 * Achievements.GB, 60),
-            ("up", 2, 38 * Achievements.GB, 45),
-            ("gameon", 1, 31 * 60, 400),
+            ("bandwidth", 3, 1_340 * Achievements.GB, 60),          // Gold, a little dust
+            ("down", 3, 1_020 * Achievements.GB, 40),
+            ("up", 2, 38 * Achievements.GB, 30),
+            ("gameon", 1, 31 * 60, 230),                            // Bronze, forgotten on the shelf
             ("responder", 2, 11, 26),
             ("taskmaster", 1, 3, 8),
-            ("regular", 4, 0, 90),
-            ("ritual", 3, 0, 150),
-            ("stillhere", 3, 0, 260),
+            ("regular", 4, 0, 75),
+            ("ritual", 3, 0, 110),
+            ("stillhere", 3, 0, 45),
         ]
         for (id, tier, count, age) in ladders {
             guard let b = Achievements.badge(id) else { continue }
@@ -57,8 +57,8 @@ public enum AchievementDemo {
         s.c["owl_min"] = 20
         // singles: (id, hours ago)
         let singles: [(String, Double)] = [
-            ("power_on", 420), ("second_screen", 300), ("up_to_date", 12), ("first_gb", 410), ("marathon", 96),
-            ("cool_week", 150), ("tb_month", 40), ("red_line", 70), ("gone_dark", 20), ("night_owl", 230), ("one_year", 5),
+            ("power_on", 140), ("second_screen", 100), ("up_to_date", 12), ("first_gb", 190), ("marathon", 96),
+            ("cool_week", 70), ("tb_month", 40), ("red_line", 50), ("gone_dark", 20), ("night_owl", 130), ("one_year", 5),
         ]
         for (id, age) in singles { s.u[id] = ago(age) }
         for set in Achievements.sets {
