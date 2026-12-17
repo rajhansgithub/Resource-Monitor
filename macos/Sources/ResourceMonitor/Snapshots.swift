@@ -33,7 +33,7 @@ enum Snapshots {
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
             MainActor.assumeIsolated {
                 var done = false
-                func finish() {
+                @MainActor func finish() {
                     guard !done else { return }
                     done = true
                     render(model: model, updater: updater, out: out)
