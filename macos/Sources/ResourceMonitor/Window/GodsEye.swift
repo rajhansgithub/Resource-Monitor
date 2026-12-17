@@ -77,6 +77,9 @@ final class GodsEye: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// Close the window (its module was switched off in Settings › Modules).
+    func close() { window?.close() }
+
     func windowWillClose(_ notification: Notification) {
         sub = nil
         model?.godsEyeOpen = false

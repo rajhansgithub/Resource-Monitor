@@ -29,6 +29,10 @@ let package = Package(
                 .linkedFramework("IOKit"),
                 .linkedFramework("CoreFoundation"),
                 .linkedFramework("SystemConfiguration"),
+                // Add-on modules: microphones in use, cameras in use, AirPods and Beats nearby.
+                .linkedFramework("CoreAudio"),
+                .linkedFramework("CoreMediaIO"),
+                .linkedFramework("CoreBluetooth"),
             ]
         ),
         .executableTarget(

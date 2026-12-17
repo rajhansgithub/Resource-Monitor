@@ -173,7 +173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openWebsite() { NSWorkspace.shared.open(AppInfo.website) }
     @objc private func openOverview() { windows.show(.overview) }
     @objc private func openMonitor() { windows.show(.monitor) }
-    @objc private func openGodsEye() { GodsEye.shared.open(model: model) }
+    @objc private func openGodsEye() {
+        // Lifted out in Settings › Modules: show the page that says so instead of the window.
+        if model.settings.moduleOn(.godsEye) { GodsEye.shared.open(model: model) } else { windows.show(.godsEye) }
+    }
     @objc private func openData() { windows.show(.data) }
     @objc private func openSettings() { windows.show(.general) }
     @objc private func openAbout() { windows.show(.about) }

@@ -59,6 +59,8 @@ public struct Settings: Equatable, Sendable {
     /// Notifications when an achievement unlocks.
     public var achievementToasts = true
     public var uiSounds = false
+    /// Settings › Modules: on / off and which add-ons are slotted in (`mod_<id>`, `mod_<id>_fitted`).
+    public var modules = ModuleSwitches()
     public var firstRun = true
     public var lastPage = ""
 
@@ -127,6 +129,7 @@ public final class SettingsStore {
         bool("achievements", &s.achievements)
         bool("achievement_toasts", &s.achievementToasts)
         bool("ui_sounds", &s.uiSounds)
+        s.modules = ModuleSwitches.load(d)
         bool("first_run", &s.firstRun)
         if let v = d.string(forKey: "window_page") { s.lastPage = v }
         s.alerts.capGB = s.dataCapGB
@@ -166,6 +169,7 @@ public final class SettingsStore {
         d.set(s.achievements, forKey: "achievements")
         d.set(s.achievementToasts, forKey: "achievement_toasts")
         d.set(s.uiSounds, forKey: "ui_sounds")
+        s.modules.save(d)
         d.set(s.firstRun, forKey: "first_run")
         d.set(s.lastPage, forKey: "window_page")
     }

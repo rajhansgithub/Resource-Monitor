@@ -16,6 +16,8 @@ enum Snapshots {
         // Achievements: the mid-game demo (Diamond, Ruby and Emulsion ladders, aged medals); medals as offscreen stills.
         if ProcessInfo.processInfo.environment["RESMON_ACHIEVEMENTS_DEMO"] == nil { setenv("RESMON_ACHIEVEMENTS_DEMO", "1", 1) }
         MedalLive.stillOnly = true
+        // Module LEDs hold still (a blink would be caught mid-fade).
+        ModuleLEDView.still = true
         MedalRenderer.shared.warm()
         let model = Model()
         let saved = model.settings
@@ -98,6 +100,7 @@ enum Snapshots {
                 save(host, appearance: ap, scale: 1, size: size, to: out.appendingPathComponent("window-\(page.rawValue)-\(tag).png"))
             }
         }
+        renderModules(model: model, updater: updater, out: out)
         // Bag Guard switched on, deep sleep on battery still waiting for the password.
         model.settings.theme = .light
         model.settings.bagGuard = true
@@ -130,6 +133,46 @@ enum Snapshots {
         let bench = InsightsBench.run()
         print(String(format: "insights: %.2f us average, %.1f us worst per sample (bench, 7200 samples)", bench.avg / 1000, Double(bench.max) / 1000))
         print("render: wrote PNGs to \(out.path)")
+    }
+
+    // MARK: modules
+
+    private static func window(_ model: Model, _ updater: Updater, _ page: Page) -> NSView {
+        let nav = Navigation()
+        nav.page = page
+        return NSHostingView(rootView: MainView(model: model, nav: nav, updater: updater).background(Color(nsColor: .windowBackgroundColor)))
+    }
+
+    /// Settings › Modules with the demo rack (some on, one add-on still on the shelf, Earbuds nearby asking for
+    /// Bluetooth), the Admin readings nameplate, and Devices › Add-ons with every add-on's demo panel.
+    private static func renderModules(model: Model, updater: Updater, out: URL) {
+        let before = model.settings
+        ModuleStore.shared.setDemo(true)
+        model.settings = ModuleDemo.rack(before)
+        for (theme, name) in [(Theme.light, "light"), (Theme.dark, "dark")] {
+            let ap = NSAppearance(named: theme == .dark ? .darkAqua : .aqua)!
+            model.settings.theme = theme
+            save(window(model, updater, .modules), appearance: ap, scale: 1, size: NSSize(width: 1040, height: 1280),
+                 to: out.appendingPathComponent("window-modules-demo-\(name).png"))
+            let admin = NSHostingView(rootView: ModulesPage(model: model, nav: Navigation(), selected: .admin)
+                .background(Color(nsColor: .windowBackgroundColor)))
+            save(admin, appearance: ap, scale: 1, size: NSSize(width: 830, height: 1280),
+                 to: out.appendingPathComponent("modules-admin-demo-\(name).png"))
+        }
+        model.settings.theme = .light
+        save(window(model, updater, .modules), appearance: NSAppearance(named: .aqua)!, scale: 1, size: NSSize(width: 1600, height: 1000),
+             to: out.appendingPathComponent("window-modules-demo-wide-light.png"))
+        model.settings = ModuleDemo.addOns(before)
+        for (theme, name) in [(Theme.light, "light"), (Theme.dark, "dark")] {
+            let ap = NSAppearance(named: theme == .dark ? .darkAqua : .aqua)!
+            model.settings.theme = theme
+            save(window(model, updater, .addons), appearance: ap, scale: 1, size: NSSize(width: 1040, height: 1400),
+                 to: out.appendingPathComponent("window-addons-demo-\(name).png"))
+        }
+        model.settings.theme = .light
+        save(window(model, updater, .addons), appearance: NSAppearance(named: .aqua)!, scale: 1, size: NSSize(width: 1600, height: 1000),
+             to: out.appendingPathComponent("window-addons-demo-wide-light.png"))
+        model.settings = before
     }
 
     // MARK: achievements

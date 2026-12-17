@@ -7,9 +7,11 @@ import SwiftUI
 enum Page: String, CaseIterable, Identifiable, Hashable {
     case overview, achievements, godsEye, monitor
     case incidents, sleep, heldBack, beforeAfter, ghost
-    case general, metrics, colours, alerts, data, about
+    case general, modules, metrics, colours, alerts, data, about
     // Devices section (DevicePages.swift).
     case chip, memory, drives, displays, power, bluetooth, network, speed
+    // Devices › Add-ons (Modules/AddonsPage.swift).
+    case addons
     var id: String { rawValue }
 
     var title: String {
@@ -24,6 +26,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .beforeAfter: return "Before / After"
         case .ghost: return "Ghost Memory"
         case .general: return "General"
+        case .modules: return "Modules"
         case .metrics: return "Menu bar"
         case .colours: return "Colours"
         case .alerts: return "Alerts"
@@ -37,6 +40,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .bluetooth: return "Bluetooth"
         case .network: return "Network"
         case .speed: return "Full speed"
+        case .addons: return "Add-ons"
         }
     }
 
@@ -52,6 +56,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .beforeAfter: return "arrow.left.arrow.right"
         case .ghost: return "questionmark.square.dashed"
         case .general: return "gearshape"
+        case .modules: return "rectangle.3.group"
         case .metrics: return "menubar.rectangle"
         case .colours: return "paintpalette"
         case .alerts: return "bell.badge"
@@ -65,12 +70,13 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .bluetooth: return "dot.radiowaves.left.and.right"
         case .network: return "network"
         case .speed: return "speedometer"
+        case .addons: return "puzzlepiece.extension"
         }
     }
 
     static let main: [Page] = [.overview, .achievements, .godsEye, .monitor]
     static let insights: [Page] = [.incidents, .sleep, .heldBack, .beforeAfter, .ghost]
-    static let settings: [Page] = [.general, .metrics, .colours, .alerts, .data]
+    static let settings: [Page] = [.general, .modules, .metrics, .colours, .alerts, .data]
 }
 
 /// Navigation state shared with the window controller (tray menu, panel links).
@@ -86,12 +92,17 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $nav.page) {
-                ForEach(Page.main) { p in Label(p.title, systemImage: p.symbol).tag(p) }
+                ForEach(Page.main.filter { $0 != .godsEye || model.settings.moduleOn(.godsEye) }) { p in
+                    Label(p.title, systemImage: p.symbol).tag(p)
+                }
                 Section("Insights") {
                     ForEach(Page.insights) { p in Label(p.title, systemImage: p.symbol).tag(p) }
                 }
                 Section("Devices") {
-                    ForEach(Page.devices) { p in Label(p.title, systemImage: p.symbol).tag(p) }
+                    ForEach(Page.devices.filter { $0 != .bluetooth || model.settings.moduleOn(.bluetooth) }) { p in
+                        Label(p.title, systemImage: p.symbol).tag(p)
+                    }
+                    Label(Page.addons.title, systemImage: Page.addons.symbol).tag(Page.addons)
                 }
                 Section("Settings") {
                     ForEach(Page.settings) { p in Label(p.title, systemImage: p.symbol).tag(p) }
@@ -106,18 +117,23 @@ struct MainView: View {
                 switch nav.page ?? .overview {
                 case .overview: OverviewPage(model: model, nav: nav)
                 case .achievements: AchievementsPage(model: model, hub: model.achievements)
-                case .godsEye: GodsEyePage(model: model)
+                case .godsEye:
+                    if model.settings.moduleOn(.godsEye) { GodsEyePage(model: model) } else { ModuleOffPage(id: .godsEye, model: model, nav: nav) }
                 case .monitor: MonitorPage(model: model, nav: nav)
                 case .incidents, .sleep, .heldBack, .beforeAfter, .ghost:
                     InsightsPage(model: model, hub: model.insights, page: nav.page ?? .incidents).id(nav.page)
                 case .general: GeneralPage(model: model)
+                case .modules: ModulesPage(model: model, nav: nav)
                 case .metrics: MetricsPage(model: model)
                 case .colours: ColoursPage(model: model)
                 case .alerts: AlertsPage(model: model)
                 case .data: DataPage(model: model)
                 case .about: AboutPage(model: model, updater: updater)
+                case .bluetooth where !model.settings.moduleOn(.bluetooth):
+                    ModuleOffPage(id: .bluetooth, model: model, nav: nav)
                 case .chip, .memory, .drives, .displays, .power, .bluetooth, .network, .speed:
                     DevicePage(page: nav.page ?? .overview, model: model, nav: nav)
+                case .addons: AddonsPage(model: model, nav: nav)
                 }
             }
             .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

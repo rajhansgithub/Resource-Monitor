@@ -97,8 +97,10 @@ struct ChipPage: View {
                 chipCard()
                 heatCard(s)
             }
-            DevGrid(minWidth: 520, maxColumns: 1) {
-                MetricsCard(store: store)
+            if model.settings.moduleOn(.admin) {
+                DevGrid(minWidth: 520, maxColumns: 1) {
+                    MetricsCard(store: store)
+                }
             }
         }
     }

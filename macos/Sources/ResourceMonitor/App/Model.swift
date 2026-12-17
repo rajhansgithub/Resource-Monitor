@@ -42,6 +42,7 @@ final class Model: ObservableObject {
         achievements = AchievementHub(demo: AchievementHub.demoFromEnvironment())
         insights.attach(self)
         achievements.attach(self)
+        ModuleStore.shared.attach(self)
     }
 
     var dark: Bool {

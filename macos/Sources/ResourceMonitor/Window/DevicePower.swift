@@ -23,12 +23,14 @@ struct PowerPage: View {
                 }
                 DevGrid(minWidth: 520, maxColumns: 1) {
                     modesCard(p)
-                    MetricsCard(store: store)
+                    if model.settings.moduleOn(.admin) { MetricsCard(store: store) }
                 }
             } else if store.loaded.contains(.power) {
                 DevEmpty(symbol: "powerplug", title: "No battery", detail: "This Mac runs from the wall and shares no charger details.")
-                DevGrid(minWidth: 520, maxColumns: 1) {
-                    MetricsCard(store: store)
+                if model.settings.moduleOn(.admin) {
+                    DevGrid(minWidth: 520, maxColumns: 1) {
+                        MetricsCard(store: store)
+                    }
                 }
             } else {
                 DevLoading(text: "Reading battery…")
