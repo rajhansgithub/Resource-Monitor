@@ -4,7 +4,7 @@ version = "2.39.0"
 edition = "2021"
 authors = ["Emulsion Labs"]
 description = "Ultra-light taskbar resource monitor for Windows 10/11"
-license = "MIT"
+license-file = "LICENSE"
 build = "build.rs"
 
 [[bin]]

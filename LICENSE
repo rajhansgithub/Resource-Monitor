@@ -1,21 +1,38 @@
-MIT License
+Resource Monitor - License
 
-Copyright (c) 2026 Rajhans
+Copyright (c) 2026 Rajhans / Emulsion Labs. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This software (the source code in this repository and the apps built from it,
+for Windows and macOS) is owned by Rajhans, trading as Emulsion Labs.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+YOU MAY
+  - Download the official builds from the Releases page of this repository
+    or from https://emulsionlabs.in/.
+  - Install and use them, free of charge, on any number of your own devices,
+    for personal or work use.
+  - Read the source code in this repository.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+YOU MAY NOT, without written permission from the owner
+  - Copy, modify, adapt, translate or build other works from the source code
+    or the apps.
+  - Redistribute, publish, sell, rent, sublicense or share the source code or
+    the apps, changed or unchanged, including in other bundles, stores or
+    download sites. Link to the official Releases page instead.
+  - Remove or change any copyright notice, name or branding.
+  - Use the name "Resource Monitor" or "Emulsion Labs" for any other product.
+
+Pull requests, forks and patches give you no rights to the code. The owner
+alone decides what goes into the project.
+
+Third-party parts keep their own licenses: the bundled fonts are under the
+SIL Open Font License (see res/fonts), and other libraries under the licenses
+listed in their packages.
+
+Versions of this software released before this license was added were offered
+under the MIT License. This license applies from version 2.40.0 onward.
+
+NO WARRANTY. The software is provided "as is", without warranty of any kind,
+express or implied, including merchantability, fitness for a particular
+purpose and non-infringement. In no event shall the owner be liable for any
+claim, damages or other liability arising from, out of, or in connection with
+the software or its use.
