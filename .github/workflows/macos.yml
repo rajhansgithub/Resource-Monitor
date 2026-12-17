@@ -6,7 +6,11 @@ name: macos
 on:
   push:
     branches: ["**"]
-    paths: ["macos/**", ".github/workflows/macos.yml", "Cargo.toml", "res/fonts/**", "docs/brand/**"]
+    paths: ["macos/**", ".github/workflows/macos.yml", "Cargo.toml", "res/fonts/**", "res/gods-eye/**", "docs/brand/**"]
+  # Every published release (the Windows release flow) gets the Mac app attached too,
+  # so the Mac app's self-update always finds its asset on the latest release.
+  release:
+    types: [published]
   pull_request:
     paths: ["macos/**", ".github/workflows/macos.yml"]
   workflow_dispatch:
@@ -75,8 +79,9 @@ jobs:
             macos/build/ResourceMonitor-mac.dmg
             macos/build/ResourceMonitor-mac.zip
       - name: Attach to release
-        if: ${{ github.event.inputs.tag != '' }}
+        if: ${{ github.event_name == 'release' || github.event.inputs.tag != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
         run: |
-          gh release upload "${{ github.event.inputs.tag }}" build/ResourceMonitor-mac.dmg build/ResourceMonitor-mac.zip --clobber
+          gh release upload "$TAG" build/ResourceMonitor-mac.dmg build/ResourceMonitor-mac.zip --clobber
