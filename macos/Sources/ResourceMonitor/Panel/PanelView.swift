@@ -32,7 +32,7 @@ final class PanelView: NSView {
 
     /// Height for the current content.
     var idealHeight: CGFloat {
-        let procs = min(model.snap.topCPU.count, 5)
+        let procs = max(min(model.snap.topCPU.count, 5), 1)
         return 512 - CGFloat(5 - procs) * 22
     }
 

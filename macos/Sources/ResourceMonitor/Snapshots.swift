@@ -7,6 +7,7 @@ import SwiftUI
 /// CI uploads them so the UI can be checked without a Mac at hand.
 @MainActor
 enum Snapshots {
+    private static var engine: Engine?
     static func run(dir: String) {
         let out = URL(fileURLWithPath: dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -15,9 +16,10 @@ enum Snapshots {
         model.panelOpen = true
         model.monitorOpen = true
         let engine = Engine(model: model)
+        Self.engine = engine
         let updater = Updater()
         Engines.current = engine
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
             MainActor.assumeIsolated {
                 render(model: model, updater: updater, out: out)
                 model.settings = saved
@@ -53,7 +55,8 @@ enum Snapshots {
             for page in Page.allCases {
                 let nav = Navigation()
                 nav.page = page
-                let host = NSHostingView(rootView: MainView(model: model, nav: nav, updater: updater))
+                let host = NSHostingView(rootView: MainView(model: model, nav: nav, updater: updater)
+                    .background(Color(nsColor: .windowBackgroundColor)))
                 save(host, appearance: ap, scale: 1, size: NSSize(width: 1040, height: 720),
                      to: out.appendingPathComponent("window-\(page.rawValue)-\(name).png"))
             }

@@ -28,7 +28,7 @@ struct OverviewPage: View {
                 .labelsHidden()
                 .frame(maxWidth: 300)
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16, alignment: .top)], spacing: 16) {
                     Card(title: "Network", trailing: "▲ \(Fmt.speed(s.net.upBps, model.settings.unit))  ▼ \(Fmt.speed(s.net.downBps, model.settings.unit))") {
                         Chart(lines: [
                             .init(values: model.history[.down].points(span), color: model.settings.color(.down, dark: dk).color),

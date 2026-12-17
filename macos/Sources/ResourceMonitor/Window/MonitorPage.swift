@@ -23,7 +23,7 @@ struct MonitorPage: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 300)
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 16)], spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 16, alignment: .top)], spacing: 16) {
                     cpuCard(s, dk)
                     memoryCard(s, dk)
                     if let g = s.gpu { gpuCard(g, dk) }
