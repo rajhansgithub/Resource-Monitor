@@ -443,8 +443,8 @@ private struct Nameplate: View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 22) {
-                left.frame(width: 250, alignment: .topLeading)
-                right.frame(minWidth: 420, idealWidth: 470, maxWidth: .infinity, alignment: .topLeading)
+                left.frame(width: 240, alignment: .topLeading)
+                right.frame(minWidth: 400, idealWidth: 440, maxWidth: .infinity, alignment: .topLeading)
             }
             VStack(alignment: .leading, spacing: 18) {
                 left
@@ -515,8 +515,8 @@ private struct Nameplate: View {
             FactTiles(facts: Modules.facts(id))
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 12) {
-                    InfoBox(title: "What it reads", text: m.reads).frame(minWidth: 220, idealWidth: 250, maxWidth: .infinity, maxHeight: .infinity)
-                    InfoBox(title: "What it costs", text: m.cost).frame(minWidth: 220, idealWidth: 250, maxWidth: .infinity, maxHeight: .infinity)
+                    InfoBox(title: "What it reads", text: m.reads).frame(minWidth: 200, idealWidth: 214, maxWidth: .infinity, maxHeight: .infinity)
+                    InfoBox(title: "What it costs", text: m.cost).frame(minWidth: 200, idealWidth: 214, maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 12) {
@@ -641,7 +641,7 @@ private struct HoldToPullOut: View {
                     Rectangle().fill(Color.red.opacity(0.22)).frame(width: g.size.width * progress)
                 }
             }
-            .background(Color(nsColor: .controlColor))
+            .background(Color.red.opacity(0.07))
             .clipShape(shape)
             .overlay(shape.strokeBorder(Color.red.opacity(0.55)))
             .contentShape(shape)

@@ -96,6 +96,12 @@ final class ModuleStore: ObservableObject {
         }
     }
 
+    /// Demo only: what Bluetooth access shows (the snapshots draw the Add-ons page with access given).
+    func setDemoAccess(_ a: BluetoothAccess) {
+        guard demo else { return }
+        bluetoothAccess = a
+    }
+
     /// What the cartridges are made from.
     func inputs(_ s: Settings, admin: MetricsState) -> ModuleInputs {
         ModuleInputs(settings: s, bluetooth: bluetoothAccess, admin: demo ? .idle : ModuleStore.adminRun(admin), later: later)

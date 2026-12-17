@@ -152,17 +152,21 @@ enum Snapshots {
         for (theme, name) in [(Theme.light, "light"), (Theme.dark, "dark")] {
             let ap = NSAppearance(named: theme == .dark ? .darkAqua : .aqua)!
             model.settings.theme = theme
-            save(window(model, updater, .modules), appearance: ap, scale: 1, size: NSSize(width: 1040, height: 1280),
+            save(window(model, updater, .modules), appearance: ap, scale: 1, size: NSSize(width: 1040, height: 1560),
                  to: out.appendingPathComponent("window-modules-demo-\(name).png"))
             let admin = NSHostingView(rootView: ModulesPage(model: model, nav: Navigation(), selected: .admin)
                 .background(Color(nsColor: .windowBackgroundColor)))
-            save(admin, appearance: ap, scale: 1, size: NSSize(width: 830, height: 1280),
+            save(admin, appearance: ap, scale: 1, size: NSSize(width: 830, height: 1500),
                  to: out.appendingPathComponent("modules-admin-demo-\(name).png"))
         }
         model.settings.theme = .light
         save(window(model, updater, .modules), appearance: NSAppearance(named: .aqua)!, scale: 1, size: NSSize(width: 1600, height: 1000),
              to: out.appendingPathComponent("window-modules-demo-wide-light.png"))
+        // God's Eye View lifted out: its page says so and offers to slide it back in.
+        save(window(model, updater, .godsEye), appearance: NSAppearance(named: .aqua)!, scale: 1, size: NSSize(width: 1040, height: 720),
+             to: out.appendingPathComponent("window-godseye-off-light.png"))
         model.settings = ModuleDemo.addOns(before)
+        ModuleStore.shared.setDemoAccess(.allowed)
         for (theme, name) in [(Theme.light, "light"), (Theme.dark, "dark")] {
             let ap = NSAppearance(named: theme == .dark ? .darkAqua : .aqua)!
             model.settings.theme = theme
