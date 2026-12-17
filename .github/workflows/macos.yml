@@ -47,7 +47,7 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('macos/Package.swift', 'macos/Package.resolved') }}-${{ github.sha }}
           restore-keys: spm-${{ runner.os }}-${{ hashFiles('macos/Package.swift', 'macos/Package.resolved') }}-
       - name: Unit tests
-        run: swift test 2>&1 | tail -n 80
+        swift test > test.log 2>&1 || { grep -E "error:" test.log | grep -v "error: fatalError" | sort -u | head -60; tail -n 40 test.log; exit 1; }; tail -n 80 test.log
       - name: Build universal app
         run: scripts/bundle.sh --dmg
       - name: Sensor self-test on this Mac

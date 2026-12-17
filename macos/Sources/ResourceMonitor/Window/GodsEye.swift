@@ -139,9 +139,9 @@ final class GodsEye: NSObject, NSWindowDelegate {
         if !seen.isEmpty {
             j += ",apps:[" + seen.enumerated().map { "[\(Self.jsString($1)),\(6 - $0)]" }.joined(separator: ",") + "]"
         }
-        if let (k, u) = m.usage.days.max(by: { $0.value.total < $1.value.total }), u.total > 0 {
-            let (y, mo, d) = Day.ymd(k)
-            j += ",peak:[\(u.total),\(Self.jsString(String(format: "%04d-%02d-%02d", y, mo, d)))]"
+        if let best = m.usage.days.max(by: { $0.value.total < $1.value.total }), best.value.total > 0 {
+            let (y, mo, d) = Day.ymd(best.key)
+            j += ",peak:[\(best.value.total),\(Self.jsString(String(format: "%04d-%02d-%02d", y, mo, d)))]"
         }
         return j + "});"
     }
