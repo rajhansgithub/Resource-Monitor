@@ -77,6 +77,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 #[path = "modules_ui.rs"]
 mod modules_ui;
 use modules_ui::{Hit as ModHit, ModPage};
+#[path = "data_ui.rs"]
+mod data_ui;
+use data_ui::DataPage;
 
 /// Window class of the main window (CI finds the window by it). Must differ
 /// from `app::MAIN_CLASS` (the hidden message window): with the same name our
@@ -174,6 +177,8 @@ const ID_ACHIEVE: i32 = 199;
 const ID_OPENMODS: i32 = 198;
 /// Modules page parts (+ `ModPage::key`).
 const ID_MODS: i32 = 5000;
+/// Data by app parts (+ `DataPage::key`).
+const ID_DATAUSE: i32 = 10_000;
 
 const ID_SWATCH: i32 = 300; // + metric index
 const ID_CRESET: i32 = 330; // + metric index
@@ -194,6 +199,7 @@ const ID_CAP: i32 = 600;
 const ID_DAY: i32 = 601;
 const ID_ADAPTER: i32 = 602;
 const ID_REPORT: i32 = 603;
+const ID_BYAPP: i32 = 604;
 
 const ID_WEBSITE: i32 = 650;
 const ID_UPDATES: i32 = 651;
@@ -722,6 +728,8 @@ enum Kind {
     Mon(u16),
     /// A part of the Modules page (index into `ModPage::hits`); the page draws it.
     Mods(u16),
+    /// A part of the Data by app page (index into `DataPage::hits`); the page draws it.
+    DataUse(u16),
 }
 
 /// Sub-area of a control under the mouse.
@@ -772,6 +780,8 @@ enum Cell {
 }
 
 enum Def {
+    /// The Data by app page (`data_ui`).
+    DataUse,
     Heading(&'static str),
     Note(&'static str),
     Card { title: String, desc: &'static str, enabled: bool, cells: Vec<Cell> },
@@ -1098,6 +1108,8 @@ struct Ui {
     modp: ModPage,
     /// The Modules page is laid out on the current page.
     mods_on: bool,
+    datap: DataPage,
+    data_on: bool,
     // ---- settings
     /// The copy being edited.
     draft: Settings,
@@ -1196,6 +1208,8 @@ impl Ui {
             mon_on: false,
             modp,
             mods_on: false,
+            datap: DataPage::new(),
+            data_on: false,
             draft,
             adapters,
             adapter_labels: labels,
@@ -1760,6 +1774,7 @@ impl Ui {
                     "Daily and monthly totals",
                     vec![cell(ID_REPORT, Kind::Button("Open data usage report", false), 0)],
                 ),
+                card("Data by app", "Which apps download and upload the most", vec![cell(ID_BYAPP, Kind::Button("Open", false), BTN_W)]),
             ],
             _ => vec![
                 Def::Brand,
@@ -1781,6 +1796,7 @@ impl Ui {
             Page::Achievements => self.achievements_defs(),
             Page::Monitor | Page::FullSpeed => vec![Def::Monitor],
             Page::Modules => vec![Def::Modules],
+            Page::DataUse => vec![Def::DataUse],
             Page::GodsEye => self.gev_defs(),
             p if p.panel().is_some() => self.insight_defs(p),
             p => self.settings_defs(p),
@@ -1890,7 +1906,7 @@ impl Ui {
         match self.page {
             Page::Overview => grid::Class::Overview,
             // their own layouts (the Monitor pages, the Server Room), the whole width
-            Page::Achievements | Page::Monitor | Page::FullSpeed | Page::Modules => grid::Class::Fill,
+            Page::Achievements | Page::Monitor | Page::FullSpeed | Page::Modules | Page::DataUse => grid::Class::Fill,
             // an ordered list: columns filled top to bottom
             Page::Metrics => grid::Class::List,
             p if p.panel().is_some() => grid::Class::Insights,
@@ -2042,6 +2058,7 @@ impl Ui {
         let mut mon_on = false;
         let mut mon_anim = false;
         let mut mods_on = false;
+        let mut data_on = false;
         for (n, d) in defs.into_iter().enumerate() {
             if let (Def::Card { .. }, Some((lw, gap, _))) = (&d, split) {
                 let Def::Card { title, desc, enabled, cells } = d else {
@@ -2164,6 +2181,15 @@ impl Ui {
                         controls.push(Control { id, kind: Kind::Mods(i as u16), rect: *rect, layer: Layer::Page, enabled: true });
                     }
                 }
+                Def::DataUse => {
+                    let (vt, vb) = self.view();
+                    y = self.datap.layout(&self.fonts, self.dpi, l, r, y, vb - vt);
+                    data_on = true;
+                    for (i, (rect, _)) in self.datap.hits.iter().enumerate() {
+                        let id = ID_DATAUSE + self.datap.key(i);
+                        controls.push(Control { id, kind: Kind::DataUse(i as u16), rect: *rect, layer: Layer::Page, enabled: true });
+                    }
+                }
                 Def::Looks => {
                     // A grid that fills the width: as many columns as fit (cards 250 px or wider), and a
                     // count that divides the looks evenly, so no row is left half empty.
@@ -2224,6 +2250,10 @@ impl Ui {
         }
         self.mon_on = mon_on;
         if mon_anim && !self.hwnd.is_null() {
+            self.kick();
+        }
+        self.data_on = data_on;
+        if data_on && self.datap.animating(self.animate) && !self.hwnd.is_null() {
             self.kick();
         }
         self.mods_on = mods_on;
@@ -2559,6 +2589,9 @@ impl Ui {
                 self.layout();
             }
         }
+        if self.data_on && self.datap.animating(self.animate) {
+            other = true;
+        }
         if self.mods_on && self.modp.animating(self.animate) {
             other = true;
             if self.modp.hold.is_some() && self.modp.hold_frac() >= 1.0 {
@@ -2733,6 +2766,9 @@ impl Ui {
         if p == Page::Modules {
             self.modp.shown();
         }
+        if p == Page::DataUse {
+            self.datap.opened();
+        }
         self.scroll = 0.0;
         self.target = 0;
         self.chart_hover = None;
@@ -2859,7 +2895,8 @@ impl Ui {
         if self.control(ID_BACK).is_some_and(|c| c.enabled) {
             v.push(ID_BACK);
         }
-        v.extend(self.controls.iter().filter(|c| c.enabled && c.layer == Layer::Page).map(|c| c.id));
+        let stop = |c: &&Control| !matches!(c.kind, Kind::DataUse(i) if !self.datap.tab_stop(i as usize));
+        v.extend(self.controls.iter().filter(|c| c.enabled && c.layer == Layer::Page).filter(stop).map(|c| c.id));
         v
     }
 
@@ -3149,6 +3186,15 @@ impl Ui {
                 _ => None,
             });
             self.mon.draw(cv, &f.view(), &p.view(), dy, vt, vb, hot);
+        }
+        if self.data_on {
+            let idx = |s: Option<(i32, Part)>| {
+                s.and_then(|(id, _)| self.control(id)).and_then(|c| match c.kind {
+                    Kind::DataUse(i) => Some(i as usize),
+                    _ => None,
+                })
+            };
+            self.datap.draw(cv, f, &p, self.dark, dy, vt, vb, idx(self.hover), idx(self.pressed), self.animate);
         }
         if self.mods_on {
             let idx = |s: Option<(i32, Part)>| {
@@ -3665,6 +3711,7 @@ impl Ui {
             }
             Kind::Unit(_) => ring_r = (r, self.sc(3) as f32),
             Kind::Mon(_) => ring_r = (r, self.sc(5) as f32),
+            Kind::DataUse(_) => ring_r = (r, self.datap.ring_rad()),
             Kind::Mods(i) => {
                 let tk = crate::look::tokens(self.dark);
                 let rad = self.modp.ring_rad(i as usize, tk.r_card, tk.r_ctl);
@@ -4533,6 +4580,13 @@ fn activate(hwnd: HWND, id: i32) {
             }
             None => {}
         },
+        Kind::DataUse(i) => {
+            if u.datap.act(i as usize) {
+                u.layout();
+                u.refresh_hover();
+            }
+            invalidate(hwnd);
+        }
         Kind::Mods(i) => match u.modp.hits.get(i as usize).map(|h| h.1) {
             Some(ModHit::Select(m)) => {
                 if u.modp.sel != m {
@@ -4641,6 +4695,7 @@ fn activate(hwnd: HWND, id: i32) {
             }
             ID_DATADIR => run(Cmd::DataFolder),
             ID_OPENMODS => go(Page::Modules),
+            ID_BYAPP => go(Page::DataUse),
             ID_BIG | ID_BIG_HEAD => {
                 let st = u.ach.clone();
                 if st.is_some_and(|st| u.room.open_big(&st)) {
@@ -5270,6 +5325,9 @@ pub fn open(a: &mut crate::app::App, page: Page) {
         state.battery = view::has_battery(a);
         state.take_panels(on, panels);
         state.take_ach(ach_of(a));
+        if page == Page::DataUse {
+            state.datap.opened();
+        }
         state.normal = rect;
         state.maximized = max;
         if let Some(w) = MON_STASH.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -5404,6 +5462,14 @@ pub fn insights_tick(a: &crate::app::App) {
     if u.page == Page::GodsEye {
         u.gev.feed(&a.m);
         if !u.anim.timer {
+            invalidate(u.hwnd);
+        }
+        return;
+    }
+    if u.page == Page::DataUse {
+        if !u.minimized && u.datap.refresh() {
+            u.layout();
+            u.refresh_hover();
             invalidate(u.hwnd);
         }
         return;

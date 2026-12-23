@@ -238,12 +238,41 @@ fn classify(id: &str) -> (String, String, String) {
         if stem.eq_ignore_ascii_case("svchost") {
             return own(WINDOWS.0, WINDOWS.1);
         }
+        let stem = unversioned(stem);
         return (stem.to_lowercase(), stem.to_string(), path.to_string());
     }
     // A package family name: `Publisher.AppName_hash`.
     let family = path.split('_').next().unwrap_or(path);
     let last = family.rsplit('.').next().unwrap_or(family);
+    // Parts of Windows that come as packages.
+    match last.to_lowercase().as_str() {
+        "cbs" | "oobe" | "cloudexperiencehost" | "contentdeliverymanager" | "lockapp" | "startexperiencesapp" => return own(WINDOWS.0, WINDOWS.1),
+        "immersivecontrolpanel" => return own("immersivecontrolpanel", "Windows Settings"),
+        "desktopappinstaller" => return own("desktopappinstaller", "App Installer"),
+        "gamingapp" => return own("gamingapp", "Xbox"),
+        "yourphone" => return own("yourphone", "Phone Link"),
+        "windowsstore" => return own("windowsstore", "Microsoft Store"),
+        "outlookforwindows" => return own("outlookforwindows", "Outlook"),
+        "msteams" => return own("msteams", "Microsoft Teams"),
+        "microsoftofficehub" => return own("microsoftofficehub", "Microsoft 365"),
+        "zunemusic" => return own("zunemusic", "Media Player"),
+        _ => {}
+    }
     (last.to_lowercase(), spaced(last), String::new())
+}
+
+/// A downloaded file's name without its version: "claude-2.1.312-win32-x64" is "claude".
+fn unversioned(stem: &str) -> &str {
+    let b = stem.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    for (i, _) in stem.match_indices(['-', '_', ' ']).filter(|x| x.0 > 0) {
+        let from = i + 1 + matches!(b.get(i + 1), Some(b'v' | b'V')) as usize;
+        let to = (from..b.len()).find(|&k| !digit(k)).unwrap_or(b.len());
+        if to > from && b.get(to) == Some(&b'.') && digit(to + 1) {
+            return &stem[..i];
+        }
+    }
+    stem
 }
 
 /// "CrossDevice" reads "Cross Device"; "YourPhone2" and "OBSStudio" keep their runs.
@@ -480,8 +509,9 @@ pub fn run_helper(check: bool) -> i32 {
 
 fn next_day(d: Day) -> Day {
     let (y, m, day) = usage::ymd(d);
-    // The day after is the one whose previous day is `d`.
-    [usage::day(y, m, day + 1), usage::day(y, m + 1, 1), usage::day(y + 1, 1, 1)].into_iter().find(|n| usage::prev_day(*n) == d).unwrap_or(d + 1)
+    // The first of a later month whose previous day is `d`, else simply the next number
+    // (`prev_day` takes a December 32 for the day after the 31st, so that one is tried last).
+    [usage::day(y + 1, 1, 1), usage::day(y, m + 1, 1)].into_iter().find(|n| usage::prev_day(*n) == d).unwrap_or(usage::day(y, m, day + 1))
 }
 
 // ---- in the app ---------------------------------------------------------------------------------
@@ -510,8 +540,64 @@ fn shared() -> std::sync::MutexGuard<'static, Shared> {
     SHARED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Built-in figures for screenshots and tests (`RESMON_INSIGHTS_DEMO`).
+pub fn demo() -> Store {
+    // (name, MB down a day, MB up a day, how uneven its days are)
+    const APPS: [(&str, u64, u64, u64); 12] = [
+        ("Remote desktop", 16_000, 210, 30),
+        ("Steam", 5_200, 30, 90),
+        ("Google Chrome", 2_600, 340, 20),
+        ("Windows Update", 900, 50, 80),
+        ("OneDrive", 220, 1_500, 50),
+        ("Discord", 420, 310, 30),
+        ("Claude", 310, 120, 30),
+        ("Spotify", 260, 10, 20),
+        ("Windows", 200, 90, 40),
+        ("OpenVPN Daemon", 180, 40, 60),
+        ("File sharing", 90, 160, 70),
+        ("Zoom Workplace", 60, 45, 95),
+    ];
+    let today = usage::today();
+    let mut s = Store { read_at: unix_now(), read_day: today, ..Default::default() };
+    s.apps = APPS.iter().map(|a| AppInfo { key: a.0.to_lowercase(), name: a.0.into(), path: String::new() }).collect();
+    let mut seed = 11u64;
+    let mut d = today;
+    for _ in 0..=BACK_DAYS {
+        let day = s.days.entry(d).or_default();
+        for (i, a) in APPS.iter().enumerate() {
+            seed = seed * 16_807 % 2_147_483_647;
+            let pct = 100 - a.3 + seed % (2 * a.3 + 1);
+            day.insert(i, Bytes { down: a.1 * pct * 10_000, up: a.2 * pct * 10_000 });
+        }
+        s.oldest = d;
+        d = usage::prev_day(d);
+    }
+    s
+}
+
+/// The biggest apps today for the tray popup, worked out again only when the data changes.
+pub fn top_today(n: usize) -> Vec<(AppInfo, Bytes)> {
+    type Kept = Option<(u32, Day, usize, Vec<(AppInfo, Bytes)>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(None);
+    let (store, _, version) = get();
+    let today = usage::today();
+    let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    match &*k {
+        Some((v, d, m, rows)) if (*v, *d, *m) == (version, today, n) => rows.clone(),
+        _ => {
+            let rows: Vec<_> = store.top(today, 1, Sort::Total).into_iter().take(n).map(|r| (store.apps[r.app].clone(), r.b)).collect();
+            *k = Some((version, today, n, rows.clone()));
+            rows
+        }
+    }
+}
+
 /// What is known now, without waiting for anything: (data, status, version).
 pub fn get() -> (Arc<Store>, Status, u32) {
+    if crate::insights::view::demo() != crate::insights::view::Demo::Off {
+        static DEMO: std::sync::OnceLock<Arc<Store>> = std::sync::OnceLock::new();
+        return (DEMO.get_or_init(|| Arc::new(demo())).clone(), Status::Idle, 1);
+    }
     let g = shared();
     (g.store.clone().unwrap_or_default(), g.status, g.version)
 }
@@ -519,6 +605,9 @@ pub fn get() -> (Arc<Store>, Status, u32) {
 /// Read again when the data is older than `max_age`. Returns at once; the work is on a thread
 /// and in the helper process, and `get` changes when it is in.
 pub fn refresh(max_age: Duration) {
+    if crate::insights::view::demo() != crate::insights::view::Demo::Off {
+        return;
+    }
     {
         let mut g = shared();
         if g.status == Status::Reading || g.tried.is_some_and(|t| t.elapsed() < max_age) {
@@ -557,8 +646,9 @@ pub fn refresh(max_age: Duration) {
 fn helper(mut beat: impl FnMut()) -> bool {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const BELOW_NORMAL: u32 = 0x4000;
     let Ok(exe) = std::env::current_exe() else { return false };
-    let Ok(mut c) = std::process::Command::new(exe).arg("--app-usage").creation_flags(CREATE_NO_WINDOW).spawn() else { return false };
+    let Ok(mut c) = std::process::Command::new(exe).arg("--app-usage").creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL).spawn() else { return false };
     let t = Instant::now();
     loop {
         match c.try_wait() {
@@ -628,6 +718,13 @@ mod tests {
         assert_eq!(k("Claude_pzs8sxrjxfjjc"), is("claude", "Claude"));
         assert_eq!(k("MicrosoftWindows.CrossDevice_cw5n1h2txyewy"), is("crossdevice", "Cross Device"));
         assert_eq!(k("\\Device\\HarddiskVolume3\\Windows\\explorer.exe"), is("explorer", "explorer"));
+        assert_eq!(k("MicrosoftWindows.Client.CBS_cw5n1h2txyewy"), is("windows", "Windows"));
+        assert_eq!(k("windows.immersivecontrolpanel_cw5n1h2txyewy").1, "Windows Settings");
+        let f = |n: &str| k(&format!("\\device\\harddiskvolume3\\dl\\{n}.exe"));
+        assert_eq!(f("claude-2.1.312-win32-x64"), is("claude", "claude"));
+        assert_eq!(f("cg-artist-file-browser-v1.19.0-portable").0, "cg-artist-file-browser");
+        assert_eq!(f("git-remote-https"), is("git-remote-https", "git-remote-https"));
+        assert_eq!(f("tool-2024"), is("tool-2024", "tool-2024"));
         // Two versions of Discord are one app.
         let d = |v: &str| k(&format!("\\device\\harddiskvolume3\\users\\x\\appdata\\local\\discord\\app-{v}\\discord.exe"));
         assert_eq!(d("1.0.9270"), d("1.0.9275"));

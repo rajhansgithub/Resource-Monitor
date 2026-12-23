@@ -3,6 +3,7 @@
 
 mod achievements;
 mod app;
+mod appicons;
 mod appuse;
 mod autostart;
 mod driver;
