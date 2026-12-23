@@ -239,6 +239,22 @@ fn classify(id: &str) -> (String, String, String) {
             return own(WINDOWS.0, WINDOWS.1);
         }
         let stem = unversioned(stem);
+        // The Claude desktop app and Claude Code are both claude.exe: the desktop app is the one
+        // in a package folder or in its installer's own folder.
+        if stem.eq_ignore_ascii_case("claude") && !low.contains("\\windowsapps\\") && !low.contains("\\anthropicclaude\\") {
+            return ("claude code".into(), "Claude Code".into(), path.to_string());
+        }
+        // `...\AppData\Local\Discord\Update.exe` is Discord's own updater.
+        if stem.eq_ignore_ascii_case("update") {
+            let mut up = path.rsplit('\\').skip(1);
+            if let (Some(app), true) = (up.next(), up.next().is_some_and(|x| x.eq_ignore_ascii_case("local")) && !low.contains("\\temp\\")) {
+                return own(&app.to_lowercase(), app);
+            }
+        }
+        // The AMD driver's service and installer.
+        if ["atiesrxx", "atisetup"].contains(&stem.to_lowercase().as_str()) {
+            return own("amd driver", "AMD driver");
+        }
         return (stem.to_lowercase(), stem.to_string(), path.to_string());
     }
     // A package family name: `Publisher.AppName_hash`.
@@ -721,7 +737,15 @@ mod tests {
         assert_eq!(k("MicrosoftWindows.Client.CBS_cw5n1h2txyewy"), is("windows", "Windows"));
         assert_eq!(k("windows.immersivecontrolpanel_cw5n1h2txyewy").1, "Windows Settings");
         let f = |n: &str| k(&format!("\\device\\harddiskvolume3\\dl\\{n}.exe"));
-        assert_eq!(f("claude-2.1.312-win32-x64"), is("claude", "claude"));
+        assert_eq!(f("claude-2.1.312-win32-x64"), is("claude code", "Claude Code"));
+        let c = |p: &str| k(&format!("\\device\\harddiskvolume3\\{p}\\claude.exe")).0;
+        assert_eq!(c("users\\x\\.local\\bin"), "claude code");
+        assert_eq!(c("program files\\windowsapps\\claude_1.2.3.0_x64__pzs8sxrjxfjjc\\app"), "claude");
+        assert_eq!(c("users\\x\\appdata\\local\\anthropicclaude\\app-1.2.3"), "claude");
+        let u = |p: &str| k(&format!("\\device\\harddiskvolume3\\users\\x\\appdata\\local\\{p}\\update.exe"));
+        assert_eq!(u("Discord"), is("discord", "Discord"));
+        assert_eq!(u("temp\\setup").0, "update");
+        assert_eq!(u("temp").0, "update");
         assert_eq!(f("cg-artist-file-browser-v1.19.0-portable").0, "cg-artist-file-browser");
         assert_eq!(f("git-remote-https"), is("git-remote-https", "git-remote-https"));
         assert_eq!(f("tool-2024"), is("tool-2024", "tool-2024"));
