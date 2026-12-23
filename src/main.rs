@@ -3,6 +3,7 @@
 
 mod achievements;
 mod app;
+mod appuse;
 mod autostart;
 mod driver;
 mod dwtext;
@@ -75,6 +76,12 @@ fn main() {
                 None => 1,
             };
             std::process::exit(code as i32);
+        }
+
+        // Data used per app, from Windows' own records: update app-usage.tsv, then exit.
+        if args.iter().any(|a| a.eq_ignore_ascii_case("--app-usage")) {
+            util::interactive(false);
+            std::process::exit(appuse::run_helper(args.iter().any(|a| a.eq_ignore_ascii_case("--check"))));
         }
 
         // Write the Bluetooth debug report and exit (also run by CI).

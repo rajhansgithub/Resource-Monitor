@@ -34,7 +34,16 @@ fn image_path(pid: u32) -> Option<Vec<u16>> {
 /// `FileDescription` of the executable running as `pid` (None: no access, no resource,
 /// or a blank description).
 pub fn describe(pid: u32) -> Option<String> {
-    let path = image_path(pid)?;
+    describe_wide(&image_path(pid)?)
+}
+
+/// `FileDescription` of the executable at `path`.
+pub fn describe_file(path: &str) -> Option<String> {
+    describe_wide(&wide(path))
+}
+
+/// `path` is NUL-terminated.
+fn describe_wide(path: &[u16]) -> Option<String> {
     // SAFETY: `path` is NUL-terminated; the version block outlives every pointer read from it,
     // and each pointer is bounds checked against the block before use.
     unsafe {
