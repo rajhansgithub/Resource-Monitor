@@ -1,6 +1,6 @@
 [package]
 name = "resmon"
-version = "2.40.0"
+version = "2.41.0"
 edition = "2021"
 authors = ["Emulsion Labs"]
 description = "Ultra-light taskbar resource monitor for Windows 10/11"
@@ -89,6 +89,8 @@ features = [
   "Win32_Media_Audio", "Win32_UI_Shell_PropertiesSystem",
   # mod_bluetooth.exe only (src/modbt): BLE advertisement watcher
   "Foundation", "Foundation_Collections", "Devices_Bluetooth_Advertisement", "Storage_Streams",
+  # ResourceMonitor.exe --app-usage only (src/appuse.rs): data per app as Windows counted it
+  "Networking_Connectivity",
 ]
 
 [build-dependencies]
