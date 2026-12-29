@@ -130,4 +130,4 @@ The .NET/WPF app was rewritten from scratch. Fixed along the way:
 
 ## License
 
-All rights reserved. Free to download and use; no copying, changing or redistributing. See [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Bundled fonts keep their own license (SIL Open Font License, see [res/fonts](res/fonts)).
