@@ -10,12 +10,27 @@ No .NET, no driver, no admin rights, no background service.
 - Works on current Windows 11 (24H2/25H2) — no WinRing0 / kernel driver that Defender blocks
 
 <p align="center">
-  <img src="docs/screenshots/taskbar-widget.png" alt="Taskbar widget" width="100%"><br>
-  <img src="docs/screenshots/details-panel.png" alt="Details panel on hover" width="49%">
-  <img src="docs/screenshots/data-usage-report.png" alt="Data usage report" width="49%">
+  <img src="docs/screenshots/taskbar.gif" alt="Live meters on the taskbar" width="100%"><br>
+  <img src="docs/screenshots/monitor.webp" alt="Monitor page (Signal HUD look)" width="100%">
 </p>
 
-<sub>Screenshots taken from the real app (dark theme). Panel design notes: <a href="docs/ui-reference">docs/ui-reference</a>.</sub>
+<p align="center">
+  <img src="docs/screenshots/tray-popup.gif" alt="Hover popup" width="28%">
+  <img src="docs/screenshots/icons-view.webp" alt="Icons view: part drawings light up with live values" width="70%">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/bluetooth.webp" alt="Bluetooth batteries" width="49%">
+  <img src="docs/screenshots/insights.webp" alt="Insights" width="49%"><br>
+  <img src="docs/screenshots/full-speed.webp" alt="Full speed check" width="49%">
+  <img src="docs/screenshots/achievements.webp" alt="Achievements: Server Room" width="49%">
+</p>
+
+**8 looks**, each light and dark:
+
+<p align="center"><img src="docs/screenshots/looks.webp" alt="The 8 looks" width="100%"></p>
+
+<sub>Real app on Windows (CI, demo data), captured by <code>.github/workflows/showcase.yml</code>. Logo files: <a href="docs/brand">docs/brand</a>.</sub>
 
 ## What it shows
 
