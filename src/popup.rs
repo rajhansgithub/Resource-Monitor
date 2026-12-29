@@ -250,6 +250,8 @@ pub enum PopupHit {
     NetSettings,
     /// Data usage card: our own usage report.
     UsageReport,
+    /// Top data today: opens the Data by app page.
+    DataUse,
     /// A row of a top-process list (right-click for actions).
     Proc(u32),
     /// Top-process list tab: 0 CPU, 1 memory, 2 disk I/O.
@@ -295,6 +297,8 @@ const CAP: f32 = 24.0;
 /// Days of history in the data usage bars.
 const USAGE_DAYS: usize = 14;
 const PROC_ROW: f32 = 22.0;
+/// Apps in "Top data today".
+const TOP_DATA: usize = 3;
 const PROCS: f32 = 36.0 + 5.0 * PROC_ROW + 4.0;
 /// Dials sweep 240°, open at the bottom (radians clockwise from 3 o'clock).
 const DIAL_A0: f32 = std::f32::consts::PI * 0.75;
@@ -302,6 +306,11 @@ const DIAL_SPAN: f32 = std::f32::consts::PI * 1.5;
 
 /// Between the window and the taskbar strip it opens from: the same px at every DPI.
 const TASKBAR_GAP: i32 = 5;
+
+/// Height of "Top data today" with `n` apps (px at 96 dpi).
+fn top_data_h(n: usize) -> f32 {
+    34.0 + n as f32 * PROC_ROW + 6.0
+}
 
 fn has_space(a: &App) -> bool {
     a.snap.disk_used_pct.is_some() && a.snap.disk_total > 0
@@ -348,6 +357,10 @@ fn natural_h(a: &App) -> i32 {
     }
     if a.s.hover(HOVER_USAGE) {
         card(USAGE + if a.s.data_cap_gb > 0.0 { CAP } else { 0.0 });
+        let n = crate::appuse::top_today(TOP_DATA).len();
+        if n > 0 {
+            card(top_data_h(n));
+        }
     }
     if a.s.hover(HOVER_TOP) {
         card(PROCS);
@@ -482,6 +495,9 @@ pub fn show(a: &mut App, pinned: bool) {
     a.popup_dark = a.dark;
     a.popup_scroll.reset();
     a.popup_drag = None;
+    if a.s.hover(crate::settings::HOVER_USAGE) {
+        crate::appuse::refresh(std::time::Duration::from_secs(900));
+    }
     reposition(a);
     unsafe { ShowWindow(a.popup, SW_SHOWNOACTIVATE) };
 }
@@ -1404,6 +1420,41 @@ fn draw_body(a: &App, c: &mut Canvas, f: &Fonts, scale: f32, out: &mut Out, e: &
     }
     }
     y += uh + gap;
+
+    // ---- which apps moved the most today
+    let top = crate::appuse::top_today(TOP_DATA);
+    if !top.is_empty() {
+    let th = sc(top_data_h(top.len()));
+    if vis(y, th) {
+    crate::appicons::want(top.iter().map(|t| t.0.path.as_str()));
+    let r = Rect { l: pad, t: y, r: right, b: y + th };
+    card(c, r, rad, pal, e.hot(r), scale);
+    out.hits.push((r, PopupHit::DataUse));
+    c.text(f.caps, "TOP DATA TODAY", ix, y + sc(12.0), pal.dim);
+    let inner_r = right - sc(14.0);
+    let av = sc(18.0);
+    let name_x = ix + av + sc(8.0);
+    let name_w = sc(104.0);
+    let val_w = top.iter().map(|t| c.measure(f.small, &fmt::bytes(t.1.total())).0).max().unwrap_or(0);
+    let (bar_l, bar_r) = (name_x + name_w + sc(8.0), inner_r - val_w - sc(8.0));
+    let most = top[0].1.total().max(1) as f32;
+    let nh = c.measure(f.small, "Ag").1;
+    for (j, (app, b)) in top.iter().enumerate() {
+        let mid = y + sc(34.0) + j as i32 * sc(PROC_ROW) + sc(PROC_ROW) / 2;
+        let ar = Rect { l: ix, t: mid - av / 2, r: ix + av, b: mid - av / 2 + av };
+        crate::appicons::draw(c, ar, &app.path, &app.name, f.caps, 5.0 * scale * e.rk, avatar_col(&app.name), tk.on(avatar_col(&app.name)));
+        let nm = c.ellipsize(f.small, &app.name, name_w);
+        c.text(f.small, &nm, name_x, mid - nh / 2, pal.fg);
+        let bh = sc(6.0);
+        let bar = Rect { l: bar_l, t: mid - bh / 2, r: bar_r, b: mid - bh / 2 + bh };
+        if bar.w() > 0 {
+            c.meter(bar, b.total() as f32 / most, down_c, pal.track);
+        }
+        c.text_right(f.small, &fmt::bytes(b.total()), inner_r, mid - nh / 2, pal.dim);
+    }
+    }
+    y += th + gap;
+    }
     }
 
     if a.s.hover(HOVER_TOP) {
@@ -1574,7 +1625,7 @@ fn on_set_cursor(hwnd: HWND) -> bool {
     }
     let hand = matches!(
         hit_at(a, pt.x, pt.y, true),
-        Some(PopupHit::Range(_) | PopupHit::TopTab(_) | PopupHit::TaskMgr | PopupHit::ResMon | PopupHit::NetSettings | PopupHit::UsageReport | PopupHit::Monitor | PopupHit::Dev(_))
+        Some(PopupHit::Range(_) | PopupHit::TopTab(_) | PopupHit::TaskMgr | PopupHit::ResMon | PopupHit::NetSettings | PopupHit::UsageReport | PopupHit::DataUse | PopupHit::Monitor | PopupHit::Dev(_))
     );
     unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), if hand { IDC_HAND } else { IDC_ARROW })) };
     true
@@ -1608,6 +1659,10 @@ fn on_click(hwnd: HWND, l: LPARAM) {
         Some(PopupHit::Dev(d)) => {
             hide(a);
             crate::settings_ui::open_dev(a, d);
+        }
+        Some(PopupHit::DataUse) => {
+            hide(a);
+            crate::settings_ui::open(a, crate::nav::Page::DataUse);
         }
         Some(PopupHit::UsageReport) => {
             hide(a);

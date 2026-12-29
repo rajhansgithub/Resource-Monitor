@@ -200,7 +200,7 @@ impl ProcIcon {
 }
 
 /// The icon of the program at `path` (its large shell icon), or None.
-fn load_icon(path: &str) -> Option<ProcIcon> {
+pub(crate) fn load_icon(path: &str) -> Option<ProcIcon> {
     use windows_sys::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
     unsafe {
         let mut sfi: SHFILEINFOW = std::mem::zeroed();

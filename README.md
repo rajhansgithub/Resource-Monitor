@@ -52,6 +52,10 @@ Pick any combination in **Settings → Metrics**. Default: CPU, RAM, GPU, ▲, �
 - **Sensors your PC lacks are hidden** automatically (no GPU counter → no GPU row; no battery → no battery row).
 - **Display off** → samples every 5 s. Data usage stays exact anyway (cumulative counters).
 
+## Data by app
+
+**Data by app** in the main window: which programs download and upload the most, today, over 7 days or over 30. Pick an app for its day by day chart, or a day to see who used it. The tray popup shows today's top 3. No administrator rights needed; the figures are Windows' own records (up to 60 days back) and can include traffic inside your home network.
+
 ## Full speed check
 
 Settings → **Full speed** (or `ResourceMonitor.exe --full-speed`): is each part running as fast as it can?

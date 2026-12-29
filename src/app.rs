@@ -947,6 +947,11 @@ impl App {
             self.update_tip();
         }
         self.check_alerts();
+        // Data by app: read Windows' records a little after the start, then every 6 hours, so the
+        // popup and the page open with figures. The work is in a helper process.
+        if self.m.samples % 300 == 30 {
+            crate::appuse::refresh(std::time::Duration::from_secs(6 * 3600));
+        }
         self.insights_sample(opts.procs);
         crate::shots::tick(self);
         crate::gods_eye::tick(&self.m);
